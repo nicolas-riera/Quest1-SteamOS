@@ -8,6 +8,7 @@ struct surf {
 	uint32_t magic;
 	xcb_connection_t *conn;
 	xcb_window_t win;
+	int shows; // something was presented to it (park)
 	struct surf *next;
 };
 static struct surf *surfaces;
@@ -116,6 +117,24 @@ static int geometry(struct surf *s, uint32_t *w, uint32_t *h, uint8_t *depth)
 		*depth = g->depth;
 	free(g);
 	return 1;
+}
+
+// Whether a window exists, asked over a connection of our own: the app may have closed its by then. 1 yes, 0 no, -1 not known.
+#define WATCH_S 10
+static int window_exists(xcb_window_t win)
+{
+	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+	static xcb_connection_t *conn;
+	pthread_mutex_lock(&lock);
+	if (!conn)
+		conn = xcb_connect(NULL, NULL); // (never NULL; one that failed stays, and says so below)
+	pthread_mutex_unlock(&lock);
+	xcb_generic_error_t *e = NULL;
+	xcb_get_geometry_reply_t *g = xcb_get_geometry_reply(conn, xcb_get_geometry(conn, win), &e);
+	const int r = g ? 1 : e && e->error_code == XCB_DRAWABLE ? 0 : -1;
+	free(g);
+	free(e);
+	return r;
 }
 
 static void fill_caps(struct surf *s, VkSurfaceCapabilitiesKHR *c)

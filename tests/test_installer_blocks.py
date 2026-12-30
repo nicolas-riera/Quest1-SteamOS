@@ -9,6 +9,7 @@ import pytest
 
 import blocks
 import bootimg
+from conftest import unmount
 
 pytestmark = pytest.mark.skipif(not hasattr(os, "pread") or not shutil.which("mke2fs") or not shutil.which("e2fsck"),
                                 reason="needs Linux and e2fsprogs")
@@ -284,7 +285,7 @@ def test_a_steamos_that_was_switched_off_in_the_middle(steamos, tmp_path, monkey
         cut = tmp_path / "cut"
         subprocess.run(["cp", "--sparse=always", disk, str(cut)], check=True)
     finally:
-        subprocess.run(["umount", str(at)], check=True)
+        unmount(at)
     os.replace(cut, disk)
     assert blocks.Used(disk).dirty
     loop = subprocess.run(["losetup", "-f", "--show", disk], capture_output=True, text=True, check=True).stdout.strip()

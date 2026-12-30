@@ -221,3 +221,63 @@ while something is being sent shows it.
 same address, the first time; with it 30 times in a row, sending all along, no warning.
 
 **What to remember**: a published fix is written for Linux' file. Where Meta changed that file, read who else uses what the fix moves.
+
+## 2026-12-27 A freeze under memory pressure that was the kernel's own fault
+
+The bench had started Pistol Whip, which needs more memory than there is (#211). 60 s later the headset stood still and its watchdog started it again. pstore had, in this order:
+
+- `q1-memguard`, every 10 s for 50 s: 329 to 251 MB available, 426, then 1138, 1058, 2079, 2013 and 3608 pages a second read back from storage;
+- `BUG: scheduling while atomic: SteamWorkerThre`, `__wait_on_freeing_inode` < `find_inode_fast` < `ilookup` < `__notify_kernfs_node` < `kernfs_notify` < `cgroup_file_notify` < `shrink_zone` < `try_to_free_pages`;
+- 7.6 s later `Watchdog bark!`, "last pet" 11 s before, and `SMP: failed to stop secondary CPUs`: one no longer took an interrupt.
+
+**Cause.** Linux' `kernfs_notify()` may be called from any context: it wakes who polls the file and leaves the inode's part to a work item. Meta's tree does that part at once "if not in an interrupt". `cgroup_file_notify()` calls it with a spinlock held and interrupts off, and `ilookup()` waits when it finds the inode while it is being freed.
+That is no rare case but the one of a headset short of memory: inodes are what is freed then, and `memory.events` of a control group is notified each time the group is held back by its `memory.high`, which is how `q1-memguard` makes a game take less. The CPU sleeps with the lock held; the next one that wants it spins for good with its interrupts off.
+
+**Fix**: `kernel/kernfs-notify-atomic.patch`. At once only where it may sleep, else by the work item, as in Linux.
+
+**Checked** in a virtual machine with the headset's kernel (`tools/vm/notify.sh`, in `scenarios.sh` now): processes that enter and leave 64 control groups, their files' inodes made and dropped meanwhile. Without the patch the same `BUG`, by the same way, within 10 s, and the machine is gone; with it 19,970 notifications in 40 s, no warning.
+**Not on the headset yet**: it takes a new boot image.
+
+How many of the freezes under memory pressure before it were this one is not known. Those of 2026-12-12 had another cause (loop0's worker, docs/performance.md).
+
+**The guard was too patient too.** It had seen it all and had no rule for it: its brake kept 250 to 330 MB "available", above every limit, while the programs' own code was read back from storage again and again. Under 400 MB with 1000 such pages a second for 15 s it ends the biggest app now
+(`mire_since`, `src/memguard/q1_webtrim.h`; `test_webtrim.c` has the figures above: 25 s after the first of them instead of never). A Steam start gives 500 to 700 with 1.5 GB available, YouTube over a stream 450.
+On the headset, the same game again with that guard and the old kernel: ended 80 s after its start ("259 MB available, 1515 storage faults/s: ended encore-engine"), 1414 MB available at once, and nothing stood still [M, one run].
+
+## 2026-12-27 The storage asleep for good: a message that was never sent
+
+Worn, Pistol Whip loading beside Steam: its sound stuttered, and the headset stood still until it was switched off by hand (issue #280). `console-ramoops`, 62 s of it: some 150 threads of every
+program wait for a page of a file or of the swap, or for a free place in the queue of the disk; one page a second read back; 176 MB available; not a word from the storage's driver, whose
+commands have a limit of 30 s. So the requests had never reached the chip. The log leaves kernel threads out, so it did not say who kept them.
+
+**Where to look.** A trace of the storage's driver: it stops the chip's clocks after 10 ms without work and starts them at the next request, about four times a second, and changes their speed about once a second. All requests
+are held back meanwhile. In that time the kernel sends some 21 messages to the power controller (RPM), each with several allocations: five that may wait (`GFP_NOIO`) and two or three that may not (`GFP_ATOMIC`).
+Such an allocation has failed on this headset before (2026-12-24, a video decoder's thread).
+
+**Cause**, two of a kind:
+
+- `msm_rpm_glink_send_buffer()` takes any error of `glink_tx()` but "busy" and "no space" for a success, `-ENOMEM` too. The message is never sent, and `msm_rpm_wait_for_ack()` waits for its answer without a limit.
+- An answer comes in an interrupt and needs a buffer; without one it is thrown away.
+
+**Shown** on the headset, with a kernel in which such an error can be made on purpose (`fastboot boot`). One, and the storage was dead 5 s later. The stacks of the kernel's threads:
+
+- the GPU's bus vote: `kgsl_pwrctrl_buslevel_update` > `msm_bus_scale_client_update_request` > `msm_rpm_wait_for_ack`, with the lock of all bus votes held;
+- the storage's wake: `ufshcd_ungate_work` > `ufshcd_setup_clocks` > `ufs_qcom_set_bus_vote`, waiting for that lock; and all the rest behind it.
+
+So the message need not even be one of the storage's. That the freeze seen worn was this one is concluded from its log, which looks the same, and not seen: its own stacks are not in it.
+
+**Fix**: `kernel/rpm-no-memory.patch`. A sender that may sleep tries again until the message is sent; one that may not says so to its caller. 16 buffers are kept for answers. An answer is waited for 0.1 s at most: 471 of them took
+0.07 ms (median) to 0.29 (the longest).
+
+| Failures made on purpose | Before | With the patch |
+| --- | --- | --- |
+| 1 message not sent | storage dead until a restart | nothing seen |
+| 200 in a row | | nothing seen |
+| 1, then 16 answers lost | | nothing seen |
+| 60 answers lost | | slow until they are over (with a limit of 1 s then), and it goes on |
+
+`q1-hangwatch` logs the kernel's own threads too now, once three user threads stand still, and 24 stacks at most in one go: 150 a minute had pushed the beginning out of the 128 KB that survive a restart.
+
+**And if it dies another way** (2026-12-28), `q1-hangwatch` restarts the headset: requests that wait and not one done for 60 s, twice what the storage's driver gives a request.
+Nothing can be done then but hold the power button. It is locked in memory and asks the kernel at once (sysrq `b`), as a clean restart would wait for the storage. On the headset,
+with three big reads at a time (32 requests waiting), the longest look without one done was 0 s. Never seen at work: the storage of this headset has not died since the patch.

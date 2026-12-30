@@ -1,0 +1,47 @@
+The hand that SteamVR draws around a held controller does not take the place of that controller in a VrApi game (encore/free_hands.h).
+
+--- a/src/runtime/hle/vrapi/input.cpp
++++ b/src/runtime/hle/vrapi/input.cpp
+@@ -10,6 +10,7 @@
+ #include "hle/vrapi/state.h"
+ #include "xr/bindings.h"
+ #include "xr/hands.h"
++#include "xr/openvr_devices.h"
+ #include "xr/clock.h"
+ #include "xr/system_keyboard.h"
+ #include "core/wait.h"
+@@ -304,6 +305,8 @@
+   const auto r = venture::xr::sync_with_menu_chord(session().handle, &info);
+   if (r == XR_SUCCESS)
+     refresh_profiles();
++  if (r == XR_SUCCESS && state().input.hands_supported)
++    state().input.free_hands.update(venture::monotonic_ns(), true, venture::xr::openvr_free_hands);
+   if (r == XR_SUCCESS && gear_vr_era())
+     follow_gear_hand();
+   // The system keyboard, while open, takes each controller's aim ray and trigger.
+@@ -359,6 +362,9 @@
+ XrResult joints(int hand, XrTime time, XrHandJointLocationsEXT &out) {
+   if (!state().input.hands_supported)
+     return XR_ERROR_FEATURE_UNSUPPORTED;
++  // (Encore: the hand around a controller is no tracked hand)
++  out.isActive = XR_FALSE;
++  if (state().input.free_hands.held(hand) && !state().input.hands_required) return XR_SUCCESS;
+   auto &input = state().input;
+   if (input.trackers[hand]) {
+     XrHandJointsLocateInfoEXT li{XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT, nullptr, state().app, time};
+--- a/src/runtime/hle/vrapi/state.h
++++ b/src/runtime/hle/vrapi/state.h
+@@ -1,4 +1,5 @@
+ #pragma once
++#include "encore/free_hands.h"
+ #include "hle/vrapi/vrapi.h"
+ #include "xr/math.h"
+ #include "xr/session.h"
+@@ -69,6 +70,7 @@
+   XrHandTrackerEXT trackers[2]{};
+   bool hands_supported = false;
+   bool hands_required = false;
++  encore::FreeHands free_hands;  // which hand holds a controller (encore/free_hands.h)
+ };
+ struct State {
+   std::recursive_mutex mutex;

@@ -71,7 +71,8 @@ inline Serials ParsePaired(const std::string &out)
 		}
 		const std::string id = line.substr(0, line.find(' '));
 		if (id.size() == 16 && id.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos && !MadeUp(id)) {
-			const std::string serial = line.size() > 17 ? line.substr(17) : "";
+			std::string serial = line.size() > 17 ? line.substr(17) : "";
+			serial = serial.substr(0, serial.find(' '));
 			ids[LowerHex(id)] = IsSerial(serial) ? serial : "";
 		}
 		line.clear();
@@ -165,11 +166,52 @@ inline void ParseCharge(const char *line, std::map<std::string, int> &charge)
 		charge[LowerHex(hex)] = percent;
 }
 
+//! A controller's firmware: its version, and whether Meta's library asks for a later one (it then takes no data from the controller).
+struct Firmware
+{
+	std::string version;
+	bool old = false;
+	bool operator==(const Firmware &o) const { return version == o.version && old == o.old; }
+};
+
+//! Whether a version "1.14.2" comes before another one.
+inline bool Before(const std::string &a, const std::string &b)
+{
+	int x[3] = {}, y[3] = {};
+	if (sscanf(a.c_str(), "%d.%d.%d", &x[0], &x[1], &x[2]) != 3 || sscanf(b.c_str(), "%d.%d.%d", &y[0], &y[1], &y[2]) != 3)
+		return false;
+	return std::lexicographical_compare(x, x + 3, y, y + 3);
+}
+
+//! The versions in the answer of `q1-pair-hal paired --serial`: "<id> <serial|-> <version|-> <the one asked for, if another|->" per line. The HAL has a
+//! controller's only while it is connected.
+inline std::map<std::string, Firmware> ParseVersions(const std::string &out)
+{
+	std::map<std::string, Firmware> all;
+	for (size_t at = 0; at < out.size(); at = out.find('\n', at) + 1) {
+		char id[17], version[16], expected[16];
+		if (sscanf(out.substr(at, out.find('\n', at) - at).c_str(), "%16s %*s %15[0-9.] %15s", id, version, expected) == 3 && strlen(id) == 16)
+			all[LowerHex(id)] = {version, Before(version, expected)};
+		if (out.find('\n', at) == std::string::npos)
+			break;
+	}
+	return all;
+}
+
+//! One "<first 8 hex of the id> <version>" line of /run/q1track/ctlfirmware: a controller that Meta's library takes no data from (issue #267).
+inline void ParseFirmware(const char *line, std::map<std::string, std::string> &old)
+{
+	char hex[16], version[24];
+	if (sscanf(line, "%8s %15[0-9.]", hex, version) == 2 && strlen(hex) == 8)
+		old[LowerHex(hex)] = version;
+}
+
 //! The answer to our settings page: the left ones first, then the connected one of a hand. The last charge stays in the
 //! file once a controller is off: only that of a connected one is given. The serial number is for the page alone: this
 //! text is never logged.
 inline std::string TouchControllersJson(std::vector<Ctl> v, const std::map<std::string, int> &charge,
-                                        const Serials &serials, Keys &keys)
+                                        const Serials &serials, Keys &keys, const std::map<std::string, std::string> &old = {},
+                                        const std::map<std::string, Firmware> &versions = {})
 {
 	std::stable_sort(v.begin(), v.end(), [](const Ctl &a, const Ctl &b) {
 		return a.left != b.left ? a.left : a.connected && !b.connected;
@@ -179,11 +221,15 @@ inline std::string TouchControllersJson(std::vector<Ctl> v, const std::map<std::
 		const Ctl &c = v[i];
 		const auto level = charge.find(LowerHex(c.hexId.substr(0, 8)));
 		const auto serial = serials.find(LowerHex(c.hexId));
+		const auto told = old.find(LowerHex(c.hexId.substr(0, 8))); // (the library's log: the only word when the HAL has no version)
+		const auto known = versions.find(LowerHex(c.hexId));
+		const Firmware fw = told != old.end() ? Firmware{told->second, true} : known != versions.end() ? known->second : Firmware{};
 		s += std::string(i ? "," : "") + "{\"key\":\"" + keys.Of(c) + "\",\"hand\":\"" + (c.left ? "left" : "right") +
 		     "\",\"connected\":" + (c.connected ? "true" : "false") + ",\"battery\":" +
 		     (c.connected && level != charge.end() ? std::to_string(level->second) : "null") + ",\"model\":" +
 		     (c.type == 2 ? "\"Quest 1\"" : c.type == 4 ? "\"Quest 2\"" : "null") + ",\"serial\":" +
-		     (serial != serials.end() && IsSerial(serial->second) ? "\"" + serial->second + "\"" : "null") + "}";
+		     (serial != serials.end() && IsSerial(serial->second) ? "\"" + serial->second + "\"" : "null") +
+		     (fw.version.empty() ? "" : std::string(fw.old ? ",\"oldFirmware\"" : ",\"firmware\"") + ":\"" + fw.version + "\"") + "}";
 	}
 	return s + "]}";
 }

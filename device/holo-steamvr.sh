@@ -104,6 +104,13 @@ edit("bin/vrwebhelper/linuxarm64/vrwebhelper.sh", "QUEST1_TRACKEDCAM_SHIM", [
      "fi"),
 ])
 
+# Its web UI's sound service in the browser process, not in one of its own: 14 MB (src/memtrim/quest1_fewprocs.h, also why not the network's)
+edit("bin/vrwebhelper/linuxarm64/vrwebhelper.sh", "AudioServiceOutOfProcess", [
+    ('if ! timeout 1s xset q &>/dev/null; then', "before",
+     "# Quest 1: a process fewer, 14 MB\n"
+     "set -- \"$@\" --disable-features=AudioServiceOutOfProcess\n"),
+])
+
 p = os.path.join(R, "resources/safe_mode_driver_whitelist.json")
 s = open(p, newline="").read()
 if "quest1" not in json.loads(s)["drivers"]:

@@ -16,7 +16,7 @@ deps)
 	export DEBIAN_FRONTEND=noninteractive
 	apt-get update -q
 	apt-get install -y -q --no-install-recommends ca-certificates curl
-	curl -fsSL --retry 5 -o /etc/apt/trusted.gpg.d/apt.llvm.org.asc https://apt.llvm.org/llvm-snapshot.gpg.key
+	curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors -o /etc/apt/trusted.gpg.d/apt.llvm.org.asc https://apt.llvm.org/llvm-snapshot.gpg.key
 	echo "deb https://apt.llvm.org/jammy/ llvm-toolchain-jammy-$LLVM main" > /etc/apt/sources.list.d/llvm.list
 	apt-get update -q
 	# SDL takes what it finds: without PipeWire's and PulseAudio's headers it is built silent (build.sh looks)
@@ -24,7 +24,7 @@ deps)
 		ninja-build make git patch rsync xz-utils python3 pkg-config glslang-tools libssl-dev zlib1g-dev uuid-dev \
 		libpulse-dev libpipewire-0.3-dev libspa-0.2-dev libasound2-dev libdbus-1-dev libudev-dev libusb-1.0-0-dev libsecret-1-dev \
 		libx11-dev libxext-dev libxkbcommon-dev libwayland-dev libegl-dev libgl-dev libgbm-dev libdrm-dev
-	curl -fsSL --retry 5 -o /tmp/cmake.tar.gz \
+	curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors -o /tmp/cmake.tar.gz \
 		"https://github.com/Kitware/CMake/releases/download/v$CMAKE/cmake-$CMAKE-linux-aarch64.tar.gz"
 	echo "$CMAKE_SHA256  /tmp/cmake.tar.gz" | sha256sum -c --quiet
 	rm -rf /opt/cmake; mkdir -p /opt/cmake

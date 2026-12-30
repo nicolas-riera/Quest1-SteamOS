@@ -2,6 +2,7 @@
 //! a terminal, updates. Nothing of it runs on the headset while the app does not use it.
 use super::web::Channel;
 use super::{Fault, Res, Stop, Tell, other};
+use crate::lang::t;
 use crate::sys;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -46,6 +47,23 @@ pub fn open(port: u16) -> bool {
 /// the installer (device/native-setup.sh, initrd/init, installer/micro-init).
 fn by_cable(own: std::net::IpAddr) -> bool {
     own == std::net::Ipv4Addr::new(192, 168, 77, 2)
+}
+
+/// Another network of this PC has the headset's addresses (issue #276): two networks then lead to HOST, and the system may send what is meant for
+/// the headset to the other one. True while the headset has none itself, before an installation, when there is time to say it.
+pub fn addresses_taken() -> bool {
+    if cfg!(test) {
+        return false; // (this PC's own networks are no test's)
+    }
+    // the address this PC would have on its way there, by its routes: nothing is sent
+    let own = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|s| s.connect((HOST, 9)).and_then(|_| s.local_addr()));
+    own.is_ok_and(|a| taken(a.ip()))
+}
+
+/// Is `own` on a network of the headset's addresses that is not a headset's cable (another one may be plugged in)? Without such a network the
+/// way there is the one to the internet.
+fn taken(own: std::net::IpAddr) -> bool {
+    !by_cable(own) && matches!(own, std::net::IpAddr::V4(v) if v.octets()[..3] == [192, 168, 77])
 }
 
 pub fn link() -> Link {
@@ -237,6 +255,8 @@ pub struct State {
     pub previous: String,
     pub previous_release: String,
     pub asleep: bool,
+    /// Its controllers that do nothing because of their old firmware: the hand and the version of each.
+    pub old_pads: Vec<(String, String)>,
     /// A version that was tried and not kept.
     pub failed: String,
     pub next: String,
@@ -246,6 +266,15 @@ pub struct State {
 /// a quarter of a minute later (the owner changed the page and came back for that, 2026-12-23).
 pub fn look_again(known: Option<&State>) -> Duration {
     Duration::from_secs(if known.is_some_and(|k| k.asleep) { 2 } else { 15 })
+}
+
+impl State {
+    /// What there is to say of its controllers, "" when they are all up to date.
+    pub fn pads_message(&self) -> String {
+        let one = |(hand, version): &(String, String)| format!("{} ({version})", t(if hand == "left" { "pad-left" } else { "pad-right" }));
+        let pads: Vec<_> = self.old_pads.iter().map(one).collect();
+        if pads.is_empty() { String::new() } else { format!("{}. {}", pads.join(", "), t("pads-skip-text")) }
+    }
 }
 
 /// Of whichever headset answers: it says which one it is.
@@ -278,6 +307,8 @@ fn read_state(s: &str) -> Res<State> {
         previous: t("previous"),
         previous_release: t("previous_release"),
         asleep: v["asleep"] == true,
+        // (a headset with an older SteamOS does not say it)
+        old_pads: serde_json::from_value(v["old_pads"].clone()).unwrap_or_default(),
         failed: t("failed"),
         next: t("next"),
     })
@@ -692,6 +723,10 @@ mod tests {
         for a in ["192.168.77.1", "192.168.77.100", "192.168.1.20", "198.18.0.1"] {
             assert!(!by(a), "{a}");
         }
+        // of these, the ones that say before an installation that the addresses are taken
+        let taken = |a: &str| taken(a.parse().unwrap());
+        assert!(taken("192.168.77.1") && taken("192.168.77.100"));
+        assert!(!taken("192.168.77.2") && !taken("192.168.1.20") && !taken("198.18.0.1") && !taken("::1"));
         // what the headset gives, in each of the systems that give it
         for (file, line) in [
             (include_str!("../../../initrd/init"), "\nend 192.168.77.2\n"),
@@ -755,6 +790,9 @@ mod tests {
         .unwrap();
         assert_eq!((s.battery, s.charging, s.release.as_str(), s.previous.as_str()), (82, true, "1.0.0", ""));
         assert!(read_state("bash: quest1-pc: command not found").is_err());
+        assert_eq!((s.old_pads.len(), s.pads_message().as_str()), (0, ""));
+        let old = read_state(r#"{"battery": 82, "old_pads": [["left", "1.14.2"], ["right", "1.14.2"]]}"#).unwrap();
+        assert_eq!(old.pads_message(), format!("{} (1.14.2), {} (1.14.2). {}", t("pad-left"), t("pad-right"), t("pads-skip-text")));
         let asleep = State { asleep: true, ..s.clone() };
         assert!(look_again(Some(&asleep)).as_secs() <= 3 && look_again(Some(&s)) > look_again(Some(&asleep)) && look_again(None) == look_again(Some(&s)));
     }

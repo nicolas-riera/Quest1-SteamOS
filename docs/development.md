@@ -48,9 +48,10 @@ the headset they are used from its own partitions, mounted read-only.
 | `src/q1handviz/` | Meta's tracked hands drawn in SteamVR with Meta's hand mesh |
 | `src/q1lang/` | Our words on the headset in every language of Steam, one JSON each |
 | `src/q1pairing/` | The backend of Steam's "Add controllers" page |
-| `src/q1perfhud/` | Steam's performance overlay as a head-locked SteamVR overlay |
+| `src/q1perfhud/` | Steam's performance overlay (the Frame's mangoapp) as a head-locked SteamVR overlay |
 | `src/rpspectator/`, `src/q1screencast/` | Steam's "share your view" stream fed with the headset's view; the ScreenCast portal for Steam's X screen |
 | `src/ksysgpu/` | The Adreno 540 in KDE's System Monitor |
+| `src/hangwatch/` | What blocks the headset (hung and spinning threads), into the kernel log |
 | `src/memguard/`, `src/memtrim/` | Memory: ends the biggest app (Steam's UI renderer as the last resort) before the system freezes; Steam's UI gives freed heap back |
 | `src/q1pmclient/` | Stand-in for Android's peripheral manager for Meta's `cnss-daemon`: the Wi-Fi comes 5 s sooner at boot |
 | `src/q1wmr/` | q1wmrd: Windows Mixed Reality motion controllers over Bluetooth (inputs, IMU, haptics, battery) for the SteamVR driver |
@@ -58,6 +59,7 @@ the headset they are used from its own partitions, mounted read-only.
 | `src/q1denoise/` | The fan's noise filtered out of the microphone (a LADSPA plugin for PipeWire) |
 | `src/q1led/`, `src/q1black/` | The power LED and its effects; a black frame on the panels while Monado is stopped |
 | `src/frameid/`, `src/gamescopeid/`, `src/bionictls/`, `src/texhold/`, `src/steamhold/` | Shims: what vrcompositor deletes too early (texhold), Steam's library unloaded under vrserver (steamhold), the Steam client's Steam Frame checks, its gamescope check (quick menu tabs), Android's bionic TLS for libhybris |
+| `src/steamgames/` | For PC games on the headset, in Steam's tool "Proton with DXVK-Sarek": the launcher that sets what a game gets, DXVK-Sarek's patch, and what is preloaded into a game (docs/pc-games.md) |
 | `src/smblinks/` | A folder with symbolic links deleted from the PC: only the links go (preloaded into Samba, docs/pc-access.md) |
 | `src/mdptest/`, `src/vdectest/`, `src/lsetest/` | Tests of the display path, the video decoder and the kernel's LSE emulation |
 | `src/qbridge/` | An older experiment (Monado frames handed to Meta's runtime under Android), unused natively |
@@ -107,7 +109,8 @@ Each page is a dated engineering log of its area: what was tried, what was measu
 | [Dual boot](dual-boot.md) | A study: SteamOS and Horizon OS on one headset, a selector at the start |
 | [Meta's update](meta-update.md) | Bringing an old headset to Meta's last system before SteamOS: how, what was read in Meta's packages, and what it means for a backup |
 | [PC app](app.md) | The program for Windows, Linux and macOS (macOS not tried on a Mac yet) that installs SteamOS and looks after the headset: its design, page by page |
-| [Games on the headset](games-scouting.md) | Scouting, not started: what x86 games (FEX, Proton) and Android games (Lepton) need from the kernel, the GPU driver and the memory; 2026-12-26 notes on Wine, the translation layers and FEX, and a test kernel for ID register reads and `MAP_FIXED_NOREPLACE` |
+| [Games on the headset](games-scouting.md) | What x86 games (FEX, Proton) and Android games (Lepton) need from the kernel, the GPU driver and the memory; 2026-12-26 notes on Wine, the translation layers and FEX, a test kernel for ID register reads and `MAP_FIXED_NOREPLACE`, and the 2026-12-27 headset measurements |
+| [PC games from Steam](pc-games.md) | Windows games on the headset itself: the layers from Direct3D to the Adreno, how to switch it on, what was measured |
 | [Quest games one owns](quest-games.md) | Encore, not in the releases yet: the app, its engine made from Venture, how ownership is asked, what was tried |
 | [Preparing Lepton](lepton-prep.md) | Open Brush through Lepton: the test kernel, the guarded steps on the headset; WayVR, WiVRn, and the Quest 1 games one owns |
 | [Valve's kernel 7.2](kernel-7.2-study.md) | A desk study, not started: what moving from Meta's 4.4 would take, give and cost, and what to backport instead |
@@ -130,6 +133,10 @@ in WSL:
 tools/build-boot.sh kernel work kernel-out
 tools/build-boot.sh image  work kernel-out boot-native-holo.img
 ```
+
+`HOSTCFLAGS` is passed to the kernel build only when it is set. Fedora 45 needs
+`HOSTCFLAGS="-Wall -Wmissing-prototypes -Wstrict-prototypes -O2 -fomit-frame-pointer -std=gnu89 -fcommon -DOPENSSL_ENGINE_STUBS"`,
+because its OpenSSL no longer has the ENGINE symbols `extract-cert` calls. A release build leaves the variable unset.
 
 The parts that run on the headset (Monado, the SteamVR driver, the Vulkan layer) are built
 on the headset or cross-built in WSL. Their `build.sh` scripts and the `device/` scripts

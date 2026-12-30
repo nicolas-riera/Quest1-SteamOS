@@ -9,7 +9,7 @@ In the system in use:
     quest1-update rollback                 the version before, from the next restart
     quest1-update cancel                   forget a new version that has not started yet
     quest1-update channel [stable|test]    which versions it is offered: the releases, or the one being tested
-and, run by its services: confirm, carry, invalidate, serve-request.
+and, run by its services: confirm, carry, invalidate, complete, serve-request.
 
 From the outside:
     update.py fresh --device DEV --accept-wipe [--logs on|off]      format DEV and install
@@ -20,7 +20,7 @@ From the outside:
 --tree DIR and --prebuilt DIR take our sources and binaries from folders instead of the published ones (development, CI).
 
 Progress for the app and Steam: lines "@step {json}", "@progress {json}", "@result {json}"; the rest is a log."""
-import argparse, contextlib, fcntl, hashlib, json, os, re, signal, subprocess, sys, tempfile, time
+import argparse, contextlib, fcntl, glob, hashlib, json, os, re, signal, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -185,11 +185,35 @@ def label(dev):
     return subprocess.run(["blkid", "-s", "LABEL", "-o", "value", dev], capture_output=True, text=True).stdout.strip()
 
 
+def android_started(dev):
+    """Meta's Android started on a half made install (the headset restarted before the boot image was written): it labels
+    every file of its userdata for SELinux, the top folder first (restorecon, its init.rc), and nothing of ours writes a
+    label. Such a file system is not one to go on with: our kernel has SELinux without a policy and refuses to write a label, so
+    its overlayfs cannot copy a labelled folder up, and "ours" stopped at its first mkdir with errno 95, at every Resume
+    (2026-12-27, a user's headset)."""
+    with looked_at(dev) as sr:
+        return sr is not None and labelled(sr)
+
+
+def labelled(sr):
+    return any("security.selinux" in os.listxattr(p) for p in
+               [sr.top, sr.p(Q), *glob.glob(sr.p(Q, "roots", "*")), *glob.glob(sr.p(Q, "roots", "*", "etc"))])
+
+
+def never_ran(sr):
+    """No system of ours has started from here: what is on it is nobody's yet. "started" came on 2026-12-24, and an older
+    installation may hold a user's files without it: systemd leaves its random seed at each start of any of them."""
+    return not sr.get("started") and not sr.valid(LEGACY) and not os.path.exists(sr.p("var/lib/systemd/random-seed"))
+
+
 def format_device(dev):
-    """DEV as an empty file system for the versions. A half made install on it is kept: it goes on."""
+    """DEV as an empty file system for the versions. A half made install on it is kept: it goes on, unless Android has been
+    on it since."""
     if label(dev) == LABEL and half_made(dev):
-        log("going on with the install that was interrupted")
-        return
+        if not android_started(dev):
+            log("going on with the install that was interrupted")
+            return
+        log("Meta's system was started since the install was interrupted: it begins again")
     log("formatting", dev)
     run(*MKFS, dev)
 
@@ -227,9 +251,14 @@ def half_made(dev):
 
 
 def look(dev):
-    """What userdata holds: "steamos", "partial" (an install that was interrupted), or None; and the versions."""
+    """What userdata holds: "steamos", "partial" (an install that was interrupted), or None; and the versions.
+    A whole version that no system of ours has started, on a file system that Android labelled, is "partial" too: its boot
+    image was never written and Android started instead. With the boot image alone (what the app does for "steamos") it
+    would start, and every update of it would stop at errno 95 (android_started); "partial" has it installed again."""
     with looked_at(dev) as sr:
         cur = sr.current() if sr else None
+        if cur and never_ran(sr) and labelled(sr):
+            return "partial", {}
         if cur:
             return "steamos", {"version": cur, "commit": sr.info(cur).get("commit"), "release": sr.info(cur).get("release"),
                                "previous": previous(sr)}
@@ -887,11 +916,24 @@ def invalidate(a):
             print("quest1-update: the update that waited for the restart was made before this change: it will be made again")
 
 
+def complete(a):
+    """What the install or the last update had to go on without (parts.py LATER). quest1-complete.timer asks until nothing is missing."""
+    with mounted(a) as sr:
+        root, dl = sr.path(sr.running() or sr.current()), sr.p(Q, "later")
+        if parts.missing(root):
+            with open(os.path.join(a.tree or os.path.dirname(HERE), "installer", "sources.json"), encoding="utf-8") as f:
+                src = json.load(f)
+            left = parts.complete(root, src, dl, lambda: lock(sr))
+            if left:
+                raise Error("still missing: %s" % ", ".join(left))
+        rmtree(dl)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0], formatter_class=argparse.RawDescriptionHelpFormatter,
                                  epilog=__doc__)
     ap.add_argument("command", choices=["check", "install", "status", "rollback", "cancel", "fresh", "build", "confirm", "carry",
-                                        "invalidate", "serve-request", "boot", "channel"])
+                                        "invalidate", "complete", "serve-request", "boot", "channel"])
     ap.add_argument("value", nargs="?", help="channel: stable or test")
     ap.add_argument("--top", help="the mounted file system that holds the versions")
     ap.add_argument("--device", help="the block device that holds it")
@@ -938,7 +980,7 @@ def main():
                 cancel(sr, a.no_boot)
         else:
             {"build": build, "check": check, "status": status, "rollback": rollback, "confirm": confirm, "carry": carry,
-             "invalidate": invalidate, "serve-request": serve_request, "boot": boot, "channel": channel}[a.command](a)
+             "invalidate": invalidate, "complete": complete, "serve-request": serve_request, "boot": boot, "channel": channel}[a.command](a)
     except Error as e:
         event("error", message=str(e))
         sys.exit("quest1-update: %s" % e)

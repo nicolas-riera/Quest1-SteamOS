@@ -190,7 +190,7 @@ jobs:
       - name: Download and check Holo's root
         run: |
           mkdir -p holo
-          [ -f holo/system.rootfs.zst ] || curl -fsSL --retry 3 -o holo/system.rootfs.zst '${{ steps.holo.outputs.url }}'
+          [ -f holo/system.rootfs.zst ] || curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors -o holo/system.rootfs.zst '${{ steps.holo.outputs.url }}'
           echo '${{ steps.holo.outputs.sha }}  holo/system.rootfs.zst' | sha256sum -c -
 
       - name: Unpack it and set up the chroot
@@ -257,9 +257,11 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+      # (release.yml builds the app again with its number, from what is kept here)
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app
+          shared-key: pc-app
       - run: sh tools/ci/app-tools.sh
       # (its commit is its version: the app then knows that it is a test build, app/src/update.rs)
       - run: sh app/build.sh "test-${GITHUB_SHA::7}"
@@ -293,6 +295,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # the last release's notes: what is new since (releases.py candidate)
 
       - uses: actions/download-artifact@v8
         if: needs.boot.result == 'success' || needs.native.result == 'success'

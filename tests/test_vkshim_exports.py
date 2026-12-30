@@ -7,8 +7,11 @@ import glob
 import importlib.util
 import os
 import re
+import shutil
+import socket
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -62,7 +65,7 @@ def shim(tmp_path_factory):
     out = str(tmp_path_factory.mktemp("vkshim"))
     r = subprocess.run([cc, "-std=gnu11", "-O2", "-w", "-fPIC", "-shared", "-fvisibility=hidden", "-Wl,-soname,libvulkan.so.1",
                         "-Wl,-z,nodelete", "-I" + HEADERS + "/include", "-I" + D + "/../monado/src/xrt/compositor/main",
-                        "-I" + D + "/../monado/src/xrt/compositor/main/msm", "-o", out + "/libvulkan.so.1", D + "/quest1_vkshim.c",
+                        "-I" + D + "/../monado/src/xrt/compositor/main/msm", "-o", out + "/libvulkan.so.1", D + "/quest1_vkshim.c", D + "/quest1_vkshim_bc.c",
                         D + "/quest1_wsi_x11.c", "-ldl", "-lpthread", "-lxcb", "-lxcb-shm"], capture_output=True, text=True, timeout=300)
     if r.returncode and re.search(r"xcb/\w+\.h|cannot find -lxcb", r.stderr):
         pytest.skip("no xcb headers")
@@ -96,3 +99,91 @@ def test_a_linked_program(shim, tmp_path):
     r = subprocess.run([exe], env=env, capture_output=True, text=True, timeout=120)
     assert r.returncode == 0 and r.stdout.splitlines()[-1] == "ok", r.stdout + r.stderr
     assert "vkCreateXlibSurfaceKHR was called" in r.stderr, r.stderr
+    browser = str(tmp_path / "steamwebhelper")  # the same program by the name of one that gets one queue (quest1_onequeue.h)
+    os.rename(exe, browser)
+    r = subprocess.run([browser], env=env, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0 and r.stdout.splitlines()[-1] == "ok", r.stdout + r.stderr
+
+
+def test_one_queue_for_the_browsers(tmp_path):
+    cc = find_compiler("c")
+    if not cc or not HEADERS:
+        pytest.skip("needs a C compiler and Q1_SDK_DIR")
+    exe = str(tmp_path / "onequeue")
+    r = subprocess.run([cc, "-std=gnu11", "-O2", "-Wall", "-Werror", "-I" + HEADERS + "/include", "-o", exe, D + "/test_onequeue.c"],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr[-3000:]
+    assert subprocess.run([exe], capture_output=True, text=True, timeout=60).stdout == "ok\n"
+
+
+@pytest.mark.parametrize("name", ["test_wsi_x11", "steamwebhelper"])
+def test_windows_that_show_nothing(shim, tmp_path, name):
+    """The shim's own window pictures on a virtual screen: an unused one gives its memory back once its window is gone, and Steam's windows share
+    their first until they show something (quest1_wsi_x11_swapchains.c). The program looks at the pixels too."""
+    cc, out = shim
+    if not ICDS or not LOADERS or not shutil.which("Xvfb"):
+        pytest.skip("no lavapipe (mesa-vulkan-drivers) or no Xvfb")
+    exe = str(tmp_path / name)
+    r = subprocess.run([cc, "-std=gnu11", "-O2", "-Wall", "-I" + HEADERS + "/include", "-o", exe, D + "/test_wsi_x11.c", "-lxcb", "-ldl"],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr[-3000:]
+    # a display of this run's own, waited for by its abstract socket: -displayfd never answers where /tmp/.X11-unix cannot be written, as in WSL
+    display = str(1000 + os.getpid() % 5000 + (name == "steamwebhelper"))
+    screen = subprocess.Popen(["Xvfb", ":" + display, "-screen", "0", "1400x900x24", "-nolisten", "tcp"], stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(200):
+            with socket.socket(socket.AF_UNIX) as c:
+                if c.connect_ex("\0/tmp/.X11-unix/X" + display) == 0:
+                    break
+            time.sleep(0.1)
+        else:
+            pytest.fail("Xvfb did not start")
+        env = dict(os.environ, DISPLAY=":" + display, LD_LIBRARY_PATH=out, QUEST1_VKSHIM_WSI="1", QUEST1_VKSHIM_LAYER="none",
+                   QUEST1_VKSHIM_NEXT=LOADERS[0], VK_DRIVER_FILES=ICDS[0], VK_ICD_FILENAMES=ICDS[0], NODEVICE_SELECT="1")
+        r = subprocess.run([exe, "20", "unused"], env=env, capture_output=True, text=True, timeout=120)
+    finally:
+        screen.terminate()
+        screen.wait(20)
+    assert r.returncode == 0 and "FAIL" not in r.stdout, r.stdout + r.stderr
+    assert r.stdout.count(", ok") == (7 if name == "steamwebhelper" else 5), r.stdout
+
+
+def test_bc_calls(tmp_path):
+    """The BC textures' part against a driver that only notes what reaches it (test_bc_calls.c)."""
+    cc = find_compiler("c")
+    if not sys.platform.startswith("linux") or not cc or not HEADERS:
+        pytest.skip("needs Linux, a C compiler and Q1_SDK_DIR")
+    exe = str(tmp_path / "bc_calls")
+    r = subprocess.run([cc, "-std=gnu11", "-O2", "-Wall", "-I" + HEADERS + "/include", "-o", exe, D + "/test_bc_calls.c", "-pthread"],
+                       capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stderr[-3000:]
+    r = subprocess.run([exe], capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0 and r.stdout.splitlines()[-1] == "ok", r.stdout + r.stderr
+
+
+def test_device_from_its_own_instance(shim, tmp_path):
+    """vkCreateDevice goes to the instance of the physical device, not to the latest one, destroyed or not."""
+    cc, out = shim
+    fake, exe = str(tmp_path / "fake.so"), str(tmp_path / "instances")
+    for args in (["-DFAKE_DRIVER", "-fPIC", "-shared", "-o", fake], ["-o", exe]):
+        r = subprocess.run([cc, "-std=gnu11", "-O2", "-Wall", "-I" + HEADERS + "/include", *args, D + "/test_instances.c",
+                            "-ldl"], capture_output=True, text=True, timeout=300)
+        assert r.returncode == 0, r.stderr[-3000:]
+    env = dict(os.environ, QUEST1_VKSHIM_NEXT=fake, QUEST1_VKSHIM_LAYER="none")
+    env.pop("QUEST1_VKSHIM_WSI", None)
+    r = subprocess.run([exe, out + "/libvulkan.so.1"], env=env, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0 and r.stdout.splitlines()[-1] == "ok", r.stdout + r.stderr
+
+
+def test_bc_texture_mapped_with_map_memory2(shim, tmp_path):
+    """Wine maps with vkMapMemory2: the BC part must see that mapping, or the texture goes to the GPU as it is."""
+    cc, out = shim
+    fake, exe = str(tmp_path / "fake.so"), str(tmp_path / "bc_map")
+    for args in (["-DFAKE_DRIVER", "-fPIC", "-shared", "-o", fake], ["-o", exe]):
+        r = subprocess.run([cc, "-std=gnu11", "-O2", "-Wall", "-I" + HEADERS + "/include", *args, D + "/test_bc_map.c", "-ldl"],
+                           capture_output=True, text=True, timeout=300)
+        assert r.returncode == 0, r.stderr[-3000:]
+    env = dict(os.environ, QUEST1_VKSHIM_NEXT=fake, QUEST1_VKSHIM_LAYER="none", QUEST1_VKSHIM_BC="1", QUEST1_VKSHIM_PLACED="1")
+    env.pop("QUEST1_VKSHIM_WSI", None)
+    r = subprocess.run([exe, out + "/libvulkan.so.1"], env=env, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0 and r.stdout.splitlines()[-1] == "ok", r.stdout + r.stderr

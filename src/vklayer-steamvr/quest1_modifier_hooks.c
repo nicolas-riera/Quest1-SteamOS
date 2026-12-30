@@ -3,6 +3,7 @@
 
 static void qmc_noeye(VkCommandBuffer cb); // quest1_compose.c
 static void qap_note_view(VkImageView view, const VkImageViewCreateInfo *ci); // quest1_appcopy.c
+static void qov_note_view(VkImageView view, VkImage img); // quest1_apporder_read.c
 
 //! vkCmdPipelineBarrier: vrcompositor's barrier on an NV12 image of vrlink's, before it reads the frame: the frame is
 //! copied into the RGBA image it reads instead. Every barrier then goes on to direct scanout's when it is on.
@@ -13,6 +14,7 @@ static VKAPI_ATTR void VKAPI_CALL CmdPipelineBarrier(VkCommandBuffer cb, VkPipel
 {
 	if (su_barrier(cb, src, dst, dep, nm, nb, b, ni))
 		return; // around an update of the geometry that changes nothing (quest1_sameupdate.c)
+	qor_barriers(cb, ni, im); // (a game's picture: quest1_apporder.c)
 	int copies[4], n = 0;
 	for (uint32_t i = 0; atomic_load(&qcp_n) && i < ni && n < 4; i++) {
 		// vrcompositor takes the frame from the foreign queue before it reads it and gives it back after: only
@@ -55,6 +57,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateImageView(VkDevice device, const VkI
 		if (r == VK_SUCCESS) {
 			qpg_note_view(*out, ci); // (quest1_pagecut.c)
 			qap_note_view(*out, ci);
+			if (qs_enabled())
+				qov_note_view(*out, ci->image);
+			else
+				qor_note_view(*out, ci->image);
 		}
 		return r;
 	}

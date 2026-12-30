@@ -1,6 +1,7 @@
 """The parts the installer takes out of Valve's and Meta's files: Meta's OTA read piece by piece (installer/payload.py),
 ext4 trees (ext4read.py, treecopy.py), Holo's package databases, Valve's manifests, zips (parts.py)."""
 import bz2
+import contextlib
 import hashlib
 import io
 import json
@@ -226,7 +227,7 @@ def test_sources_are_all_pinned():
         s = json.load(f)
     hashes = [s["holo_rootfs"]["sha256"], s["steam_frame_ota"]["raucb_sha256"], s["steam_frame_ota"]["rootfs_sha256"],
               s["meta_ota"]["payload_sha256"], s["hands_v72"]["payload_sha256"], s["hands_v72"]["q1_models"]["sha256"],
-              s["charger_font"]["sha256"], s["sense_models"]["sha256"], *s["holo_packages"]["db_sha256"].values()]
+              s["charger_font"]["sha256"], s["sense_models"]["sha256"], *(f["sha256"] for f in s["frame_hud"]["files"]), *s["holo_packages"]["db_sha256"].values()]
     assert all(re.fullmatch("[0-9a-f]{64}", h) for h in hashes)
     assert set(s["holo_packages"]["db_sha256"]) == set(s["holo_packages"]["repos"])
     # a snapshot's name without its revision is a redirect that Valve moves
@@ -261,7 +262,7 @@ def test_the_translations_that_stay():
     """Every language offered keeps its translations, with its regional variants and scripts; what no language names stays."""
     left_out = parts.slim_rules(parts.slim_patterns(SLIM))
     # (the app's own, for fun: no translations in the system)
-    own = ("uwu.json", "uwuplus.json", "rudeen.json", "rudefr.json", "brainrotfr.json")
+    own = ("uwu.json", "uwuplus.json", "rudeen.json", "rudefr.json", "brainrotfr.json", "curseofra.json")
     offered = [n[:-5] for n in os.listdir(os.path.join(ROOT, "app", "lang")) if n.endswith(".json") and n not in own] + ["ar", "ms"]
     for lang in offered:
         short = lang.split("-")[0]
@@ -388,6 +389,53 @@ def test_the_sense_controllers_models(tmp_path, monkeypatch):
     monkeypatch.setattr(parts, "fetch_any", gone)
     c.dir = str(tmp_path / "another")
     assert c.sense_models() is None
+
+
+def test_the_frames_performance_overlay(tmp_path, monkeypatch):
+    """Taken out of the Frame's image, each file checked; from the version before at the next update, the image not opened; another file than the
+    pinned one, or a server that is away: an install without it."""
+    files = {"/usr/bin/mangoapp": b"program", "/usr/lib/libfmt.so.12.1.0": b"library"}
+
+    class Image:
+        read_file = staticmethod(files.__getitem__)
+    opened = []
+
+    @contextlib.contextmanager
+    def image(*a, **kw):
+        opened.append(1)
+        yield Image, None
+    monkeypatch.setattr(parts, "frame_image", image)
+    c = object.__new__(parts.Context)
+    c.dl, c.dir = str(tmp_path / "dl"), str(tmp_path / "version")
+    c.src = {"steam_frame_ota": {}, "frame_hud": {"files": [
+        {"to": n, "from": f[1:], "size": len(files[f]), "sha256": hashlib.sha256(files[f]).hexdigest()}
+        for n, f in (("mangoapp", "/usr/bin/mangoapp"), ("lib/libfmt.so.12", "/usr/lib/libfmt.so.12.1.0"))]}}
+    parts.put_frame_hud(c.hud(), c.dir)
+    there = tmp_path / "version/usr/lib/quest1/mangoapp"
+    assert (there / "mangoapp").read_bytes() == b"program" and (there / "lib/libfmt.so.12").read_bytes() == b"library" and opened == [1]
+    assert "frame_hud" not in parts.missing(c.dir)
+    parts.rmtree(c.dl)
+    assert os.path.isfile(os.path.join(c.hud(), "mangoapp")) and opened == [1]
+    parts.rmtree(c.dl)
+    files["/usr/lib/libfmt.so.12.1.0"] = b"another"
+    c.dir = str(tmp_path / "nothing")
+    assert c.hud() is None and opened == [1, 1]
+    monkeypatch.setattr(parts, "frame_image", lambda *a, **kw: (_ for _ in ()).throw(q1net.Error("503")))
+    assert c.hud() is None
+
+
+def test_the_daily_check_takes_whole_files(tmp_path, monkeypatch, capsys):
+    """A server that gives the right size and another file (a page that says no) is found out, and one good address of two is a warning."""
+    monkeypatch.syspath_prepend(os.path.join(ROOT, "tools", "ci"))
+    import sources_check
+    good, page = tmp_path / "good", tmp_path / "page"
+    good.write_bytes(b"model")
+    page.write_bytes(b"quota")
+    s = {"url": page.as_uri(), "mirrors": [good.as_uri()], "size": 5, "sha256": hashlib.sha256(b"model").hexdigest()}
+    assert "1 of 2" in sources_check.small_file(s) and "one address of 2" in capsys.readouterr().out
+    with pytest.raises(q1net.Error):
+        sources_check.small_file(dict(s, mirrors=[]))
+    assert {k for k, f in sources_check.CHECKS.items() if f is sources_check.small_file} == {k for k, _ in parts.LATER} - {"frame_hud"}
 
 
 def test_steams_packages_and_an_interruption(tmp_path, monkeypatch):

@@ -2828,6 +2828,29 @@ The same test with it: 45 rounds, 0 crashes, the same process all along, and 55 
 in vrcompositor.txt: the uses too many, turned into errors. A first version that kept the textures only still crashed at the 8th
 round.
 
+### 2026-12-28: two threads in the renderer's release (issue #292)
+
+vrcompositor also died as a Quest game started while another one closed, twice in a day, at other places: a jump into the GPU driver
+with nothing at 0x410, then `malloc(): smallbin double linked list corrupted`. The second dump, read on the headset: `RenderThread` was in
+ReleaseTexture (`+0x2deaa0`, slot 31 of the renderer's vtable), which takes the texture out of the renderer's lists, and was moving the
+rest of a vector of 392-byte elements down, from element 170 of the 170 that were left: a move of 2^64 - 392 bytes. That function takes no
+lock. The stack of another thread, one of those that serve a client (`Connection - N`), still held the addresses of the same function, called at
+`+0x76f7c`: it had taken an element of the same vector out an instant before. A client that goes gives its textures back that way.
+So it is Valve's, and the first of the two dumps has the same circumstances; that it is the same fault is likely, not proven.
+
+**The remedy** (`src/texhold/release_turn.h`): the renderer gets a copy of its vtable with a release of ours in slot 31, as
+`q1engines_head.c` does for Meta's hand tracker; nothing of vrcompositor is changed. On another thread than `RenderThread` the texture is put in
+a queue, and `RenderThread` gives it back itself: before its own next one, or between two pictures (our layer's `vkQueuePresentKHR`). The
+renderer is recognised by the instructions around its `operator delete` and by that very function being in slot 31: another build of
+vrcompositor keeps its own release, as it is.
+
+`test_release_turn.c`: four clients and a render thread, 100,000 textures, each given back once and never two at a time.
+
+On the headset: the release is taken as SteamVR starts, and the threads `Connection - N` give 3 to 15 textures back as an application goes, most
+with no other reference: those now wait. 14 rounds of four of our overlays killed and started again, four Quest games one after the other, then
+ten changes of game with the next started 0.3 to 2.5 s after the end of the one before was asked for, six of them while it was still there: the
+same vrcompositor all along. The crash was not reproduced on purpose without it either, so what proves the cause is the dump.
+
 ## 2026-12-22: SteamVR no longer ends when Steam does (vrserver)
 
 20 Steam restarts in a row with SteamVR running: at the last one vrserver died (signal 11), and vrcompositor, the dashboard and
@@ -3836,8 +3859,30 @@ cleared since, and Monado, told that nothing was drawn there, reads the overlays
 settings opened: 5 with blocks and 1 darker in parts before, none after (12 of them can be compared, the room view came on in the others: two presses of the bench's own
 in a row). With each eye cleared whole ("wholeeye" in `/tmp/quest1-layer`) the veil is there in 12 of 16.
 
-**Left:** SteamVR's veil itself. Cleared whole, it would cost what the change of 2026-12-24 saved, most of 3 ms of GPU a frame, just while the menu is open; Monado can darken the
-picture itself with one multiplication, once the layer hands it the alpha.
+**Left:** SteamVR's veil itself. Cleared whole, it would cost what the change of 2026-12-24 saved, most of 3 ms of GPU a frame, just while the menu is open. Done the day after, in the
+picture's copy: next section.
+
+## 2026-12-27: SteamVR's veil behind its menu again (#193)
+
+**What it is** [M, the alpha of each clear written down]: 1.00 before a stream's first picture and after its last, 0.71 behind the open menu, and 0 without it, in steps in between: a fade in and out. The
+picture is black at the first and takes half a second to come, as SteamVR means it.
+
+**How.** The veil goes into the picture as the layer copies it for Monado (`src/vklayer-steamvr/quest1_veil.h`): the stream's (`nv12_veil.frag`), one whose key colour is taken out
+(`nv12_key.frag`) and a Quest game's (`app_copy.frag`), which had lost its veil too. Nothing changes in Monado. Its own colour factor (`q1d_stream`'s `post`) could not do it: that one is applied to the menu as well.
+Monado composes in linear light, where the veil leaves `1 - alpha`. In the copy's sRGB values that is a line, `max(c * gain - off, c * least)`, to 0.6 of 255 up to an alpha of 0.7; one
+multiplication alone left the dark tones 4 steps too light. An alpha that no eye has asked for in half a second is over.
+
+**Measured** with the simulated stream, six pictures of Monado's a state, as means of 22 x 24 places: the light that is left behind the open menu, against the menu closed, in the middle place of them:
+
+| | opened | opened again |
+| --- | --- | --- |
+| each eye cleared whole, as SteamVR asks (a test build) | 0.29 | 0.29 |
+| in the copy | 0.29 | 0.28 |
+
+With the menu closed the picture is the same in both. By turns at 104 Hz with the menu open, 1 s of the GPU traced three times in each of four turns: the copies take
+1.59 to 1.66 ms of each 13.9 without it and 1.63 to 1.87 with it, Monado's warp 9.4 to 9.6 and 9.4 to 9.9, the stream 102 to 104 pictures a second in all. Beat Saber, its first menu under SteamVR's: 0.29 and 0.29 are left
+with each eye cleared whole, 0.29 and 0.29 in the copy. Not looked at on the headset: a keyed picture (all three copies are checked on a PC's software driver, `test_key_shaders.c` and
+`test_appcopy_gpu.c`). Nobody has worn it.
 
 ## 2026-12-26: a gamepad's vibration in both hands (#197)
 
@@ -3857,3 +3902,28 @@ runs the shim on a stand-in for each); not tried on the headset yet.
 what they had made was lost: for a context, with its decoder open. They now give it back and say so. A context also keeps a copy of its config:
 an app may destroy the config first, which the API allows, and the decoder then read freed memory. `tests/test_vaapi.py` runs both; not tried on
 a headset.
+
+## 2026-12-27: black dots in the sky as the PC's picture comes in (issue #271)
+
+Worn: "many small black squares in the picture" while a stream begins, and none after it. Photographs of Monado's output in a real start show them, small dark dots all over the bright sky of the PC's home for about 0.2 s; the owner recognised them there.
+
+**Cause** [M, a test layer that writes down each draw's shader, count and tint]. SteamVR's own home fades out under the PC's picture: the tint of the sky, the floor and the stars goes from an alpha of 1.00 to 0 in half a second. The stars are 9096 small squares of the shader `distort_geom_fresnel_ps`, blended `one, one` for the colour **and for the alpha**.
+At home the sky below them is opaque already. While it fades, the frame's buffer covers more where a star is than beside it, and it is composited over the stream (`stream * (1 - alpha) + colour`): the PC's picture is darkened there, and the star has no light left to put in its place.
+
+**Fix.** While a stream runs that draw's pipeline is a twin that writes no alpha, as for the room view under a keyed stream (`src/vklayer-steamvr/quest1_twin.h`, `test_twin.c`). A star then only adds its light. At home, without a stream, it is drawn as ever.
+
+Real starts of a stream over Wi-Fi, the headset on the table, the sky above the menu alone (1000x360 pixels of one eye), some ten pictures a second. Counted: spots of 1 to 16 pixels a fifth darker than what is around them; some 12 a picture are there without any fault, in a run's steady pictures [M].
+
+| | dark spots in the pictures of the fade |
+| --- | --- |
+| before, two starts | 19, 69, 134, 143, 162; 155, 165 |
+| with the twin, one start | 18 at most in any of its 167 pictures; in the middle of the fade the stars are light on the PC's sky |
+
+Not seen worn yet.
+
+**The same beside a game on the headset** (worn, 2026-12-29: "many small black artefacts" as the home fades back to Pistol Whip after a pause of the game). Its picture lies under the frame's buffer as the PC's does, and the twin was
+only for a stream. It is drawn over any picture now (`qs_pictured`).
+
+The first try was the shader `motes`, by its name: it is never drawn, and nothing changed.
+
+**A gap in the network** (issue #187), in the same session: all UDP to and from the headset dropped for 5 s, then for 8 s, over Wi-Fi. The stream went on by itself both times, the same vrlink. So it is not the missing packets that end a stream when the headset joins its network again.

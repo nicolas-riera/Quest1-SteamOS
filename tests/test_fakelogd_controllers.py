@@ -57,3 +57,21 @@ def test_the_made_up_one_beside_the_real_ones():
     assert out[-1] == "%s 1 0 2\n%s 1 1 2\n" % (Q1L, ours)
     controller(LINE % (Q2L, 4, 1, "0x08"))  # a real one's first connection takes the other real one's line alone
     assert out[-1] == "%s 1 1 4\n%s 1 1 2\n" % (Q2L, ours)
+
+
+def test_a_controller_with_an_old_firmware_is_listed():
+    """Meta's library drops the data of one whose firmware is older than its own (issue #267): it connected and did nothing, without a word."""
+    text = (Path(ROOT) / "device" / "fakelogd.py").read_text(encoding="utf-8")
+    out, mod = [], {"re": re}
+    exec(re.search(r"^FIRMWARE = .*?(?=^def handle)", text, re.S | re.M).group(0), mod)
+    mod["write_atomic"] = lambda path, lines: out.append("".join(lines))
+    line = "Controller 11111111xxxxxxxx firmware version mismatch.  Expected: 1.17.2, Actual: %s"  # libsyncboss.so's words
+    mod["firmware"](line % "1.14.2")
+    mod["firmware"](line % "1.14.2")
+    assert out == ["11111111 1.14.2\n"]
+    mod["firmware"]("Controller 22222222xxxxxxxx SPL version mismatch.  Expected: 1.0.0, Actual: 0.9.0")  # (another part's)
+    mod["firmware"]((line % "1.18.0").replace("11111111", "33333333"))  # newer: Horizon OS has nothing to update
+    assert len(out) == 1
+    mod["firmware"]("Controller 11111111xxxxxxxx version mismatch ignored.")
+    assert out[-1] == ""
+    assert "\n    if 'version mismatch' in msg:\n        firmware(msg)\n" in text[text.index("def handle"):]

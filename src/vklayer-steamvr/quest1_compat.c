@@ -157,6 +157,7 @@ static void init_fake(void)
 // The rest of the layer, in this order (one translation unit: everything below is included here):
 #include "quest1_compat_timeline.c"
 #include "quest1_ringwrap.c"
+#include "quest1_apporder.c"
 #include "quest1_compat_submit.c"
 #include "quest1_compat_physdev.c"
 

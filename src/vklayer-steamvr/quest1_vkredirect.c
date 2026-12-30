@@ -16,6 +16,7 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/syscall.h>
@@ -40,6 +41,15 @@ __attribute__((visibility("default"))) void *dlopen(const char *file, int mode)
 		const char *target = getenv("QUEST1_VK_REDIRECT");
 		if (!target || !*target)
 			target = "/usr/local/lib/quest1-vk-steam/libvulkan.so.1";
+		/* Steam's Proton container inherits QUEST1_VK_REDIRECT=/usr/local/..., but
+		 * pressure-vessel keeps host /usr at /run/host/usr (2026-12-27: STRAFE's
+		 * winevulkan dlopen of the redirect target failed with ENOENT). */
+		if (access(target, R_OK) != 0 && target[0] == '/') {
+			static char host_target[512];
+			if (snprintf(host_target, sizeof host_target, "/run/host%s", target) < (int)sizeof host_target &&
+			    access(host_target, R_OK) == 0)
+				target = host_target;
+		}
 		if ((strcmp(base, "libvulkan.so.1") == 0 || strcmp(base, "libvulkan.so") == 0) &&
 		    strncmp(file, "/opt/hybris/", 12) != 0 && strcmp(file, target) != 0)
 			file = target;

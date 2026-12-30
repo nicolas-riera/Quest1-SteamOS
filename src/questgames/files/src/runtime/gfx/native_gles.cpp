@@ -23,6 +23,7 @@
 #include "common/environment.h"
 #include "common/log.h"
 #include "common/paths.h"
+#include "encore/copy_ring.h"
 #include "encore/crash.h"
 #include "encore/outcome.h"
 #include "gfx/native_gles_internal.h"
@@ -286,6 +287,9 @@ void load_driver() {
   bionic_symbol = reinterpret_cast<void* (*)(void*, const char*)>(dlsym(hybris, "android_dlsym"));
   const auto error = reinterpret_cast<char* (*)()>(dlsym(hybris, "android_dlerror"));
   if (!open || !bionic_symbol) stop("libhybris has no android_dlopen");
+  // before the driver's libraries come: they are linked once (without it the copies stay on the game's own ring, as before)
+  if (const auto hook = reinterpret_cast<void (*)(void* (*)(const char*, const char*))>(dlsym(hybris, "hybris_set_hook_callback")))
+    hook(encore::copy_ring::symbol);
   // The vendor's own libraries, not Android's libEGL.so in front of them: that one wants its loader and its thread slots.
   for (auto [library, name] : {std::pair{&egl_library, "libEGL_adreno.so"}, std::pair{&gles_library, "libGLESv2_adreno.so"}})
     if (*library = open(name, RTLD_NOW); !*library) {
@@ -309,7 +313,10 @@ void try_all() {
   load_driver();
   step("libEGL_adreno.so and libGLESv2_adreno.so loaded");
   std::string why;
-  if (!create_device_for_native_gles(&why)) stop("Vulkan device: " + why);
+  {
+    const encore::copy_ring::Making copies;
+    if (!create_device_for_native_gles(&why)) stop("Vulkan device: " + why);
+  }
   vk.load();
   make_slots();
   open_display();

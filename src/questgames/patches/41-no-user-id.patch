@@ -1,0 +1,48 @@
+An app that may not know who plays is told user 0 without a name, as on the headset's own system, and no error (docs/quest-games.md, "Ownership").
+
+diff --git a/src/runtime/hle/ovrplatform/broker.cpp b/src/runtime/hle/ovrplatform/broker.cpp
+--- a/src/runtime/hle/ovrplatform/broker.cpp
++++ b/src/runtime/hle/ovrplatform/broker.cpp
+@@ -73,7 +73,7 @@
+     user_ = {venture::number(packet, "appUserId"), venture::str(packet, "alias"),
+              venture::str(packet, "displayName")};
+     if (!identity_ &&
+-        (token_.empty() || !user_.id || token_.size() > 128 * 1024 ||
++        (token_.empty() || token_.size() > 128 * 1024 ||
+          token_.find('\0') != token_.npos))
+       return reject(ErrorCode::invalid_response);
+     ready_ = true;
+@@ -83,7 +83,7 @@
+                 "(-20001 means no Meta account is signed in for this game)",
+                 static_cast<int>(identity_.code));
+     else
+-      log::info("accounts", "Application credentials received identity=true");
++      log::info("accounts", "Application credentials received identity={}", user_.id != 0);
+     return {};
+   }
+   Error validate() {
+diff --git a/src/runtime/hle/ovrplatform/provider.cpp b/src/runtime/hle/ovrplatform/provider.cpp
+--- a/src/runtime/hle/ovrplatform/provider.cpp
++++ b/src/runtime/hle/ovrplatform/provider.cpp
+@@ -484,7 +484,9 @@
+           return e;
+         }
+         const auto id = string(body, "id");
+-        if (!valid_id(id)) {
++        // Encore: Meta answers 0 and no name, with its yes, for an app whose maker did not ask to see who plays (its "Data Use Checkup"), and so does the
++        // headset's own library. An error here had the Z-Race demo quit (2026-12-27).
++        if (id != "0" && !valid_id(id)) {
+           negative_me = true;
+           auto e = failure(ErrorCode::invalid_response);
+           e.http_status = response.status;
+diff --git a/src/runtime/hle/ovrplatform/session.cpp b/src/runtime/hle/ovrplatform/session.cpp
+--- a/src/runtime/hle/ovrplatform/session.cpp
++++ b/src/runtime/hle/ovrplatform/session.cpp
+@@ -125,7 +125,6 @@
+ }
+ Result user_handler(Provider& p, const RequestArgs&, std::stop_token stop) {
+   auto r = p.logged_in_user(stop);
+-  if (!r.error && !r.user.id) r.error = failure(ErrorCode::invalid_response);
+   if (!r.error && r.model.kind.empty())
+     r.model = user_model(r.user.id, r.user.alias, r.user.display_name);
+   return r;

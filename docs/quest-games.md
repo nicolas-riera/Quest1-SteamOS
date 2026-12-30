@@ -55,17 +55,72 @@ ENCORE_GLES=angle ./try.sh run quake 40    # the same on ANGLE: "Frames submitte
 
 Started from Steam, the panels at 104 Hz and SteamVR at 72, panels lit, nobody wearing it, in the first scene that a game shows by itself, 1 to 2 minutes after its start [M]. Nobody has played them but Beat Saber. The memory guard and the engine are those of that day.
 
-| | Shown a second | |
-| --- | --- | --- |
-| Beat Saber | 71 to 72 (menu); 69 to 71 (a song) | played by the owner |
-| Smash Drums (demo) | 66 to 71 | |
-| Kizuna AI - Touch the Beat! | 58 to 70 | |
-| Synth Riders (demo) | 58 to 72 | one start varies as much as this |
-| Phantom: Covert Ops | 57 to 66 (its first page); 38 to 45 (its title) | "Two pictures over the whole view", below |
-| Space Slurpies | 26 to 30 | bound by the CPU, issue #213 |
-| Pistol Whip | - | needs more memory than there is, issue #211 |
-| Jurassic World | 83 to 88 | it starts, and its films no longer come: its publisher's server is gone (2026-12-26, "A method that Venture lacks", below) |
-| SUPERHOT VR (demo), Journey of the Gods (demo), Mission: ISS, The Under Presents, Oculus First Contact | - | 32-bit: refused before the download |
+The second column: 2026-12-27, the same way, with what is described in "Which picture is finished is read off its texture" and PR #278.
+
+| | Shown a second | 2026-12-27 | |
+| --- | --- | --- | --- |
+| Beat Saber | 71 to 72 (menu); 69 to 71 (a song) | 71 to 72 (menu) | played by the owner |
+| Smash Drums (demo) | 66 to 71 | 69 to 72 | |
+| Kizuna AI - Touch the Beat! | 58 to 70 | 70 to 72 | |
+| Synth Riders (demo) | 58 to 72 | 67 to 69 | one start varies as much as this |
+| Hand Physics Lab | | 64 to 68 (2026-12-28); 43 to 45 before | bound by its own main thread ("Hand Physics Lab's 45", below); its first picture after 29 s, 35 MB left at the least as it loads |
+| Phantom: Covert Ops | 57 to 66 (its first page); 38 to 45 (its title) | 56 to 72 (its first page) | "Two pictures over the whole view", below |
+| Space Slurpies | 26 to 30 | 32 to 34 (2026-12-28) | bound by the CPU, issue #213 |
+| Pistol Whip | - | 71 to 72 (its menu) | black for 60 to 100 s after its logo; [performance.md](performance.md), "Pistol Whip beside Steam" |
+| Gorilla Tag | - | 60 to 63 (2026-12-28); 48 to 62 before | alone in its first room; 24 to 31 before "Pistol Whip beside Steam" ([performance.md](performance.md)), 52 to 67 with Steam's menus ended; "Gorilla Tag stood still", below |
+| Jurassic World | 83 to 88 | | it starts, and its films no longer come: its publisher's server is gone (2026-12-26, "What Venture lacks of Android", below) |
+| SweeperVR | | 72 | |
+| First Steps With Hand Tracking | | 71 to 72 | |
+| Upenders | | 71 to 72 | |
+| Elixir | | 70 to 71 | |
+| V-Speedway | | 70 to 71 | black before "A layer that the engine draws reads the game's texture itself", below |
+| Ancient Dungeon (beta) | | 70 to 71 | |
+| Demeo | | 72 | |
+| Flight 74 | | 71 | |
+| Hibow | | 69 to 70 | |
+| MultiBrush | | 60 to 71 | |
+| Tiny Castles | | 65 | |
+| Gravity Sketch | | 58 to 59 | |
+| Le Secret de Retropolis | | 48 to 58, of the 63 that it makes | |
+| GOLF+ | | 48 to 72, less as it loads | |
+| SeeSignal (demo) | | 49 to 51 | |
+| Epic Roller Coasters | | 38 to 66, less as it loads | 8 MB left at the least |
+| Open Brush | | 42 to 47 | bound by its own main thread |
+| VR Blast | | 29 to 30 | bound by the GPU, by its own making: below |
+| FitXR | | 29 to 43 | bound by its main and render threads |
+| Zoe (beta) | | 42 | its first picture after 80 s; bound by the GPU, by its own making: below |
+| Z-Race (demo) | | 61 to 62 (2026-12-28) | its first picture after 53 s, 186 MB left at the least; it did not fit before; "An app that may not know who plays", below |
+| Eleven Table Tennis | | - | "A plugin registered on the wrong thread", below; it loads now (2026-12-28), and does not fit in the memory beside Steam |
+| VR Warmup | | 43 to 46 with SteamVR at 90 Hz (2026-12-28) | made with Godot; "The OpenGL object of a context", below. Started without the app Encore, so without its lock at 72 |
+| DeoVR (video player) | | 62 to 70 (2026-12-28) | its first picture after 40 s; no film tried, its server answered with an error |
+| VRChat | | - | its own protection (`libloader.so`) ends it as it is loaded, and is left alone |
+| YouTube VR | | - | "What Venture lacks of Android", below |
+| Virtuoso (no longer supported by its maker) | | its first page | ends after it, in its own library for cameras |
+| Neverboard | | - | its servers are gone |
+| Oculus First Contact | | 69 to 70 (2026-12-28) | 32-bit, as those below; [its own section](#32-bit-games) |
+| SUPERHOT VR (demo) | | 65 (2026-12-28) | |
+| POKER VR | | 37 to 45 (2026-12-28) | 32-bit; never a picture before "Three things that ended a Mono game", below |
+| Gun Raiders | | 63 to 65 (2026-12-28) | its first pages only: it is played with others |
+| Bigscreen (beta) | | 60 to 64 (2026-12-28) | its first picture after 47 s, 147 the first time |
+| Pavlov Shack (beta) | | 60 to 63 (2026-12-28) | its first picture after 53 s, 142 the first time |
+| PokerStars - Vegas Infinite | | - | 4 to 9 pictures a second, then the GPU hangs: issue #294 |
+| Echo VR | | - | its OBB file is encrypted and its servers are gone |
+| Beat Saber (demo) | | 58 to 66 (2026-12-28) | |
+| Puppet Fever | | 58 (2026-12-28) | |
+| Journey of the Gods (demo) | | 54 to 62 (2026-12-28) | |
+| Sports Scramble (demo) | | 59 to 66 (its menu); 35 to 51 (a match) (2026-12-28) | some 200 MB left |
+| Half + Half | | 62 to 70 (2026-12-28) | |
+| X-Fitness (demo) | | 71 (2026-12-28) | 46 s without a picture before that when no controller is awake: its own code, "32-bit games" |
+| Dance Central (demo) | | 63 (2026-12-28) | its first picture after a minute |
+| Mission: ISS | | 48 to 58 (2026-12-28) | |
+| The Under Presents | | 40, then 8 to 9 (2026-12-28) | bound by the GPU there; 200 MB left |
+| Creed (demo) | | 27, its film, then 40 to 70 (2026-12-28) | closed during the film, it crashes |
+| Neverthink | | - | 32-bit; its first page is an Android one of two dimensions, which the engine has not |
+| Theater Elsewhere | | - | Meta does not send it to this account any more (404, 2026-12-28) |
+
+**Two games that the GPU cannot draw faster (2026-12-27).** VR Blast stays at 29.7 pictures a second and Zoe at 42 with their threads at 20 % of a CPU. The GPU works on their pictures 82 and 84 % of the time, at its highest clock (710 MHz) and the memory at its own, and 15 % for the screens. What they ask of OpenGL in one frame, and what
+each part takes [M, a build that notes the calls and waits for each]: VR Blast draws its scene into a texture of its own, 4 samples a pixel for both eyes, 25 ms with 65 draws, then runs a filter over the whole of it, 5 ms. Zoe draws a depth picture, three shadow maps and the shadows over the whole view before each eye: 4 of its 24 ms go
+to one full-view pass for each. The Quest ran the same work on the same GPU. The copy into SteamVR's picture is 1.2 ms.
 
 ## Why Venture, and why not as it is
 
@@ -74,7 +129,7 @@ Venture answers all three inside an ordinary Linux program. Its lines were count
 
 | Part | Lines | Taken |
 | --- | --- | --- |
-| Translator of ARM code (`src/jit`) | 149,000 | no: this CPU runs the code |
+| Translator of ARM code (`src/jit`) | 149,000 | since 2026-12-28 its half for 32-bit games on arm64, as a way out ("32-bit games", below): this CPU runs the code |
 | Steam's API for Android games (`hle/steam`) | 51,000 | no, see "Later" |
 | Launcher, Android app and game, OpenXR layer | 38,000 | no: Encore, and `encore-cli` (400 lines) on the store code below |
 | Android's Java classes | 56,000 | yes, compiled, from Venture's release |
@@ -88,10 +143,9 @@ Venture as a separate program; this replaces it.
 
 ### What was cut, and what differs
 
-- `cut.txt` is the list. `files/` has what takes the place of a cut part: the CPU engine that is left
+- `cut.txt` is the list. `files/` has what takes the place of a cut part: the CPU engines that are left
   (`cpu/native_only.cpp`), no mirror window (`xr/desktop_mirror.cpp`), no import of Venture's (`library/no_import.cpp`; APKs
   are installed by our own `encore/sideload.h`).
-- **32-bit games do not run**: they needed the translator. "32-bit games", below, has how many and what to do.
 - **For this CPU**: `-mcpu=cortex-a73`, atomics as exclusive pairs. Venture's build of the game's malloc (mimalloc) uses ARMv8.1's atomics, because
   its CMake file turns them on for every arm64 [R]; here each one is a trap into `kernel/lse_emul.c`. Turned off: 186 such instructions in Venture's program, 46 in ours,
   the rest in OpenSSL and the compiler's library, which ask the CPU first [R].
@@ -152,7 +206,7 @@ a pixel wide: how many are left at the edge), and two views in a pass for Vulkan
 | every way to share, or anything before it | ANGLE |
 
 A crash cannot be caught, so each start is noted in `own-gles.tries` until 30 pictures were shown. A start after one that was not begins with the next way to share; after three, ANGLE. A start that somebody ended does not count (2026-12-26): `encore-cli` puts the note back as it was. And ANGLE is not for good: when a start with it shows no picture either, the next one asks the driver again.
-Both were missing. A game that loads for a minute, closed three times meanwhile, left ANGLE behind for every game, and ANGLE itself no longer starts on the headset (an open issue): no Quest game started any more, "Vulkan device creation failed: -3". `ENCORE_GLES=angle` or `native`
+Both were missing. A game that loads for a minute, closed three times meanwhile, left ANGLE behind for every game, and ANGLE itself no longer starts on the headset (#263): no Quest game started any more, "Vulkan device creation failed: -3". `ENCORE_GLES=angle` or `native`
 forces one, for comparing.
 
 [T]: the same code, with Mesa's software OpenGL ES and Vulkan in the place of Qualcomm's (`src/questgames/test`, `tests/test_encore.py`): the memory is shared for real, every check but foveation, which Mesa has not,
@@ -289,6 +343,11 @@ the submit over the copy of the game's picture. The eyes then hold nothing, and 
   to Monado by itself; and the first eight frames with walls. If a frame's copy does not come, it shows the last picture, which has its walls, and vrcompositor draws them for a second,
   then two, four, eight. The log of vrcompositor says each reason ("the play area's walls").
 
+- **While the game loads** (2026-12-28). A game that loads gives SteamVR no new picture, and the last one was copied in every frame with the walls over it, from the eye it had been drawn for. Worn, Pistol
+  Whip starting: "the walls freeze, fixed to my head's view, though they come and go rightly as my hand gets near". Now they are the picture's only while the place it was drawn from follows the head; after 0.1 s in one place
+  they are vrcompositor's (`struct q1w_age`), as with a stream that waits. Pistol Whip's loading, the head moved 30 cm to each side by `fake-motion-monado.patch`, eight pictures each way [M]: SteamVR's own panel goes 100 pixels to and fro in both;
+  the walls' posts stay within a few pixels before, and go some 60 with it now. Before, half of their lines were missing over SteamVR's waiting room too.
+
 The walls are what keeps people from hitting real ones, and two replacements before drew nothing without anybody noticing ([streaming.md](streaming.md), "The play area's bounds
 are SteamVR's again"). To be looked at in a snapshot and worn before the cost is. `tools/headset-dev/walls-trace.patch` has a switch to compare on one boot.
 
@@ -340,6 +399,43 @@ batches a second either way. Whether it was behind at all in these runs was not 
 
 **CPU 7.** The frame threads run realtime on CPUs 4 to 6 with SteamVR's, Monado's, the tracking's and the audio's, 86 % busy in a song at 90 Hz. The thread that waits for the frames has CPU 7 now (patch 21, `encore/frame_thread.h`): it stood ready without
 a CPU for 9.0 % of the time, and does for 0.2 [M]. That alone changed nothing at 90 Hz: 44.9 frames a second, both ways [M].
+
+**Gorilla Tag stood still (2026-12-27).** It passed Meta's check, had its settings from its maker's servers, and showed nothing more: its render thread waited in the frame's End for the host's next frame, and the thread that begins that one waited for the lock of the Vulkan queue, which the render thread held. A Vulkan game of
+VrApi's holds it from the copy of its pictures on; it only came to this when it drew slowly for the first time, as a quick game does not go on beside the wait: Phantom never did. Now the lock is left before End, which takes it itself for the host's own (`patches/40-queue-before-end.patch`).
+
+### Every second frame (2026-12-28)
+
+"In heavy maps, with the debris, it drops" (worn, Beat Saber). The song "$100 Bills" in Expert+ on the bench, every note cut by simulated hands, panels at 90 Hz, SteamVR at 72: the game made 48 pictures a second, with 17 % of the GPU unused. Two causes, one behind the other [M].
+
+**The copy that waited behind the next picture.** The engine copies a finished picture for SteamVR in Vulkan, 0.7 ms, which is another GPU context than the game's, and kgsl holds the copy back until the picture is drawn. The game's next picture waits for nothing: it was on the same of
+kgsl's rings by then, and its 12 ms went first. Now the copy's context is on the ring above, vrcompositor's (`encore/copy_ring.h`; it is written into the ioctl that makes the context, as Vulkan gives a priority only to who has `CAP_SYS_NICE`). The copy follows its picture in less than 1 ms, and the wait at a
+frame's end went from 8 to 3 ms. The rate did not change by that alone.
+
+**SteamVR gave the game every second frame.** vrcompositor adds up the GPU's time, and when a frame comes near the period it lets a game begin one frame in two (its "interleaved reprojection", seen in its frame timings as 27.8 ms from one to the next for 0.6 s at a time). That is made for a
+PC, where a game either keeps the rate or does not, and where the picture between is made up from motion. Here the GPU is always nearly full, by Monado's warp and SteamVR's own work, and nothing is made up: Monado turns the last picture with the head at the panels' rate whatever the game does. So 48 was half
+of 72, with some free moments. SteamVR's own switches (`motionSmoothing` off, each value of `motionSmoothingOverride`) change nothing here [M]. What does is a variable that vrcompositor reads as it starts, `__STEAMVR_OVERRIDE_PPF` [R, 2.19.3]: 1 is every frame. `quest1-steamvr.service` sets it.
+
+It goes before the limit that somebody chose for a game in SteamVR's settings too (`framesToThrottle` under the game's key, "A frame limit", below): with 1 there, Beat Saber's menu stayed at 71.2 instead of 36 [M]. So `quest1-frame-settings` gives it before each
+start only when no game has such a limit. One that is set for the first time holds from SteamVR's next start on, and while there is one, SteamVR halves a heavy game's rate as it did before.
+
+The same song, a head that sways as somebody's who stands, the walls shown, 30 to 35 s, one run each [M]:
+
+| | made a second | worst 5 s | shown | GPU busy |
+| --- | ---: | ---: | ---: | ---: |
+| as it was | 47.9 | 46.5 | 47.8 | 83 % |
+| every frame | 57.6, 57.9 | 53.8, 56.5 | 57.5, 57.8 | 99 % |
+
+With a head that does not move at all, 100 s: 48.4 and 59.7. With SteamVR's menu open over the song it makes no difference: some 32 both ways, as Monado's warp (5.9 ms of each 13.9) and vrcompositor (3.9) leave the game 3.6.
+
+**What is left to 72**: the GPU is full. In ms of each 13.9: the game 7.2 to 7.5 (9.1 a picture), the warp 4.3 (3.5 each, 90 a second), vrcompositor 1.4, the copy 0.6. The warp costs the same with Monado of 2026-12-26 and with the walls hidden.
+(Later that day: this bench had the panels' pictures uncompressed, which a headset has not, so its warp was dearer than the real one, and the warp has become a quarter
+cheaper since: docs/direct-scanout.md, "so does Monado".)
+
+**What a harder song waits for (2026-12-28).** "Power of the Saber Blade" on Expert+ (Original Soundtrack Vol. 6), without that mistake: 66 to 68 pictures a second, 59 to 65 in the worst 5 s, with a quarter of the GPU's time free. The game's main thread is what holds it back: 83 % of a core
+of its own, at 2.3 GHz all the time, and never kept waiting for it (0.5 %). Of what that thread does, 55 % is Unity's own library, 13 % the game's code, 11 % the engine (nearly all of it the way of each call from the game into it), 5 % SteamVR's client library, 4 % the C library [M, `perf`, 8 s].
+Unity's job threads are ready to run and wait for a core half of the time; at the frame threads' priority, by turns of 15 s in one song, the game made no more pictures (68.5, 69.4 without) [M].
+
+Two traps of this bench. A head that does not move is not somebody's: Monado then keeps a picture instead of drawing it again (18 of 90 a second), and vrcompositor draws the walls itself. And `vrdash` with a word it does not know opens the dashboard.
 
 ### The game's own frames, worn (2026-12-25)
 
@@ -497,6 +593,46 @@ Measured in Beat Saber with the recorded head, unworn, panels at 90 Hz: how far 
 
 (The first five seconds of the old code, as the game's window appears, are left out: 4510 on average. The new code is measured with its own arithmetic: that the place itself is right is what the unit test checks, with a head turned by 5 degrees.)
 
+### Which picture is finished is read off its texture (2026-12-27)
+
+**Phantom: Covert Ops still trembled, "often different in the two eyes"** (issue #224). The count of "The newest finished picture" above takes the distance between SteamVR's numbers and the submissions from what most frames say, and that distance is another one in a game at 35 to 45 pictures a second. It then knew nothing (315 frames of 348 in one trace), or believed one too much:
+finished pictures were passed over, and at other moments one was taken that the GPU still worked on.
+
+**What is known for sure is the texture.** Traced in the game with SteamVR 2.19.3:
+
+- vrcompositor makes three textures and gives them to vrclient, in the game, as files. vrclient draws the game's picture into one of them in a render pass and a submission of its own, right before the submission that signals the picture; no barrier says so.
+- The number of a picture reaches vrcompositor one or two frames **after** the submission, not up to 3 ms before it as it was written above: up to two of the three textures hold a picture already whose number is not known yet.
+
+So (`quest1_app_order.h`, with `quest1_apporder.c` in the game and `quest1_apporder_read.c` in vrcompositor): the game's layer writes, for each texture, the count of the last submission that drew into it, in the page both processes have already. vrcompositor's layer asks the kernel once a texture which of its own is the same file (`kcmp`).
+A new number at a place goes with the count its texture has then, if number less count did not go down: a frame that the game missed uses up a number, never a count. A texture that is drawn into again is no longer the picture of its number. Whatever does not fit is "not finished", never a guess.
+
+**Most starts of Phantom froze with it (found and corrected 2026-12-27).** The game made its 71.8 pictures a second and 2.4 to 2.6 of them were shown, for as long as it ran, in seven of eight starts; the eighth was the one that had been looked at. A number whose count did not fit was looked at once more at the next frame, as one whose
+picture was not submitted yet. Numbers never come before that, and by the next frame the texture had the picture of three later; with that wrong pair the next number was the one that did not fit, and so on for good. A frame then had a finished picture only where it may not take one (the texture that the game draws into next), and showed
+its last one again until that was 400 ms old. Now a number is looked at once, as it comes, and of two pairs that contradict each other the later one is right. When nothing is finished for 18 looks the count of the submissions decides for 10 s, and longer each time. The looks of the trace are in `test_app_order.c`: 10 of 10 wrong before, none now.
+Phantom, two starts of two: 70.6 to 71.4 a second [M].
+The count of before stays for what has no such page: another SteamVR, the first pictures of a game.
+
+`test_app_order.c` plays 10 000 looks of a game, a GPU and a vrcompositor each at 72, 90, 35 and 20 pictures a second, with numbers that come late and frames missed: none said to be finished too soon, none of the finished ones not known. On the trace of 300 frames of the real game, a finished picture was known at each.
+
+Measured by turns of 10 s in one start of each game, both ways in one build, panels lit, nobody wearing it, 72 Hz [M]. A probe read each picture's texture as it was taken and its state on the GPU. In the last two columns the GPU was held at 414 MHz, so that Phantom made what it makes in its heavy scenes:
+
+| | Beat Saber, the count | the textures | Phantom, the count | the textures | Phantom slowed, the count | the textures |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| taken before the GPU was done with them | 20 of 2859 | 0 of 2158 | 5 of 2146 | 0 of 3215 | 0 of 1472 | 0 of 2158 |
+| shown a second | 70.8 | 71.7 | 69.5 | 71.2 | 40.9 | 40.6 |
+| finished and never shown, in 5 s | 3.7 | 0.3 | 9.8 | 3.0 | 10.0 | 1.6 |
+| the last one once more, as nothing finished was known, in 5 s | 3.7 | 0 | 1.8 | 0 | 103 | 0 |
+| the longest that one picture stayed | 42 ms | 28 ms | 42 ms | 28 ms | 84 ms | 42 ms |
+
+**What this does not say.** In the slowed game neither way took an unfinished picture. What is gone there is the unevenness, pictures that stayed for up to six frames; whether that was the trembling, only somebody who wears it can tell, and the issue stays open until then.
+And the first probe was wrong: it said that three quarters of the pictures changed after they were shown. It took a number to come before its submission, and so read textures again that held a newer picture by then. Of the 499 that nobody had drawn into two frames later, none had changed.
+
+**A game with several rings goes by the count** (the same day, before any release had it). All the games were run with it, and the Synth Riders demo showed 47.9 pictures a second in one start and 16 to 24 in others, of the 71.8 it made; 63 to 68 with the count, by turns in one start [M]. A trace of 1800 frames says why. SteamVR keeps one texture at each of the
+three places in the games above. This one has nine, three at each place, and each frame looks at three others of them, so the number at a place belongs to a picture in another ring than the texture that the frame has there. Now a place whose texture changes three times within a few seconds means "not one ring" (`q1_rings_one`), and the count decides as before 2026-12-27. Its layer's log says which it is.
+Which frame could show which picture in such a game is not worked out.
+
+With it: Synth Riders 67 to 69, Smash Drums 71 to 72, Kizuna AI 70 to 71, Beat Saber 71 (its menu), each making 71.7 to 71.8 [M].
+
 ### Handed over beside the pick (2026-12-25, taken out on 2026-12-26: above)
 
 SteamVR lets a frame begin, and the one before be handed over, at a moment of its own. In the traces [M] it stood 2 ms before the pick all along at 72 Hz, and wandered from 8 to 12.6 to 4 ms after it at 90 Hz. Each time the finished picture
@@ -571,6 +707,21 @@ throws without end is not made right by it, and many throw now and then.
 **To see it**: `try.sh trace quake` takes two seconds of the engine's calls (`encore/trace.h`), of every submission, wait and signal of the app, vrcompositor and the others (our layer built with `tools/headset-dev/app-trace.patch`, test only). `frames.py` says who is behind on the GPU, which semaphore the app waited for, who signalled it and after how long,
 then two frames event by event. The GPU's own account is `gputrace.sh` and `gpuexcl.py` (tools/headset-dev): each program's time without what preempts it.
 
+**Large broken blocks for one frame as a game lags** (worn, 2026-12-29, Pistol Whip). When nothing says which of a game's pictures is finished, vrcompositor's own choice stood (`q1_take`). That is right while the choice is the picture shown already. A new one is announced
+before it is submitted, though: usually by up to 3 ms, and in the session's log by up to 0.4 s while the game loaded [M]. The GPU has not begun it then, and the copy was made from whatever its texture held, tile by tile. Now the last copy stays while the GPU has finished no picture of the
+game's since the frame before, for 1.5 s at most (`Q1_TAKE_IDLE_NS`), and after a silence for three frames at most (`Q1_TAKE_HUSH`): `test_hush` in `test_app_done.c`. The log's line about a game's pictures counts the new ones shown that nothing proved finished: in 5 s of
+Phantom: Covert Ops' loading, 85 frames had nothing known, and no picture was shown unproven [M, on the headset, panels lit].
+
+### What the engine draws, in the right eye (2026-12-29)
+
+Worn, Phantom: Covert Ops: the text of its loading and "view recentred" stood far too much to the side in the right eye, while the game itself was right. SteamVR has no layer for these (a colour scale, a cylinder), so the engine draws them as each eye sees them and shows them on a quad
+before that eye (`drawn_layers.cpp`). Both quads took their picture from one chain of two layers, the right eye's by `imageArrayIndex` 1. **SteamVR shows a quad the first layer of its chain, whatever `imageArrayIndex` says**: a program of ours with a red first layer and a green second one
+showed both eyes red, and each its colour with a chain an eye [M]. The middle of a view is elsewhere in each eye, hence the text to the side. Each eye has a chain of its own now, and a quad of a game's own that names another layer than the first is drawn by the engine too (patch 62,
+`encore/quad_part.h`).
+
+The two quads were also as large as the view, for a line of text: all that SteamVR and Monado draw then went through two translucent panels, at every frame of the panels ("Two pictures over the whole view" above has what that costs). They are as large as what is drawn on them now; SteamVR
+shows the part of a picture that it is given, the right way up [M, the same program].
+
 ## The field of view
 
 A game asks `vrapi_GetSystemProperty...` for it, 7 and 8, and Meta's runtime answers with twice the wider side of the left eye (`libvrapiimpl.so`, 0x183484 and 0x1836e8) [R]. The Quest 1's eye is 52 and 42 degrees to the sides, 47 up and 53 down ([quest1-lens.md](quest1-lens.md)): **104 by 106**.
@@ -616,18 +767,35 @@ So a game has about 1 GB before anything of it is compressed, half of Android's.
 - The game's own cold memory then goes to zram (a page back: 20 us). Textures and eye pictures cannot: they are the GPU's, and are never swapped. A game with much of them is the one that will not fit.
 - The engine without ANGLE saves its copies of what it uploads and its pipelines. The Java machine has 512 MB at most, 16 at the start.
 - Under 80 MB when that is a danger (2026-12-26, below), or 200 with the storage thrashing, the game is ended before the headset freezes (`q1_memguard.c`).
-- **If a game does not fit**: end Steam's web interface while it runs. Steam starts it again within 5 s by itself, so it takes a hold (its start delayed while `encore-wants-mb` exists), and the dashboard then opens late.
-  Not done: to be decided with the first game that needs it.
+- **A game that needs nearly all there is** has the kernel set for it while it runs (`quest1-gameswap`): [performance.md](performance.md), "Pistol Whip beside Steam".
+- **If a game does not fit**, it is ended. Ending Steam's and SteamVR's web interfaces for it was tried on 2026-12-27 and taken out ([performance.md](performance.md), "Steam's menus ended for a game"): they stay beside every game.
 
 **A game that takes memory faster than it is compressed (2026-12-26).** The Synth Riders demo and Pistol Whip, started from Steam, were ended 13 and 24 s after they came in front, before their first page: `q1-memguard` saw 49 and 65 MB available for 2 s. That was no danger: 5.7 GB
 of swap free, a ratio of 5 in zram, 31 and 45 pages a second read back from storage [M]. The interfaces had nothing left to give (21 and 123 MB), and the game took 50 MB a second, faster than the kernel compresses. Two changes:
 
-- **The game makes room itself.** Under 220 MB available, and until there are 320, `memory.high` of the cgroup of Steam's processes, where the game is, goes 64 MB a second under what they hold, never under 300 MB: the game's own cold pages are compressed, and what takes more there does that work first (`gamebrake_high`,
+- **The game makes room itself.** Under 110 MB available, and until there are 170 (220 and 320 until 2026-12-27), `memory.high` of the cgroup of Steam's processes, where the game is, goes 64 MB a second under what they hold, never under 300 MB: the game's own cold pages are compressed, and what takes more there does that work first (`gamebrake_high`,
   `src/memguard/q1_webtrim.h`).
 - **Little memory alone ends nothing for 12 s.** After 2 s as before with less than 512 MB of swap free or 400 pages a second read from storage (`low_ends`); a game that loads reads 100 to 200 of its own files.
 
 Synth Riders, started four times from Steam with 609 to 1222 MB available, was ended in none, and showed 62 to 71 pictures a second in its menu 100 s later, with 291 to 327 MB available; the least on the way was 45 [M]. (With 600 MB kept for it and 150 pages a second, one start of two was ended.) **Pistol Whip does not fit**: ended 45 s after its start with 58 MB available (issue #211), when the game and Steam together held 577 MB: the rest is its textures,
-which cannot be compressed.
+which cannot be compressed. **2026-12-27:** it now comes to a first picture, 61 s after its start with 286 MB available, stands still there, and reads its own code back from storage 1000 to 3600 times a second. The headset froze and started again 60 s after it began, for a fault in the kernel that this brings out
+(docs/kernel-security.md, "A freeze under memory pressure that was the kernel's own fault"). `q1-memguard` ends a game that goes on like that for 15 s. **The same evening it fits**: [performance.md](performance.md), "Pistol Whip beside Steam".
+
+**Three pictures of an eye, not nine (2026-12-27).** A game of VrApi's (the interface of the first Quest games) draws into three textures in turn. Venture gave each its own chain of SteamVR's, and SteamVR makes three pictures for a chain: nine, of 1216x1344 for each eye, 118 MB where 39 do, and
+again as much for each other way a layer was shown. A chain now belongs to the place of a slot in a submission (`encore/places.h`, `patches/39-pictures-once.patch`), which is the first one for nearly every game. Retropolis, Elixir and V-Speedway: one chain where there were three [M].
+
+**A layer that the engine draws reads the game's texture itself (2026-12-27).** SteamVR shows no layer around the player (equirect), so the engine draws those into the picture. It read them from a chain of SteamVR's too, which took a copy each frame: V-Speedway's sky is 8192x4096, SteamVR refused its 402 MB every time, and
+nothing of the game was ever shown. On the headset's own OpenGL driver Vulkan sees the game's textures already, so the sky is read where it is (`shared_image`): V-Speedway shows 70 to 71 pictures a second, its first after 37 s [M].
+It then stood upside down, its "LOADING" with it: the game's matrix mirrors the sky, which a Quest shows upright, as it does a cylinder (`patches/42-sky-upright.patch`).
+
+**The files of a game (2026-12-27).** What the largest blocks of a game's memory are was listed for the first time (Gorilla Tag, loaded: 2008 MB of plain memory, 1.2 GB of it in zram, beside 870 MB of textures). One of them, 132 MB, began with `ELF`: the game's own program, whole. A game that maps a file got a copy of all of it
+in plain memory, which can only go to zram, and the linker made another one of each library as it loaded it. On Android both are the file: what is read of it can be dropped again and costs nothing. So it is now (`patches/44-files-in-place.patch`, `encore/file_pages.h`): a private mapping of a file is Linux's own private mapping of it, and of a library
+the pieces of 64 kB that are still the file's after the relocation, compared byte by byte, become the file's pages. A page that is written to is the game's from then on. Code that a game maps itself stays a copy, as the engine looks at it as it is mapped.
+
+| No longer copied [M] | mapped by the game | loaded by the linker |
+| --- | --- | --- |
+| Gorilla Tag | 213 MB | 124 MB |
+| Pistol Whip | 87 MB | 79 MB |
 
 **The start's garbage (2026-12-25).** 13 to 15 s into Beat Saber's first song the picture stood still for 1.1 to 1.2 s, in two starts of three; 2.6 s once with the dashboard open [M, the engine's `[stall]` lines: cause gc, 17,000 to 20,000 pages read back]. It was the Java machine's collector.
 Its heap has 110 MB after the start, of which 37 live, and was collected when the young generation was full, about a minute later: by then it had gone to zram, and all of it came back page by page with the Java machine stopped. It is collected at the first frame now, where a game loads
@@ -640,6 +808,24 @@ can help [G: the log had no stack of the main thread]. It did not come back in 1
 So the engine looks for just that (patch 26, `encore/still.h`): no frame for 6 s, threads in the collector's handler, the main one waiting in a call, and all where they were 6 s later. It ends the game then, and `encore-cli` starts it again, once, when it was not three minutes old. Seen on the
 headset with a game made to stand still: ended 12 s after its last frame, started again, and not a third time [M]. The log now also says what is on the stack of a thread without frame records, the main one among them, for the next time.
 
+## The controllers of a game (2026-12-27)
+
+Worn, 2026-12-27: Pistol Whip, Gorilla Tag and Phantom: Covert Ops had no controllers at all. Nothing was drawn in the hands and nothing answered.
+
+Phantom also "makes the screens all black": that is its first page, some green lines on a black ground that ask for a click of the thumbstick. The click did go through on the bench with simulated controllers, before the change below as after it, held in front of the head, with fingers on them or lying aside. So why it does
+not when the headset is worn (issue #217) is not known yet.
+
+**The cause was ours.** `driver_quest1` told SteamVR of every Touch controller that it will drift in yaw (`Prop_WillDriftInYaw_Bool`), a line from the first days, when a controller had its motion sensor alone. SteamVR's OpenXR then gives a game the orientation as tracked and the position as not valid [M]:
+
+| What the game gets for each hand | Before | Now |
+| --- | --- | --- |
+| An OpenXR game, `XrSpaceLocationFlags` | 5 (Pistol Whip) | 15 (Beat Saber, Hand Physics Lab) |
+| A VrApi game, the tracking status | 133 (Gorilla Tag) | 143 (Phantom) |
+
+The position itself was in the answer all the same, so a game that does not look at the flags played as it should (Beat Saber), and one that does had no controllers. The property is said now only for a headset without Meta's tracking.
+
+**Why it was not seen before.** All of the benches counted pictures. The game had said it in its own log at every start: "LEFT Tracking status: False" (Pistol Whip). So a game counts as running only when it is seen to have its controllers: `tools/headset-dev/questgames/inputs.py` reads what the engine gave the game.
+
 ## Hands (2026-12-26)
 
 Worn, Hand Physics Lab (issue #218): "the hands are too small, the controllers too, the controllers are placed wrong, and the game does not clearly see that I went over to my hands".
@@ -648,32 +834,146 @@ Worn, Hand Physics Lab (issue #218): "the hands are too small, the controllers t
   also for the hand that holds a controller. The size told to the game (`XrHandTrackingScaleFB`) is measured on the knuckles, no longer on the palm's first joints, whose place differs from one runtime to the next.
 - **The change to hands.** Our driver keeps one device for a hand, whatever it holds, so SteamVR says "Touch controller" all along, and the engine hides the tracked hands of somebody who holds controllers. For a game that tracks hands, a hand whose device has no render model is a free one now: its interaction profile is
   empty, the game hears the event of a Quest and gets the hands (`encore/free_hands.h`, patch 35). A game that does not track hands goes on with the pinch as its trigger.
-- The controllers' rotation: not found yet.
+- **The controllers' rotation: the game took the player for one with free hands** (2026-12-27, read from inside the running game with the developer interface of a bench engine). Its hands follow either the controllers or the
+  tracked hands, each from its own frame, and those two frames are a quarter turn apart. Which one is up to `OVRInput`, whose controller in use is none until a finger touches something [M]:
 
-On the headset the game starts with it and draws hands of a usual size. The change from controllers to hands was not seen there yet: it takes real hands.
+  | Two simulated controllers, held still | `InputManager.InputType` | Fingers along the controller's own direction |
+  | --- | --- | --- |
+  | nothing touched, before | 10, hand tracking | 0.22 and 0.11 of 1: they point aside and up |
+  | the trigger of one hand touched for a moment | 5, controllers | 0.93 and 0.97 |
+  | nothing touched, now | 5, controllers | 0.94 and 0.97 |
+
+  The game's log says it too: "SWITCH TO CONTROLLERS", which the log of the worn session does not have in 25 s of play. The engine now says of a hand that holds a controller that its trigger is touched, a quarter of a second every two
+  seconds, until the first real contact (`encore/first_touch.h`, patch 45); a free hand is left alone. **Not known:** why no real contact came in those 25 s, when a touch of one trigger is enough. The engine writes the
+  first one of each hand in the game's log ("first contact of the right hand"), so the next worn session tells. **It did: see "Worn again", below.**
+  The place itself was right all along: the game has the controllers 39.4 degrees under SteamVR's own pose and 5 cm behind it, which is what Meta's runtime gives, within 3 mm.
+
+On the headset the game starts with it and draws hands of a usual size.
+
+### Worn again, 2026-12-27: three more faults
+
+"It still takes the controllers for hands, and their rotation is still broken; the hands have the right size, but three of my fingers are too near the thumb; and when both hands are lost the game goes over to the controllers."
+
+- **Controllers taken for hands.** What the game does was read from its own code: it goes over to the controllers when `OVRInput` has them in use **and neither hand is tracked**, and to the hands as soon as one is. The log of the worn
+  session has "SWITCH TO HAND TRACKING" 30 ms after a finger's first contact. The game says that it requires hand tracking, from which the engine took it for one without controllers and gave it the hands that SteamVR draws around held
+  ones. It suggests bindings for the Touch controllers too: such a game gets hands only while they are free now (`patches/46-hands-or-controllers.patch`). On a Quest it is no different.
+- **Both hands lost.** The device of a hand out of sight got its controller's render model back, by which the engine knows a held controller. In the hands' mode it stays without one until a controller is taken (`controllers_update.cpp`), and
+  a device that is not connected stays what it was.
+- **The fingers.** An artificial pair of hands, of the shape of Meta's own bind skeleton, was given to the driver in `q1handsd`'s place, and what the game received was compared bone by bone: every finger is right to 0.2 degree. The
+  **wrist** is not: SteamVR's points 17 degrees nearer the thumb and 12.5 out of the hand's plane. Meta's older skeleton has no bone in the palm for the index, middle and ring fingers, so OVRPlugin gives those three from the wrist, and they turn by what it is off;
+  the thumb and the little finger have one, and were right. The wrist is made from the knuckles now, for VrApi's games too (`encore/wrist.h`, patch 47).
+
+The same artificial hands through a whole change, with the game's own words [R, one run]:
+
+| | Before | Now |
+| --- | --- | --- |
+| controllers held | hands, once a finger moves (worn) | "SWITCH TO CONTROLLERS", and it stays |
+| hands seen | "SWITCH TO HAND TRACKING" | the same |
+| both hands lost for 25 s | "SWITCH TO CONTROLLERS" within 0.4 s | nothing: it waits for the hands |
+| controllers taken again | | "SWITCH TO CONTROLLERS" |
+| the wrist, off by | 17.1 and 12.5 degrees | 0.0 |
+
+Not worn yet.
 
 ## 32-bit games
 
-**How many.** Meta has asked for 64-bit since 2019-12-19, and lets apps submitted before go on with 32-bit updates ([VRC.Quest.Packaging.6](https://developers.meta.com/vr/resources/vrc-quest-packaging-6/)). The Quest's
+**They run since 2026-12-28.** Meta has asked for 64-bit since 2019-12-19, and lets apps submitted before go on with 32-bit updates ([VRC.Quest.Packaging.6](https://developers.meta.com/vr/resources/vrc-quest-packaging-6/)). The Quest's
 store passed 100 titles around then, and had 170 in the spring of 2020, 113 of them games ([UploadVR](https://uploadvr.com/oculus-quest-store-stats-2020/)). So: **at most about a hundred, the oldest ones**, less those that moved to 64-bit in an update; no public
-list says which. Venture's compatibility page names 188 games and does not say either. The way to know is to read which `lib/` folder the APKs in an owner's library have.
+list says which. In one owner's library, some 15 of 75.
 
-**How to run them.** This CPU runs 32-bit code, and our kernel has `CONFIG_COMPAT`. But a process is 32-bit or 64-bit, from its start.
+This CPU runs 32-bit code, but a Linux process is 32-bit or 64-bit from its start, and the engine, the graphics driver and SteamVR's library are 64-bit. Three ways were weighed (2026-12-25): Venture's translator, a 32-bit engine with everything
+under it, or 32-bit code inside the 64-bit engine by our own kernel. The engine has the first and the third; the second would have been a second copy of everything in memory.
 
-| | What it takes | Speed | Against it |
-| --- | --- | --- | --- |
-| **A. The translator back** (Dynarmic, `src/jit`, 149,000 lines of Venture's, plus four files of `cpu/`) | lines out of `cut.txt` and in our CMake file; its caches made to fit 4 GB. The 32-bit side of VrApi, OpenXR, OpenGL ES, the NDK and Java is in our engine already (16,000 lines) [R] | the game's code slower than native, by how much here is unknown; the driver, the engine and SteamVR stay native, 64-bit | memory for translated code; a slow first minute |
-| **B. A 32-bit engine** with Meta's 32-bit driver (`/vendor/lib`) | a 32-bit glibc, JRE, FFmpeg, libhybris and bionic; Meta's 32-bit libraries, which the installer leaves out (`meta-exclude.txt`); an engine written for 64-bit hosts; and SteamVR's client library exists for arm64 only, so a second process and a protocol between them | native | the most work by far, and a second copy of everything in memory |
-| **C. 32-bit code inside the 64-bit engine**, by our kernel | a call that runs a thread in AArch32 with given registers until it makes a system call, faults or gets a signal, and comes back with them (some hundreds of lines, in the arm64 entry code of our 4.4); a CPU back end that uses it in the translator's place. All the rest as in A | native; each call to OpenGL or the system costs two kernel entries, about 1 us [G] | the kernel's most delicate code; only for this headset |
+| First Contact, from Steam's library, SteamVR at 72 Hz [M] | shown a second, once it is loaded | |
+| --- | ---: | --- |
+| Venture's translator (Dynarmic for arm64), as it is | 22 on average, 9 to 25 | started from a shell |
+| its code on the CPU itself | 45 to 47 | a quarter of the main thread in the kernel, a fifth in the engine |
+| and its own copies of what it asks most | **69 to 70**, 3 min without a change | |
 
-**Recommendation: A first, then C if a game that matters is too slow.** A is known to work with these games on PCs and needs nothing new; C replaces only the translator, keeps all that A brings back, and is what "native speed" means here. B is not worth it. A 32-bit game on Vulkan runs
-with none of them: the engine's 32-bit side has no Vulkan [R].
+### On the CPU itself
 
-**Said before the download** (2026-12-25). Such a game of the store was downloaded whole, and refused at its start only (seen with one, a free demo). What Venture's code reads of Meta's answers has
-nothing about the processor [R], so `encore-cli` reads the list of files at the end of the APK (`encore/apk_end.h`: the last 64 KB, and the list itself when it is longer) by the range
-requests that Venture's code has for Meta's file servers, for `details`, so when the game's page opens, and again for `install`. The page then says "32-bit apps do not run" and offers no "Install". An end
-that does not come, or cannot be read, holds nothing up. Made-up APKs [T], and Meta's servers [M]: a 32-bit demo is refused after 3 s and nothing of it is written; 7 of the first 32 games of a
-library's 75 for this headset are 32-bit. The question takes 2 to 5 s for most, 33 s once.
+`kernel/a32_run.c`: a thread of a 64-bit process gives the registers of a 32-bit program to one private `prctl` and goes on in AArch32, in the same memory. It is back from that call at the first of: a system call, an access without an
+answer, an instruction that the CPU does not know, a signal. Nothing of a 32-bit system call is done by the kernel: the engine answers it. The 64-bit registers wait in the kernel meanwhile, so a signal's handler, the JVM's among them, always
+runs on the 64-bit side. The vector registers are the same in both states, so the caller loads and keeps them. A call and its way back: 0.42 us [M].
+
+- **The engine's side** is `cpu/native_a32.cpp`, a CPU like the translator's for the rest of Venture, which had all else already: the first 4 GB of the process kept for the game (`platform/posix/low_memory.cpp`), the 32-bit forms of Android's, OpenGL's
+  and VrApi's calls, 64-bit Java under a 32-bit game. Vulkan has none there, and no 32-bit game was seen to need it: this kind asks for OpenGL as it finds no Vulkan.
+- **The translator is still there**, for a headset whose kernel has not been updated yet (`fastboot boot` of an older image) and for comparisons (`VENTURE_CPU_ENGINE=dynarmic`).
+- **Checked** without a headset too: `tools/vm/a32run.sh` tries every way out, thumb, the thread pointers and the vector registers of 12 threads on 4 CPUs, in QEMU with the headset's kernel. The same program runs on the headset.
+
+### What a game asks most
+
+Each call of the game into the engine is such a system call, where a 64-bit game's is a branch. First Contact made 60 million in 80 s [M, `VENTURE_HLE_CENSUS`]: 21 % copies of memory, 30 % locks taken and given back, 13 % `floorf`, 11 %
+`pthread_getspecific`, 4 % `gettid`. `hle/libc/guest_a32.S` has these and a few like them as 32-bit code of the game's own, by the engine's own rules: a lock that is free, or held by the same thread, is taken there; one that somebody waits for goes on to the
+engine. `tests/test_encore_a32.py` runs them against plain ones in `qemu-arm`. Journey of the Gods asked for 9 million capital letters (`toupper`) as it loaded: they are there too. So are `qsort` and `bsearch` (`guest_a32_sort.c`): each comparison is the game's, a way from the engine to it and
+back, and Creed showed nothing for minutes as it made the tables of its sounds. Venture does the same for 64-bit games (`hle/libc/guest_strings.cpp`), and for 32-bit ones up to 8 bytes: its translator was slower beyond.
+
+**Calls that were left out.** Venture has the VrApi calls of version 1.21 for 32-bit games, and a game that asks for a later one is ended there: `vrapi_WaitFrame` and the other frame calls, the hands, the colours, the newer swapchains
+(`patches/51-newer-vrapi-calls.patch`; nothing that they point to is of another size in 32 bits). The same for `localeconv` and a few more of the C library (`hle/libc/more_a32.cpp`). Half + Half and X-Fitness were ended by these.
+
+**X-Fitness stands still for 46 s if no controller is awake as it starts** [M]: it makes a sound into vibrations by the controllers' own rate, which is 0 then, and its loop goes around a billion times. That is the game's own code; nothing of ours is in it.
+
+**Loading.** Journey of the Gods stood still for 26 s, then 17 s, as it loaded [M]. 40 % of that was the kernel making `/proc/self/maps` into text: for each block that a 32-bit game unpacked, the engine read the whole map to know whether an address was the
+game's (`memory_accessible`). It asks its own map now (`patches/50-a32-on-the-cpu.patch`): **one wait of 4 s** is left of the 43.
+
+**Tried** (2026-12-28, from Steam's library, the panels lit, nobody wearing the headset, so the first pages and what runs by itself): the table under "Which games were tried".
+
+**Said before the download.** What Venture's code reads of Meta's answers has nothing about the processor [R], so `encore-cli` reads the list of files at the end of the APK (`encore/apk_end.h`: the last 64 KB, and the list itself when it is longer) by the range
+requests that Venture's code has for Meta's file servers, for `details`, so when the game's page opens, and again for `install`. A game with code for another processor alone is refused there, with its words. An end that does not come, or cannot be read,
+holds nothing up. Until 2026-12-28 32-bit games were refused this way too. The question takes 2 to 5 s for most, 33 s once.
+
+### Three things that ended a Mono game (2026-12-28)
+
+POKER VR (32-bit, Unity 2019.4 with Mono) never showed a picture. Behind the first cause there was a second, and behind that a third; none is that game's own.
+
+**One library, one handle.** `dlopen()` of a library that is open gives the same handle again on Android, and Unity tells its plugins apart by it. A 32-bit game cannot have the engine's pointer, so it gets a number, and got a new one each time. Unity's Oculus plugin is opened from
+Java and from C#: Unity took it for two, each registered its display, the first was set up and the second started. That one waited for ever (`OculusDisplayProvider::GfxThread_Start`) for what Java had told the first [M, both objects read in the game's memory: the first told, the second waiting].
+A library has one number now until it is closed as often as it was opened (`encore/open_libraries.h`, patch 54). This is for every 32-bit game with that plugin, so from Unity 2019 on.
+
+**A library that has nothing to give.** The engine has AAudio for 64-bit games only. A 32-bit one got `libaaudio.so` from `dlopen()` and nothing from `dlsym()`: FMOD's own library, which looks for the first alone, called address 0. The library is not there for these games now, as on an Android
+before 8, and FMOD goes on to OpenSL ES (`encore/absent_library.h`, patch 56).
+
+**A thread at rest.** Mono's collector, as il2cpp's, stops each thread that ever ran managed code by a signal and waits until all have answered. The engine runs such a handler when the thread is in the game's code or waits in one of the engine's own functions. A thread that called the game once and
+went back to its own loop does neither, and never answered: `encore/still.h` ended the game after 27 s. Venture had this for the threads of the sound's callbacks alone. On Android the kernel runs the handler wherever the thread is. Nobody uses the guest side of such a thread meanwhile
+(registers, stack, thread pointer), so another host thread borrows it for the handler, one for each thread that is stopped at once, and the owner waits before it enters the game again (`core/at_rest.h`, patch 57; `tests/test_encore_at_rest.py`). It is the same code for 64-bit games. In POKER VR it was
+one thread, asked each time the memory was cleared [M, the engine's log]; it has no name of its own, so whose it is is not known.
+
+With all three: its first picture after 24 s, then 37 to 45 a second, both controllers [M, unworn].
+
+### Written after it was freed (2026-12-28)
+
+Oculus First Contact ended once in five starts on a block of memory whose first 8 bytes were the numbers 4 and 2 (issue #295): something had written to it after it was freed. Who did is not known. **On Android nobody would have noticed**: its malloc (jemalloc there) keeps its lists beside the
+blocks, so what a game writes into a free one is read by nobody. The engine's malloc is mimalloc, which has the address of the next free block in the first 8 bytes of each. Venture knew the other half of it: a game that *reads* a block it has just freed finds it as it was, since the last 16 of a thread are kept back.
+
+**Now** a free block holds that address twice, the second time inverted (`files/cmake/mimalloc.patch`, `patches/60-written-blocks.patch`). When the two do not fit, the one that still names a block of the same list is taken, the game goes on, and the engine's log has "The game wrote into memory that it had freed".
+A block has at least 16 bytes for it, as on Android. It is there for 64-bit and 32-bit games.
+
+| `test/late_write_test.cpp` on the headset [M] | a write into a freed block | a malloc and a free of 16, 64, 400 bytes |
+| --- | --- | --- |
+| mimalloc as it was | the crash of First Contact | 32, 36, 59 ns |
+| its own check (`MI_ENCODE_FREELIST`) | a crash when another thread had freed it; one byte written goes unseen now and then | 60, 68, 95 ns |
+| this | goes on, 20 runs of 30 cases, and nothing is lost in 200,000 more | 37, 41, 64 ns |
+
+The games are as fast as before, the two engines in turn on one boot (old, new, new, old) [M, unworn]: Oculus First Contact 64 to 66, 64 to 66, 66 to 68, 65 to 67 pictures a second a minute after its start, SUPERHOT VR (demo) 69 to 70, 69, 68 to 69, 68 to 69, Beat Saber the same pictures in the same seconds, Hand Physics Lab 54 to 56, 54 to 56, 55 to 57, 51 to 53 (64 to 68 in the afternoon, with the old one: not explained).
+All 11 starts of First Contact on the new one ran, and none had such a write: the crash of the report has not come back with either engine.
+
+### What a file costs (2026-12-28)
+
+Pistol Whip took 110 s from "Play" to its menu, most of it black. Its loading thread spent 63 % of its first seconds in one function of the engine, `resolve_path` [M, `perf`]: every `open()`, `stat()` and `access()` of a game asked for the real path of the file twice, which looks at each folder
+from the root of the disk, and compared the path with nine folders of the headset before that. Unity asks for thousands of files as it loads, most of them "inside" its OBB file, where nothing can be. Now (`encore/inside.h`, patch 55, `tests/test_encore_inside.py`):
+
+- the real path is only asked for when there is a link below the game's own folder, which is all that can lead out of it;
+- the headset's folders are only compared when the path begins as one of them does;
+- a path that goes on below an OBB file is answered at once.
+
+| Pistol Whip, "Play" to its menu | [M], unworn, beside Steam |
+| --- | --- |
+| before | 110, 111 s |
+| the first two points | 99 s |
+| all three | 79, 74, 78, 79 s |
+
+**Tried and left out**: more read ahead from the storage than the 16 KiB that `quest1-gameswap` sets for such a game. With the engine as it was, 512 KiB gave 103 and 88 s. With all three points it makes no difference: 79 and 79 s with 16 KiB, 74 with 128, 78 with 512, and the
+game runs the same afterwards (70 to 71 a second).
 
 ## Ownership
 
@@ -699,6 +999,10 @@ break it at any time. The owner decided on 2026-12-24 to publish the source all 
 nothing of Meta, and `encore-engine` starts nothing, on another kernel than ours, `monterey-proteus`, which starts on a Quest 1 alone
 (`encore/kernel.h`; the owner's idea).
 
+**An app that may not know who plays (2026-12-27).** The Z-Race demo closed itself 2 s after its first picture: it had asked who is signed in, and the engine answered with an error. Meta gives an app the player's number only if its maker asked for it (its "Data Use Checkup"); for the others `/me` says yes, with the number 0 and no name, and
+developers [see the same on the headset](https://communityforums.atmeta.com/discussions/dev-tools/metaxr-users-getloggedinuser-always-returning-oculus-id--0-and-empty-name/1178080). Venture took 0 for a broken answer, for this question and for the app's own token. It is passed on now
+(`patches/41-no-user-id.patch`). Thirteen of the 26 games started that day have it so, Hand Physics Lab, Open Brush, Elixir and VR Blast among them [M]. Whether the account owns the game is another question, asked at each start as before.
+
 ## An APK file
 
 2026-12-24 (the owner's request: ALVR, WiVRn, ports of games made for the Quest 1, "not piracy"). `encore-cli add PATH [OBB...]`
@@ -711,7 +1015,7 @@ remove, unless Meta's store sells the app. Code:
 
 - **Read from the APK itself**: package, label, icon, version, minSdk, ABI, `com.oculus.supportedDevices`, what makes it a VR app
   (`vr_only`, the head-tracking feature, a VR category, VrApi's or OpenXR's library).
-- **Refused**, each with its words: no arm64 code (32-bit, or another processor), minSdk over 29 or a list of devices without the Quest 1,
+- **Refused**, each with its words: no ARM code (another processor), minSdk over 29 or a list of devices without the Quest 1,
   not a VR app, no valid signature, a ZIP with a path that climbs out, several APKs.
 - **Whose it is.** The package name is looked up in [OculusDB](https://oculusdb.rui2015.me) (a community's public database of Meta's
   store; only the package name is sent, with no account). **Meta itself has no lookup by package name that we know of** [R: Venture uses
@@ -769,6 +1073,8 @@ Looked at on 2026-12-24 for ALVR and WiVRn [R], not written.
 - **Downloads** (2026-12-26, #219): a button on every page but the start's and the engine's, with the percentage of what is under way, opens what was
   downloaded or installed since the window opened: that one first, with its bar and "Cancel", then those that ended, installed, stopped or failed with the
   reason. A press on a game of the library opens its page. The list is not kept: it goes with the window, as a download does.
+- **Several downloads** (2026-12-28, #287): "Install" on another game while one is under way puts it behind those asked for before, and it says "Waiting", in the library, on its page and in the list, each with its own
+  "Cancel". The next one starts when the one before ends, also when that failed or was cancelled; the button of the downloads says how many are left. One at a time, as `encore-cli` does them. What waits goes with the window too.
 - **The library is scrolled by pulling it**, or with the stick (`pull.h`). The stick arrives as a mouse wheel's notches: `q1apps` asks SteamVR for
   discrete scroll events and presses X's buttons 4 and 5 (`q1overlay.h`). Each notch was drawn at once, 90 pixels further, and the page stood until the
   next: it jumped (#219). The page now goes to where the notches point over time, as a damped spring (`Glide`), at most 60 drawings a second, at whole
@@ -778,12 +1084,14 @@ Looked at on 2026-12-24 for ALVR and WiVRn [R], not written.
   with made-up contents.
 - **The account**: `encore-cli` alone has the token. It is in a file of mode 0600 (sealed, or in a keyring when there is one), never on a command line, never
   printed; the game gets answers through a pipe, not the token.
+- **The engine follows the system by itself** (2026-12-29). An update brings another one, in `/usr/local/lib/encore`, and a game takes the one that is put together in the user's folder. Only Encore's window looked whether the two are the same. After the update of that night the headset
+  still had the engine of before [M], and who starts the games from Steam's library would have kept it for good, with all that had been fixed since. `quest1-encore-engine.service` looks at each start of the headset (`encore-setup.py renew`): nothing to do, or put together anew in a second or two, with nothing downloaded; the
+  games are made ready again 150 s later, once Steam is open. An engine that needs another release of Venture's still waits for Encore's window, which asks before it downloads.
 - **Signing in** happens on Meta's page in a browser; that page ends on an `oculus://` address, which has to come back. Two ways, both listening:
   the desktop's handler of such links (`encore-sign-in.desktop`: Chromium, Firefox), and Steam's own browser, always there, which has nothing to open
   them with: its debug port, on this headset alone, tells where the page wants to go. Only the page's navigation is asked for, never what is typed or sent, and only for
   Meta's pages. Not tried yet [G].
-- **Memory**: a game asks for 1500 MB in `/run/user/1000/encore-wants-mb`; `q1-memguard` then compresses the web interfaces, once as the game starts and
-  after that while nobody sees them, up to that much, instead of under 300 MB (`src/memguard/q1_webtrim.h`; docs/performance.md, 2026-12-25). The engine counts as an app: when memory runs out it goes first.
+- **Memory**: a game asks for 1500 MB in `/run/user/1000/encore-wants-mb`; `q1-memguard` then compresses the web interfaces while the dashboard has stayed shown since that game started, instead of under 300 MB. Shown again after the dashboard was hidden, the player asked for the menus, and that compression stops. Without a game the interfaces keep 300 MB and 200 MB (`src/memguard/q1_webtrim.h`; docs/performance.md, 2026-12-25 and 2026-12-27). The engine counts as an app: when memory runs out it goes first.
 - **Steam's library follows by itself**, with nothing to press: Encore is in it from the first start of Steam (`quest1-encore.service`, once) and behind the
   dashboard's "+"; each installed game has its entry, with its name and pictures, and loses it when it is uninstalled. Added and removed with Steam's own
   functions (`SteamClient.Apps`, those that its own page and Decky's plugins call) through its debug port, as our tab in the quick menu; if a new Steam lacks
@@ -935,7 +1243,20 @@ Phantom: Covert Ops (VrApi) asks for a click of the thumbstick to reset the view
 the hand's own `ovrButton_LThumb` or `ovrButton_RThumb`. The engine set the first alone. The Quest sets both: of the open source games that ran there
 through VrApi, RTCWQuest reads the first and ioq3quest the second. **Now** both are set, in the state and in the capabilities (`patches/37-stick-click.patch`,
 `encore/vrapi_buttons.h`). Tried on the headset with nobody wearing it and simulated clicks [R]: Phantom's "reset camera" page goes on with a click
-with or without this change, so what stopped it when it was worn is something else, still open like Hand Physics Lab's (OpenXR, not concerned by these bits).
+with or without this change, so what stopped it when it was worn is something else.
+
+**Found on 2026-12-28: the controller was gone at the very moment of the click.** Our driver moves the hand that SteamVR draws around a controller with the fingers on it, and only when a finger moves. For
+a moment after each such move SteamVR's OpenXR says that this hand is tracked, and as a free one (the driver has one device for a hand, whatever it holds, so its skeleton is declared fully tracked). A VrApi game
+has one device for each hand, and the engine put the "tracked hand" in the controller's place: a thumb laid on the stick took away the controller whose stick it clicks. **Now** a hand whose device has a render model holds a
+controller, and no hand is given for it (`patches/48-held-is-no-hand.patch`, `encore/free_hands.h`).
+
+Why no bench had shown it: a simulated press did not move the drawn hand. It does now (`controllers_update.cpp`). Phantom's page, a thumb laid on both sticks and three clicks, one run each: [R]
+
+| | The page after the three clicks |
+| --- | --- |
+| simulated press as it was, engine as it was | goes on |
+| simulated press that moves the hand, engine as it was | still there, as worn |
+| the same press, engine with the patch | goes on |
 
 ## WMR controllers
 
@@ -965,6 +1286,31 @@ stream, the messages a game may show. Licence notices are as they were.
 12 fps. Once a start: the player may open it over the game. `vrdash hide` does not close it since SteamVR 2.19, so the system button
 is pressed through our driver (`/tmp/quest1-ctrl-press`), only when the dashboard is open.
 
+### Hand Physics Lab's 45 pictures a second (2026-12-27)
+
+Started from Steam, in its first scene, nobody wearing the headset [M]. The GPU is 64 to 67 % busy. The game's main thread runs 67 to 69 % of the time on CPU 7, which it has alone at 2304 MHz throughout: 15 ms for each picture, where 72 a second leave 13.9. By `perf`, 73 % of that is the game's own
+code, 10 % the engine, 11 % the kernel (6 % to wake the three threads that compute its physics, as the game asks), 5 % SteamVR's client and libc. With nothing of ours in it, it would be just under 13.9.
+
+**Tried and left out: other CPUs for the physics threads.** They run 11 % of the time each and stand ready without a CPU for 24 %, which looked like the cause. By turns in one start, on CPUs 4 to 7, 4 and 5, 4, 5 and 7, 4 to 6, 0 to 5: 43 to 46 pictures a second in all, and the same 24 %.
+
+**With the panels at 60 Hz** it makes 51 to 55 (two turns, after the first seconds), against 44 to 45 at 72 before and between them: fewer to make, and more made. It is the one of these games for which 60 Hz is the better choice in SteamVR's settings.
+
+### A game started right after another (2026-12-27)
+
+**Beat Saber, closed and started again within some seconds, ran at 40 to 48 pictures a second instead of 71** [M]: SteamVR's dashboard was open over it, with Steam's bar alone, and stayed so for the whole game.
+vrcompositor took 4.4 ms of the GPU for each 13.9 instead of 1.1, Monado 3.0 instead of 2.1. It was found because the same games at the same rates had other figures from one bench to the next: those of a second game were wrong.
+
+What happens [M, SteamVR's log and a probe that asks for the dashboard's state every 20 ms]:
+
+1. The first game ends its session 0.6 s before its process ends. SteamVR takes it for one that ran for 0.6 s, and waits 10 s before it opens the dashboard.
+2. The second game is announced meanwhile, which closes the dashboard. Then those 10 s are over: it opens over the game that is loading. To announce the game once more does not close it.
+3. `vrdash close` pressed the button at the game's first picture, and nobody heard it: no controller was awake, SteamVR had learnt of the simulated one in that very moment, and the press of 0.2 s was over
+   before the controller's bindings were there. So this is the player whose hands are followed, or who holds a gamepad.
+
+**Now** the controller comes first, then 1.5 s, then one press, and a second one only after 9 s (`src/steamvr-quest1/dash_close.h`). A press was answered after 2 to 7 s there, as the game loads; pressed again after 1.5 s, a first
+try of this, the button opened what it had just closed. With one press the dashboard closed 4.4 s after it and stayed closed. Phantom: Covert Ops started
+4 s after Beat Saber's end: 70 to 72 pictures a second at 72, 90 and 104 Hz, with the spectator and without, where it had 49 to 67; vrcompositor and Monado take 1.6 and 2.5 ms, as in a first game, where they took 2.5 and 3.4.
+
 **A frame limit (#65).** Steam's quick menu has gamescope's (`fps_limit`), and nothing for VR in its pages. SteamVR's own is "framesToThrottle", in its dashboard's page and, for each application, in vrcompositor (read under the application's key, with
 `additionalFramesToPredict`) [R]. Tried on 2026-12-25 with Beat Saber in a song at 72 Hz, `framesToThrottle` 1 under the game's key: 36.0 fps, every frame shown twice
 (28.2 ms each), 71.8 again without it.
@@ -990,13 +1336,46 @@ On the headset, the same day [M]: Beat Saber in a song, 12 to 13 s a scene, one 
 | 90 Hz | 71.8 | 71.2 | 58.2 | 86 to 90 warps a second |
 | 104 Hz | 71.7 | 71.4 | 63.7 | 99 to 104; 81 to 95 with the dashboard |
 
-vrcompositor had 71.3 to 71.8 frames a second in all of them. For some seconds around the dashboard's opening Monado warped 72 times a second only, not explained. Pages did not change in the dashboard scenes, unlike in "The wait at a frame's start".
+The same for three games on 2026-12-27, started from Steam, in the first scene that each shows by itself, 16 s each, in one start of the game (issue #206) [M]. The spectator is Monado's picture through the encoder, as Remote Play has it:
+
+| Panels | Beat Saber, alone; with the spectator | Smash Drums | Phantom: Covert Ops |
+| --- | --- | --- | --- |
+| 72 Hz | 70.6 to 71.0; 71.0 to 71.6 | 71.6 to 71.8; 71.4 to 71.8 | 71.2 to 71.8; 71.0 to 71.2 |
+| 80 Hz | 71.8; 71.6 to 71.8 | 71.0 to 71.8; 71.4 to 71.8 | not measured again |
+| 90 Hz | 71.4 to 71.8; 70.6 to 71.8 | 71.8; 71.6 to 71.8 | 70.6 to 71.8; 69.8 to 71.4 |
+| 104 Hz | 71.0 to 71.6; 71.4 to 71.8 | 71.2 to 71.8; 71.0 to 71.8 | 70.0 to 71.4; 70.2 to 70.6 |
+
+Phantom was the second game of its session. In the first run of this table it had 49 to 67 there, and none of that was the rate's or the spectator's: SteamVR's menu was open over it ("A game started right after another", below). It
+is the heaviest of the three: the GPU is 81 to 85 % busy with it, the game itself 7.2 ms of each 13.9, Monado 2.5, vrcompositor 1.6, the spectator 0.2 to 0.3.
+
+vrcompositor had 71.3 to 71.8 frames a second in all of them, in the runs of 2026-12-25. For some seconds around the dashboard's opening Monado warped 72 times a second only, not explained. Pages did not change in the dashboard scenes, unlike in "The wait at a frame's start".
 
 **The game's end.** SteamVR takes some 15 s to go back to its own rate. The driver's word for the panels ended with the game, so they went from 90 to 72 Hz and back; at 104 Hz that would be a power cycle each way. It speaks for them 40 s longer now (`q1_lock_holds`), and at 104 Hz they stay. The same after `encore-cli` and
 `encore-run` were killed hard: the engine ends by itself, vrcompositor is back at the panels' rate within 20 s. A driver that is gone is heard for 2 s only.
 
 **Does it tremble more?** How far from the time a frame's pose was made for the frame is shown, from the driver's own reports (it makes one when its prediction moved by 3 ms or more), in the menu: at 104 Hz with the lock 0.1 ms on average, spread 12.2; at 72 Hz without it 0.1 and 11.5. No worse. But in both the driver's
 prediction goes up and down between 26 and 83 ms and does not settle, in a game that keeps its rate. The turns of the head are made right by Monado; what the head's movement shifts is not [G]. What does it, and what was done: [direct-scanout.md](direct-scanout.md), "the pose prediction glides".
+
+### A frame shown at the moment it was made for (2026-12-29)
+
+Worn: "the view often trembles, above all while it loads" (Space Slurpies, Phantom: Covert Ops; Beat Saber's menu a little), issue #224. With 72 frames a second in panels at 90 Hz, `driver_quest1` predicts each frame's pose for a vsync of the panels. Which vsync a frame then came in time for was
+up to the load, so one frame in ten was shown 11 ms before the moment it was made for, and as many 11 ms after. Monado's warp turns such a frame right, but it knows no distances: what is near, the hands and the controllers jumped by what the head and the hands do in 11 ms, there and back.
+
+A late frame can only be shown at once. An early one can wait: Monado turns the one before it once more, and shows it at its own vsync (`quest1_frame_hold.h`). The driver is told of each frame's way as if it were 3 ms longer, up to 8 while a load makes the way uneven, so the frames come early rather than late.
+Only frames whose time lies on the vsyncs: at 72 Hz in 72, and in a stream, nothing changes.
+
+Space Slurpies from its start, panels at 90 Hz with a recorded motion of the head, frames half a period and more off their moment, one run each [M]:
+
+| Seconds after "Play" | before, early + late | now |
+| --- | ---: | ---: |
+| 10 to 20 | 148 | 43 |
+| 20 to 30 | 209 | 41 |
+| 30 to 40 | 67 | 0 |
+| 40 to 50 | 175 | 0 |
+| 50 to 70 | 35 | 0 |
+
+Loaded, one frame in four waits, and the driver predicts 40 ms ahead. In a model of both sides (`test_frame_hold.c`) it costs 3 ms from the pose to the panels without load, 8 with a burst of it every second. Tried on the way there: with the driver told when a frame is shown instead of when it came,
+none was off either, but 684 of 720 frames queued behind another, a period later than they needed to be. A game's frames that take longer than theirs are still shown twice, which nothing here changes.
 
 ### "Up next" (2026-12-25)
 
@@ -1021,6 +1400,24 @@ On the headset, unworn with the panels lit, 72 Hz [M]: started from Steam, the p
 in front, "Up next" gone, with the right reason (no network; the game stopped by itself). From Steam's launch of the game, the first frame took 17.0 and 17.2 s before (26 s once, after a restart) and 13.1 to 14.1 s now, three starts each.
 
 Not seen: "Up next" after a start from Encore's window (the same call), a second game (one was installed). When the dashboard was opened again within seconds of the start before, SteamVR's page did not close it at the announcement, and draws no "Up next" under an open dashboard.
+
+### The sound that crackled (2026-12-29)
+
+Worn, Gorilla Tag: "the game's sound crackles". On the bench, from the output's own monitor (`pw-record`, the speakers muted, the recording deleted) [M]: holes of 10 to 40 ms, nine a minute, and some 13 breaks a second at which up to 160 frames of the game's sound
+were heard a second time, exactly those of 1024 frames before. Two faults:
+
+- **The thread that hands the sound over was an ordinary one.** SDL makes it (`SDLAudioP31`), and since the game's main and render threads are realtime ("A frame's time") they went before it. By turns in one run: PipeWire counted
+  57 missed periods in 9 s as it was, none in the next 9 s as an audio thread (`SCHED_FIFO` 2, like the game's own mixer); 4 and 0, then 0 and 0, once the game had loaded. It is one now, and so is the one that takes the microphone.
+- **The game's buffers came back in jerks.** Horizon OS takes a few milliseconds of sound at a time. Here PipeWire takes 20 ms at once (one period for the output and the echo canceller, [audio.md](audio.md)), so FMOD's buffers of 1024 frames (21.3 ms) were given back every
+  20 ms, 1.3 ms earlier each time, then once after 40. FMOD fills one in the time that it lasts: at the end of each such run the engine read a buffer whose last part was still the old one. `encore/even_pace.h` tells the game evenly what was taken, over the 20 ms until the next
+  turn, and keeps 5 ms more ready. In the model (`even_pace_test.cpp`) a buffer comes back every 21 to 22 ms.
+
+| Gorilla Tag's first place, 33 to 55 s [M] | before | after |
+| --- | --- | --- |
+| frames heard twice | 7.8 %, 5.7 % | 0.06 % (as in any sound) |
+| holes | 5 in 33 s, 4 in 55 s | none in 34 s |
+
+It is FMOD's way through OpenSL ES, which many Unity games have, not Gorilla Tag's own. A game that uses AAudio has only the first part. Not checked worn yet, nor the microphone.
 
 ## The end of a game
 
@@ -1076,6 +1473,69 @@ start [M, the engine's log]:
 Before the engine, `encore-cli` asked Meta twice in turn (the game's credentials, whether it is owned): both at once now, and
 nothing starts without the yes, as before.
 
+### What a game's Java costs at its start (2026-12-28)
+
+A game's own work begins once its `libmain.so` is loaded. From the engine's start to that it took 8 to 10 s for Beat Saber [M, the engine's log], for a large part in work that had the same result each time:
+
+- **The APK's Java, found converted.** The converter is a Java program of its own, so a second JVM was started for each game. It read the APK, the jar that it had made and the engine's own for their hashes, and said that nothing was to be done. What it said is kept now with the size, times and place of each file
+  concerned, and it is only asked again when one of them is another (`encore/known_answer.h`, patch 58).
+- **The certificates that a game's own code trusts.** Venture's Java half read Java's 118 certificates three times and wrote 237 files, by code that has just started and is not compiled yet: 2 to 3.5 s. `encore-setup.py` gives that method another name and puts a native one in its place; the engine's
+  part of it (`encore/trust_roots.h`, patch 59) has the other do the work when Java's certificates or the engine have changed, or a file is gone.
+- **Java's own classes.** The JRE in Venture's release has no archive of classes (CDS), so the 2300 classes of a start were read, unpacked and verified each time. `encore-setup.py ready` makes one, 19 MB in 4 s, once the engine is put together, where Java looks for it by itself. Java takes it for the very
+  files that it was made from only, and starts as before without it. `java-classes.txt` says what is in it.
+
+Unworn, from Steam's library, each number one start [M]:
+
+| | From the engine's start to `libmain.so`, Beat Saber | "Play" to the first picture, Beat Saber | The same, Phantom |
+| --- | --- | --- | --- |
+| before | 7.8 to 10.2 s (7 starts) | 22.2 to 26.7 s (8) | 35.3 to 45.4 s (4) |
+| the first two points | 5.8, 6.9 s | 18.9, 21.5 s | 35.0 s |
+| all three | 4.6, 6.0 s | 18.5, 20.7 s | 33.0, 33.0 s |
+
+The archive alone gave nothing: Java was there sooner and waited for the converter. After an update of the engine it takes 2 minutes, in the background, until the installed games are ready for it (15 of them here); a game that is started before that converts its Java as it starts, as it did.
+
+**Left**: before the engine starts, `encore-cli` asks Meta for the game's credentials and whether it is owned, 1.5 to 2.5 s. Nothing starts without that yes.
+
+**Tried and not kept (2026-12-28)**: the engine started at once and held back at its first question to `encore-cli` until Meta's yes, before it loads anything of the game. It was there 1.3 s sooner on average and the game was not: from `encore-cli` to Beat Saber's
+first frame 10.6, 11.0, 13.7 and 14.3 s without it, 13.2, 13.6, 13.9 and 15.2 with it, in turn on one boot [M]. So the engine still starts after the yes.
+
+### What a game asks of the C library (2026-12-29)
+
+Worn: Phantom: Covert Ops took 3 min 15 s to load its first mission. The engine's own stacks of that loading have the game making its list of what to save: for each object it writes out the names of all those before it. That is the game's, and slow on a Quest too. But as it starts, its main thread spent 37 % of its
+time in **our engine**, 28 % in the kernel and 20 % in its own code [M, `perf`]: 37.5 million calls in 30 s (`VENTURE_HLE_CENSUS`), of which
+
+| | Phantom: Covert Ops, 34 s | Hand Physics Lab, 41 s | Beat Saber, 26 s |
+| --- | ---: | ---: | ---: |
+| all calls | 37.5 M | 17.7 M | 7.8 M |
+| `toupper`, `iswalnum` and the like | 26 M | - | - |
+| locks taken and given back | 8.1 M | 9.9 M | 3.0 M |
+| `sinf`, `cosf`, `sincosf` | - | 1.4 M | 1.1 M |
+
+A call of a 64-bit game into the engine is a branch, but the way there keeps and brings back some forty registers, both sides' floating point state and thread pointers, and says for the crash reports where it is: 0.1 to 0.3 us for a function of three instructions. `toupper` left the CPU's loop altogether, and `sinf` had the whole floating
+point environment saved around it. So these are the game's own code now, as 32-bit games have had since 2026-12-28 ("What a game asks most"): `hle/libc/guest_a64.S` and `guest_a64_math.c`, by the engine's own rules. A lock that is free, or held by the same thread, is taken there; one that somebody waits for, a letter that is not ASCII, the 33rd character of
+a search go on to the engine with the arguments as they came. `tests/test_encore_a64.py` runs them against plain ones in `qemu-aarch64`.
+
+Phantom: Covert Ops from "Play", by turns (before, now, now, before), panels lit [M]. To its first words, in runs of their own: 43 s before, 28 and 27 now.
+
+| | before | now |
+| --- | --- | --- |
+| 300th picture | 48.4, 55.5 s | 47.0, 39.7 s |
+| 900th picture | 58.4, 65.3 s | 57.2, 49.7 s |
+| CPU of the game's main thread by then | 17.0, 17.9 s | 8.8 or less, 8.4 s |
+| CPU of the whole game | 51, 56 s | 42, 40 s |
+
+Beat Saber (37.0 and 37.2 s, 39.5 and 37.1 before) and Hand Physics Lab start no sooner by it. The loading of Phantom's first mission, which is made of these calls, was not measured again: nobody was there to play up to it.
+
+### A plugin registered on the wrong thread (2026-12-28)
+
+Eleven Table Tennis (Unity 2020.3.2f1) ended before its first picture, on a null pointer in `libunity.so`, on its thread `Loading.Preload` (issue #284). What Unity does there [R]: a game's code calls a native library for the first time, OVRPlugin here, from a static constructor of the first scene; Unity asks the library for `UnityPluginLoad`, and as
+the calling thread is not the one that has the graphics device, takes the device over for the call. It finds the device by a value of the thread's own, which only the main and the render thread have: 0 here. How the game came past that on Horizon OS is still not known.
+
+OVRPlugin's `UnityPluginLoad` keeps a pointer, which it uses only as it is unloaded, and gives Unity a function that does nothing [R]. A library may do without one, and Unity then touches no device. So on a thread that loads scenes Unity is told that OVRPlugin has none (`encore/unity_plugin.h`, `patches/49-unity-plugin-load.patch`); on any other thread,
+and for any other library, it gets what it asks for.
+
+With it the game goes on, starts its session, signs in and loads its scenes [M]. **It does not fit yet**: 2 GB of its own, 45 % of it in zram after a minute, 5,000 to 12,000 pages a second read back, 0 to 11 pictures a second, black, and `encore-cli` ended it after two minutes ("stopped responding", with 220 MB available), started from a shell.
+
 ### A game started with SteamVR (2026-12-26)
 
 A game started 3 to 5 s after SteamVR stayed black for good (#190). SteamVR does not know its output device yet ("failed to get HMD EDID vendor ID"), so it refuses
@@ -1085,7 +1545,47 @@ A game started 3 to 5 s after SteamVR stayed black for good (#190). SteamVR does
 query makes a game start 35 s later. On the headset [R] (Kizuna AI - Touch the Beat!), started as `vrserver` appears: SteamVR names its GPU after 6.5 to 6.8 s and the
 game is in front 26 to 28 s after its start, three times out of three; the engine before this had no picture after 80 s.
 
-### A method that Venture lacks (2026-12-26)
+### A game is prepared as it is installed (2026-12-27)
+
+YouTube VR and Virtuoso had no picture 100 s after their first start [M], and in the reports of others people closed YouTube VR after 120 and 270 s. Nothing was wrong: the first start converts the game's Java code (DEX) for the Java machine and has it
+verified, once for each version of a game. YouTube VR has 16 MB of it, Virtuoso 9, most games of Unity's under 2. Horizon OS did the same work as it installed a game (`dex2oat`).
+
+**Now** `encore-cli install` and `add` start `encore-cli prepare ID` once they have said that the game is there, and nothing waits for it (`encore/prepare.h`). It runs the engine in the mode that Venture has for this work alone (`--prepare`): no window, no SteamVR, at the priority of what may wait. What it writes is what the first start looks for.
+
+- **One at a time** (`locks/prepare.lock`): two at once left 124 MB available. Venture's converter may take 2 GB, and took 1.8 for YouTube VR. `encore-setup.py` gives it 640 MB (`CONVERTER_HEAP`): 553 in use, 66 s instead of 63, and never less than 768 MB available [M].
+- **It gives way to another game**: it ends within 2 s when one starts, its converter too, which is the engine's grandchild and first went on alone with its 550 MB; it begins again after that game.
+- **A game uninstalled meanwhile** leaves nothing of it.
+- A start of the game itself before the end waits for what is left, as before.
+
+| Prepared in, one after the other, just installed [M] | s |
+| --- | --- |
+| YouTube VR | 104 |
+| VR Workout | 62 |
+| Virtuoso | 52 |
+| VR Blast | 23 |
+| Retropolis, Gravity Sketch, Zoe, V-Speedway, MultiBrush, Tiny Castles, Elixir | 5 to 12 |
+
+**The game's libraries were read whole at each start**, for the sum that the APK has of each: 0.4 to 3.2 s for Beat Saber's 14, by what else the storage does [M, 13 starts]. They are only when something about the files changed since that sum was last right (patch 64, `encore/known_answer.h` as above): 0.02 s [M]. What of them the game needs is
+read as it needs it.
+
+**Comparing two engines by their starts.** After each change of engine the next start looks at the graphics driver again (`own-gles.found`), 2 to 6 s; and the first start of a game after another game's is some seconds slower than the second one in a row. A first comparison, always the old engine first, had Hand Physics Lab 10 s sooner with the new one: by turns
+(old, new, new, old) there is nothing of it.
+
+### What a game unpacks (2026-12-28)
+
+Most games unpack their files themselves, by Android's zlib, and the engine answered with zlib 1.3.1. During Pistol Whip's start its loading thread is busy 87 % of the time, and **a third of that was zlib's `inflate_fast`** [M, perf]. The
+engine has zlib-ng too, for what it reads from the APK itself: the inflate calls of the games go there now, 64-bit and 32-bit ones (`hle/libz/fast_inflate.h`). The two libraries' streams are the same in memory but for the place of the check value, which is copied
+over. `src/questgames/test/fast_inflate_test.cpp` holds the two against each other: formats, pieces of any size, dictionaries, a copy in the middle, streams cut short or with a wrong byte, 1380 cases. Packing stays with zlib.
+
+| On the headset, one fast CPU, 128 KB at a time [M] | zlib | zlib-ng |
+| --- | ---: | ---: |
+| Pistol Whip's `libil2cpp.so`, 48 MB from 15 | 128, 131 MB/s | 230, 232 MB/s |
+| the first 48 MB of its data, from 44 | 99, 97 MB/s | 127, 129 MB/s |
+
+How much sooner a game is there was not measured: Pistol Whip's start varies by more than that with the memory that is left (102 to 113 s before, 146 s after, half an hour later on the same boot with Steam grown; once it was ended by the
+memory guard).
+
+### What Venture lacks of Android (2026-12-26)
 
 Jurassic World ended as it started, on `NoSuchMethodError: android.view.Window.setSustainedPerformanceMode(boolean)` (#212). Android has it since 7.0; Venture's Java
 half (`venture-framework.jar`), which we use as it is released, does not, and there it has nothing to do: `PowerManager` says that the mode is not supported. **Now**
@@ -1093,9 +1593,26 @@ half (`venture-framework.jar`), which we use as it is released, does not, and th
 downloaded file stays as it came, nothing is downloaded again, and a Venture that has the method is left alone. [T]: Java's verifier takes the class and a
 game's call goes through.
 
+**2026-12-27: all the others at once.** VR Warmup, made with Godot, ended the same way on `View.setSaveFromParentEnabled`, and with that one there on the class `AnimationSet`. One game at a time would not do. `tools/encore_api.py` compares Venture's Java half with Android 10's public API, from the
+list that Android's own project publishes, and writes `src/encore/android-api.txt`; `encore-setup.py` makes classes of it (`with_members`, `new_class`): methods that do nothing and answer 0, false or null: 4,722 in 306 classes that are there, and 1,273 classes that are not. It is to be run again with each version of Venture. What it leaves alone:
+
+- a method that the class has from another one above it: an empty one would hide it. The setup looks again, for a later Venture;
+- one that names a type which is nowhere: Java's `getMethods` of the whole class would then fail;
+- `android.opengl`, `android.system` and `android.database`: no answer is worse there than an end with a name in the log, as for a picture that is not drawn;
+- the parts of a telephone that no game calls (printing, NFC, calls, icu...).
+
+Java's verifier takes all 2,546 classes with their 21,930 methods, on the PC [T], and the engine is put together in 1.8 s on the headset [M]. What a game had ready from its first start is made for the Java half of before, so the setup has all the installed games made ready again, one after the other ("A game is prepared
+as it is installed").
+
+YouTube VR still does not run: it draws into Android's `GLSurfaceView`, and 2,520 of its calls lead nowhere. It is a telephone's app inside.
+
 On the headset the same evening (unworn, panels lit): the engine is put together again in 0.7 s with nothing downloaded, and the game runs on, 83 to 88 of its
 pictures shown a second for over a minute, with no missing method. It has nothing to show, though: its films and sounds come from its publisher's server
 (`cdn.felixandpaul.com`), whose certificate is somebody else's now, from a PC as well. So it stays unusable, for a reason that is not ours.
+
+**The OpenGL object of a context (2026-12-28).** With all that, VR Warmup still ended as it started. Godot has a copy of Android's `GLSurfaceView` in its Java half, which asks the context for its `GL` object (`EGLContext.getGL`) and takes no null for it; Venture answers null [R]. Nobody calls that object: such an engine draws in C.
+`encore-setup.py` (`with_gl`) makes a class for it with the methods of OpenGL ES 1, which do nothing, and has `getGL` give one. The game now starts, has its session and its menu [M, unworn, a picture of the panels], 43 to 46 pictures a second made with SteamVR at 90 Hz. This is for every game made with Godot 3; it is the only one here. An engine put
+together before this gets it with the next change of our engine or of `android-api.txt` (`identity`).
 
 ## Venture 0.3.3 (2026-12-26)
 

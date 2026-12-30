@@ -7,6 +7,8 @@
 //   encore-cli library                    what the account owns, asked of Meta now
 //   encore-cli details ID                 the version for the Quest 1 and its size
 //   encore-cli install ID                 {"done","total"} until the end; stops at the end of stdin
+//   encore-cli prepare [ID]               does now what the first start would do, for all the games without one; an installation and a new
+//                                         engine start it by themselves
 //   encore-cli remove ID                  the game's files, pictures and logs; its saves stay
 //   encore-cli add PATH [OBB...]          installs an APK the user brought (a file, a folder or a ZIP with its OBBs):
 //                                         {"done","total"}, then {"id","name"}; its ID is its package name from then on.
@@ -57,10 +59,12 @@
 #include "encore/ending.h"
 #include "encore/helper.h"
 #include "encore/kernel.h"
+#include "encore/language.h"
 #include "encore/leftovers.h"
 #include "encore/logs.h"
 #include "encore/outcome.h"
 #include "encore/perf_play.h"
+#include "encore/prepare.h"
 #include "encore/quit.h"
 #include "encore/rules.h"
 #include "encore/saves.h"
@@ -191,6 +195,7 @@ int add(const Here& here, const std::vector<fs::path>& picked) {
   const auto a = encore::sideload::add(here.data, here.games, picked, store_for(here), hooks);
   say({{"ok", true}, {"id", a.id}, {"name", a.label}, {"version", a.version}, {"bytes", a.bytes},
        {"free", fs::space(here.data).available}});
+  encore::spawn_alone(paths::executable().string(), {"prepare", a.id});
   return 0;
 }
 
@@ -349,7 +354,7 @@ meta::Plan plan_for(const Session& session, const std::string& id) {
   return meta::Store(session.access_token).owned_plan(id);
 }
 
-// Refuses a game without arm64 code before anything of it is downloaded. One whose APK cannot be asked is not held up by that.
+// Refuses a game without ARM code before anything of it is downloaded. One whose APK cannot be asked is not held up by that.
 void must_run_here(const Session& session, const meta::Plan& plan) {
   const auto apk = std::ranges::find(plan.files, std::string("apk"), &meta::File::kind);
   if (apk == plan.files.end() || !apk->size) return;
@@ -361,7 +366,7 @@ void must_run_here(const Session& session, const meta::Plan& plan) {
   } catch (const std::exception& e) {
     log::warn("encore", "The end of {}'s APK did not come: {}", plan.package, e.what());
   }
-  if (const auto* word = code ? code->refusal() : nullptr) throw Failure(word, "No arm64 code in the APK");
+  if (const auto* word = code ? code->refusal() : nullptr) throw Failure(word, "No ARM code in the APK");
 }
 
 int details(const Here& here, const std::string& id) {
@@ -404,6 +409,52 @@ int install(const Here& here, const std::string& id) {
   const auto done = here.installed(id);
   if (!done || !done->complete) throw Failure("download", "The files are not complete");
   say({{"ok", true}, {"version", done->plan.version}, {"bytes", done->bytes}, {"package", done->plan.package}});
+  encore::spawn_alone(paths::executable().string(), {"prepare", id});
+  return 0;
+}
+
+// What the first start of a game would do, done now (encore/prepare.h). install and add start it on its own, and nothing waits for it.
+void prepare_one(const Here& here, const std::string& id) {
+  const auto account = here.account();
+  for (;; std::this_thread::sleep_for(std::chrono::seconds(5))) {
+    const auto game = here.installed(id);
+    if (!game || !game->complete) throw Failure("not-installed", "The game is not installed");
+    if (stopping) throw Failure("cancelled", "Stopped");
+    if (!encore::may_prepare(id)) continue;
+    Process process;
+    process.spawn(paths::executable().parent_path() / "encore-engine",
+                  encore::prepare_words(game->directory, game->plan.package, account ? account->first : std::string(), here.data, getpid()),
+                  "/dev/null", false);
+    bool goes_on = true;
+    while (!process.wait(1000)) {
+      if (goes_on && !stopping && encore::may_prepare(id) && fs::exists(game->directory)) continue;
+      if (goes_on) process.request_stop(), encore::end_the_others();
+      else encore::kill_engine(getpid());  // it had a second
+      goes_on = false;
+    }
+    if (goes_on) break;
+    if (!fs::exists(game->directory) && !here.installed(id)) {  // removed meanwhile: what this wrote since goes too
+      std::error_code none;
+      fs::remove_all(here.data / "cache" / game->plan.package / game->directory.filename(), none);
+      encore::remove_leftovers(here.data, here.games, game->plan.package);
+    }
+  }
+}
+int prepare(const Here& here, const std::string& id) {
+  const FileLock turn(here.data / "locks" / "prepare.lock");
+  fs::create_directories(here.data / "logs");
+  std::set<std::string> ids;
+  if (id.empty())
+    for (const auto& i : here.installs()) ids.insert(i.plan.app_id);
+  else
+    ids.insert(id);
+  for (const auto& one : ids) try {
+      prepare_one(here, one);
+    } catch (const Failure& e) {
+      if (!id.empty() || stopping) throw;
+      log::warn("encore", "{} is not made ready: {}", one, e.what());  // uninstalled since, or half downloaded
+    }
+  say({{"ok", true}});
   return 0;
 }
 
@@ -613,6 +664,9 @@ int play(const Here& here, const std::string& id, const std::string& level) {
            {"VENTURE_HOT_SPOTS", "0"},
            {"VENTURE_LOG_LEVEL", level.c_str()}})
     environment.push_back({name, value});
+  // the game is in Steam's language where it has it (encore/language.h)
+  if (const char* home = getenv("HOME"))
+    if (const auto tag = encore::game_language(home); !tag.empty()) environment.push_back({"VENTURE_LOCALE", tag});
   // The game's own name, for SteamVR (encore/helper.h) and for the stream of its sound
   std::string name = install->plan.package;
   if (auto g = std::ranges::find(library, id, &meta::Game::id); g != library.end() && !g->name.empty()) name = g->name;
@@ -737,6 +791,7 @@ int main(int argc, char** argv) {
     if (command == "details") return details(here, id);
     if (command == "add" && argc > 2) return otherwise = "bad-apk", add(here, {argv + 2, argv + argc});
     if (command == "install") return otherwise = "download", install(here, id);
+    if (command == "prepare") return otherwise = "stopped", prepare(here, id);
     if (command == "remove") return otherwise = "remove", remove(here, id);
     if (command == "play") {
       otherwise = "stopped";

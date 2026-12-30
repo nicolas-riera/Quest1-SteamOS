@@ -14,6 +14,10 @@
 # OVRRemoteService stand-in, without which trackingservice reports no controller. ovrstub announces a controller
 # once it is connected: trackingservice ignores every announcement after a first one it could not act on.
 #
+# And the controllers whose firmware is older than Meta's library asks for: it drops all their data, so they connect and do nothing
+# (issue #267). "Controller <8 hex>xxxxxxxx firmware version mismatch.  Expected: 1.17.2, Actual: 1.14.2" each time one connects; they go to
+# /run/q1track/ctlfirmware, "<first 8 hex of the device id> <its version>" per line, for q1-pairing. Only Horizon OS updates them.
+#
 # The journal gets warnings and errors only, at most BURST lines per tag every 10 s (then a count of
 # what was dropped): Meta's tracking logs ~300 lines/s (CONSTELLATION, VioInit...), which cost
 # journald and this script CPU and pushed everything else out of the journal within minutes.
@@ -160,6 +164,29 @@ def battery(msg):
     write_atomic(BAT, ['%s %d\n' % kv for kv in levels.items()])
 
 
+FIRMWARE = '/run/q1track/ctlfirmware'
+firmware_re = re.compile(r'Controller ([0-9a-f]{8})\w* firmware version mismatch\.\s+Expected: ([\d.]+), Actual: ([\d.]+)')
+ignored_re = re.compile(r'Controller ([0-9a-f]{8})\w* version mismatch ignored')  # (its switch SYNCBOSS_DISABLE_FW_VERSION_CHECK)
+old_firmware = {}
+
+
+def firmware(msg):
+    m, ignored = firmware_re.search(msg), ignored_re.search(msg)
+    if m:
+        number = lambda v: [int(n) for n in v.split('.') if n]
+        old = m.group(3) if number(m.group(3)) < number(m.group(2)) else None
+    elif not ignored:
+        return
+    key, old = (m.group(1), old) if m else (ignored.group(1), None)
+    if old_firmware.get(key) == old:
+        return
+    if old:
+        old_firmware[key] = old
+    else:
+        del old_firmware[key]
+    write_atomic(FIRMWARE, ['%s %s\n' % kv for kv in old_firmware.items()])
+
+
 def handle(d):
     global summary_at
     # header: u8 log_id, u16 tid, u32 sec, u32 nsec (11 bytes), then u8 prio, tag\0, msg\0
@@ -169,6 +196,8 @@ def handle(d):
     tag = rest[0].decode(errors='replace'); msg = rest[1].decode(errors='replace') if len(rest) > 1 else ''
     if tag.startswith('SyncBoss') and 'batter' in msg:
         battery(msg)
+    if 'version mismatch' in msg:
+        firmware(msg)
     if 'Syncboss input' in msg:
         controller(msg)
     if ctl_re.search(msg):

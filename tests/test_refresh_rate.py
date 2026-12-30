@@ -260,3 +260,19 @@ def test_one_place_for_the_rates(root):
               "src/vklayer-steamvr/quest1_display_vblank.c"):
         text = re.sub(r"//.*", "", (Path(root) / f).read_text(encoding="utf-8"))
         assert not re.search(r"/ *72\b|\b72(\.0)?f?;", text), f
+
+
+def test_the_tones_follow_the_rate_and_every_power_up(root):
+    """Issue #273 (the tables themselves: test_tone.c). The rate is looked at in each round, not twice a second as the brightness is; panels
+    that were powered down have lost the table; the display engine takes green, blue, red."""
+    main = Path(root) / "src/monado/src/xrt/compositor/main"
+    panels = (main / "comp_window_mdp_panels.c").read_text(encoding="utf-8")
+
+    def body(name):
+        start = panels.index("\n%s(struct mdp_target *t)\n{" % name)
+        return panels[start:panels.index("\n}\n", start)]
+    poll, light = body("poll_brightness_locked"), body("set_brightness")
+    assert poll.index("apply_tone(t);") < poll.index("return;")
+    assert light.index("tone_hz = 0;") < light.index("apply_tone(t);")
+    assert ".c0_data = table[1], .c1_data = table[2], .c2_data = table[0]" in body("apply_tone")
+    assert "q1_tone_known(info)" in (main / "comp_window_mdp_refresh.c").read_text(encoding="utf-8")

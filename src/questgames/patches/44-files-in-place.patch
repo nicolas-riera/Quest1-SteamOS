@@ -1,0 +1,270 @@
+A file that a game maps, and its own code, are the file's pages, not a copy in memory (docs/quest-games.md, "The files of a game").
+
+diff --git a/src/runtime/core/address_space.cpp b/src/runtime/core/address_space.cpp
+--- a/src/runtime/core/address_space.cpp
++++ b/src/runtime/core/address_space.cpp
+@@ -1,4 +1,5 @@
+ #include "core/address_space.h"
++#include "encore/file_pages.h"
+ #include "core/alloc_failure.h"
+ #include "core/invalidation_stats.h"
+ #include "core/error.h"
+@@ -278,7 +279,8 @@
+     if (r.prot & kProtExec) cpu_backend().invalidate(r.start, r.size, InvalidationCause::unmap);
+     auto view = s.shared_views.upper_bound(r.start);
+     const bool shared = view != s.shared_views.begin() && r.start < std::prev(view)->first + std::prev(view)->second.size;
+-    if (!shared && !heap_region(r)) { platform::decommit(r.start, r.size); platform::forget_lazy(r.start, r.size); }
++    if (!shared && r.placed) platform::unplace(r.start, r.size);  // (its pages must not be there for the next mapping)
++    else if (!shared && !heap_region(r)) { platform::decommit(r.start, r.size); platform::forget_lazy(r.start, r.size); }
+   }
+   for (auto it = s.shared_views.lower_bound(p); it != s.shared_views.end() && it->first < p+n;) {
+     platform::unmap_shared_file(it->second.mapping);
+@@ -301,7 +303,7 @@
+ }
+ std::int64_t map_locked(State& s, GuestAddr hint, std::uint64_t size, std::uint32_t prot,
+                         std::uint32_t flags, const AddressSpace::FileReader* file,
+-                        std::uint64_t file_offset, std::string_view name, std::uint64_t alignment) {
++                        std::uint64_t file_offset, std::string_view name, std::uint64_t alignment, int host_fd = -1) {
+   if (!valid_range(0, size) || (prot & ~7u) || (file_offset & 4095) ||
+       (flags & (kMapShared | kMapPrivate)) == 0 ||
+       (flags & (kMapShared | kMapPrivate)) == (kMapShared | kMapPrivate)) return -err::kEINVAL;
+@@ -341,16 +343,22 @@
+     alloc_failure::report(alloc_failure::Kind::guest_mmap, std::format("guest mmap {}", name), size);
+     return -err::kENOMEM;
+   }
++  std::uint64_t placed = 0;
+   if (backed) {
+-    for (std::uint64_t off = 0; off < size; off += 1ull << 20) {
++    // Encore: the file's own pages where there is a file, as Android gives them: read when they are touched, and dropped when memory is short.
++    // Code goes on as a copy: what runs is looked at and hooked as it is mapped.
++    if (host_fd >= 0 && !(prot & kProtExec) && (placed = platform::place_file(p, size, host_fd, file_offset)) == 0 &&
++        !platform::commit(p, size, kProtRead | kProtWrite)) return -err::kENOMEM;
++    for (std::uint64_t off = placed; off < size; off += 1ull << 20) {
+       auto count = std::min<std::uint64_t>(size - off, 1ull << 20);
+       if (!(*file)(file_offset + off, g2h(p + off), count)) {
+-        platform::decommit(p, size); return -err::kEIO;
++        placed ? platform::unplace(p, size) : platform::decommit(p, size); return -err::kEIO;
+       }
+     }
+-    if (!platform::protect(p, size, prot)) { platform::decommit(p, size); return -err::kENOMEM; }
++    if (!platform::protect(p, size, prot)) { placed ? platform::unplace(p, size) : platform::decommit(p, size); return -err::kENOMEM; }
++    if (placed >= 8ull << 20) log::info("memory", "{:.0f} MiB of {} are the file's own pages", placed / 1048576.0, name);
+   }
+-  s.regions.emplace(p, MemoryRegion{p, size, prot, std::string(name), file_offset, bool(flags & kMapGrowDown)});
++  s.regions.emplace(p, MemoryRegion{p, size, prot, std::string(name), file_offset, bool(flags & kMapGrowDown), placed != 0});
+   publish(s, p, p + size);
+   if (prot & kProtExec) cpu_backend().invalidate(p, size, InvalidationCause::map);
+   return static_cast<std::int64_t>(p);
+@@ -432,10 +440,35 @@
+   return -err::kEOPNOTSUPP;
+ }
+ std::int64_t AddressSpace::map(GuestAddr hint, std::uint64_t size, std::uint32_t prot, std::uint32_t flags,
+-                             const FileReader* file, std::uint64_t offset, std::string_view name) {
++                             const FileReader* file, std::uint64_t offset, std::string_view name, int host_fd) {
+   if (a32_policy) return low32::map(hint, size, prot, flags, file, offset, name);
+   auto& s = state(); profile::TimedLock lock(s.mutex);
+-  return map_locked(s, hint, size, prot, flags, file, offset, name, kGuestPageSize);
++  return map_locked(s, hint, size, prot, flags, file, offset, name, kGuestPageSize, host_fd);
++}
++std::uint64_t AddressSpace::back_with_file(GuestAddr p, std::uint64_t size, int host_fd, std::uint64_t offset) {
++  if (a32_policy || ((p | size | offset) & 4095) || !valid_range(p, size)) return 0;
++  auto& s = state(); profile::TimedLock lock(s.mutex);
++  if (!covered(s, p, p + size)) return 0;
++  split(s, p); split(s, p + size);
++  std::uint64_t total = 0;
++  for (auto it = s.regions.lower_bound(p); it != s.regions.end() && it->first < p + size; ++it) {
++    auto& r = it->second;
++    if (heap_region(r) || r.grow_down || (r.prot & kProtWrite) || !(r.prot & (kProtRead | kProtExec))) continue;
++    encore::same_runs(g2h(r.start), r.size, host_fd, offset + (r.start - p), [&](std::uint64_t at, std::uint64_t bytes) {
++      const auto from = offset + (r.start - p) + at;
++      if (platform::place_file(r.start + at, bytes, host_fd, from) == bytes && platform::protect(r.start + at, bytes, r.prot)) {
++        r.placed = true;
++        total += bytes;
++        return;
++      }
++      // The bytes are known to be the file's: they are read back into plain pages
++      platform::unplace(r.start + at, bytes);
++      platform::commit(r.start + at, bytes, kProtRead | kProtWrite);
++      platform::read_file(host_fd, from, g2h(r.start + at), bytes);
++      platform::protect(r.start + at, bytes, r.prot);
++    });
++  }
++  return total;
+ }
+ std::int64_t AddressSpace::unmap(GuestAddr p, std::uint64_t size) {
+   if (a32_policy) return low32::unmap(p, size);
+diff --git a/src/runtime/core/address_space.h b/src/runtime/core/address_space.h
+--- a/src/runtime/core/address_space.h
++++ b/src/runtime/core/address_space.h
+@@ -38,6 +38,7 @@
+   std::string name;  // "[anon:...]", "/data/app/.../lib/arm64/libunity.so", "[stack]"
+   std::uint64_t file_offset = 0;
+   bool grow_down = false;
++  bool placed = false;  // Encore: some of its pages are a file's own (platform::place_file)
+   GuestAddr gap_start() const {
+     return grow_down ? (start >= kStackGuardGap ? start - kStackGuardGap : 0) : start;
+   }
+@@ -80,7 +81,10 @@
+   // for anonymous). Returns the address or a negative Linux errno.
+   using FileReader = std::function<bool(std::uint64_t offset, void* out, std::uint64_t size)>;
+   std::int64_t map(GuestAddr hint, std::uint64_t size, std::uint32_t prot, std::uint32_t flags,
+-                   const FileReader* file, std::uint64_t file_offset, std::string_view name);
++                   const FileReader* file, std::uint64_t file_offset, std::string_view name, int host_fd = -1);
++  // Encore: the pages of a range that are still the file's own bytes become the file's pages, which the kernel can drop and read again.
++  // For what is no longer written: a library's code, once it is relocated. Returns their bytes.
++  std::uint64_t back_with_file(GuestAddr address, std::uint64_t size, int host_fd, std::uint64_t file_offset);
+   // Coherent OS-backed MAP_SHARED file views. The host fd is borrowed only
+   // during this call. Fixed placement and partial view unmapping are unsupported.
+   std::int64_t map_shared_file(int host_fd, std::uint64_t size, std::uint32_t prot,
+diff --git a/src/runtime/core/elf.cpp b/src/runtime/core/elf.cpp
+--- a/src/runtime/core/elf.cpp
++++ b/src/runtime/core/elf.cpp
+@@ -1,6 +1,11 @@
+ #include "core/shutdown_trace.h"
+ #include "core/mutex_watch.h"
+ #include "core/elf.h"
++#include "common/log.h"
++#ifndef _WIN32
++#include <fcntl.h>
++#include <unistd.h>
++#endif
+ #include "common/paths.h"
+ #include "core/linker_runtime.h"
+ #include "core/profile.h"
+@@ -145,6 +150,7 @@
+ }
+ Image::Image(const std::filesystem::path& file, std::string guest_path, const Placement* placement) {
+   // Host source path only for the features that read it (hint hashing, compile census).
++  backing_file_ = file;  // Encore
+   if (JitBlockList::enabled() || profile::compile_timing_enabled) source_file_ = file;
+   path_ = std::move(guest_path); soname_ = paths::utf8(file.filename());
+   std::ifstream input(file, std::ios::binary);
+@@ -488,6 +494,23 @@
+     while (it != pages.end() && it->first == end && it->second == prot) { end += 4096; ++it; }
+     if (AddressSpace::get().protect(start, end - start, prot)) throw std::runtime_error("ELF final memory protection failed");
+   }
++  back_with_file();
++}
++// Encore: what the relocation left as the file has it, a game's code above all, is the file's own pages from now on (AddressSpace::back_with_file).
++// il2cpp's alone is 60 to 90 MB, which was a copy that went to zram (docs/quest-games.md, "The files of a game").
++void Image::back_with_file() {
++#ifndef _WIN32
++  if (isa_ == GuestIsa::a32) return;
++  const int fd = ::open(backing_file_.c_str(), O_RDONLY | O_CLOEXEC);
++  if (fd < 0) return;
++  std::uint64_t total = 0;
++  for (const auto& ph : headers) if (ph.type == pt_load && !(ph.flags & 2) && ph.filesz >= 256 << 10) {
++    const auto start = align_down(load_bias + ph.vaddr, 4096), end = align_down(load_bias + ph.vaddr + ph.filesz, 4096);
++    if (end > start) total += AddressSpace::get().back_with_file(start, end - start, fd, align_down(ph.offset, 4096));
++  }
++  ::close(fd);
++  if (total >= 8 << 20) log::info("memory", "{} MiB of {} are the file's own pages", total >> 20, soname());
++#endif
+ }
+ void Image::initialize() {
+   std::lock_guard lock(linker_lifecycle_mutex());
+diff --git a/src/runtime/core/elf.h b/src/runtime/core/elf.h
+--- a/src/runtime/core/elf.h
++++ b/src/runtime/core/elf.h
+@@ -100,6 +100,7 @@
+   void relocations(const std::function<void(const Rela&)>& visit);
+   void relative_relocations(const std::function<void(std::uint64_t)>& visit);
+   void protect_segments();
++  void back_with_file();  // Encore
+   void initialize();
+   void finalize();
+   void nearest_symbol(GuestAddr address, DlInfo& info) const;
+@@ -114,6 +115,7 @@
+   mutable std::map<std::uint64_t, GuestAddr> ifunc_results;
+  private:
+   std::filesystem::path source_file_;
++  std::filesystem::path backing_file_;  // Encore: back_with_file
+   void parse_dynamic();
+   GuestIsa isa_ = GuestIsa::a64;
+   std::vector<Sym> symbols32_;
+diff --git a/src/runtime/hle/libc/mmap.cpp b/src/runtime/hle/libc/mmap.cpp
+--- a/src/runtime/hle/libc/mmap.cpp
++++ b/src/runtime/hle/libc/mmap.cpp
+@@ -152,8 +152,11 @@
+       return true;
+     };
+   }
++  // Encore: with the host's file its pages are mapped, not a copy of them
++  const int host_fd = file ? file->mapped_host_fd() : -1;
+   auto r =
+-      AddressSpace::get().map(hint, size, prot, flags, reader ? &reader : nullptr, offset, name);
++      AddressSpace::get().map(hint, size, prot, flags, reader ? &reader : nullptr, offset, name, host_fd);
++  if (host_fd >= 0) platform::close_host_fd(host_fd);
+   if (r < 0) {
+     result(r);
+     return UINT64_MAX;
+diff --git a/src/runtime/hle/libc/vfs.cpp b/src/runtime/hle/libc/vfs.cpp
+--- a/src/runtime/hle/libc/vfs.cpp
++++ b/src/runtime/hle/libc/vfs.cpp
+@@ -458,6 +458,7 @@
+   ExpansionFile(std::shared_ptr<File> inner, MappedPath m, int flags)
+       : inner_(std::move(inner)), m_(std::move(m)), open_flags_(flags) {}
+   int duplicate_host_fd() override { return current()->duplicate_host_fd(); }
++  int mapped_host_fd() override { return current()->mapped_host_fd(); }
+   std::int64_t read(void* p, std::uint64_t n) override { return current()->read(p, n); }
+   std::int64_t read_line(void* p, std::uint64_t n) override { return current()->read_line(p, n); }
+   std::int64_t pread(void* p, std::uint64_t n, std::int64_t o) override { return current()->pread(p, n, o); }
+diff --git a/src/runtime/hle/libc/vfs.h b/src/runtime/hle/libc/vfs.h
+--- a/src/runtime/hle/libc/vfs.h
++++ b/src/runtime/hle/libc/vfs.h
+@@ -126,6 +126,8 @@
+  public:
+   virtual ~File() = default;
+   virtual int duplicate_host_fd() { return -err::enotsup; }
++  // Encore: the same for a private mapping, only where the bytes lie in a host file at the same offsets already (a memfd's do not)
++  virtual int mapped_host_fd() { return -1; }
+   std::mutex mutex;
+   std::atomic<int> flags{0};
+   // Edge generations record a drain/rearm between epoll_wait calls. Backing
+diff --git a/src/runtime/platform/memory.h b/src/runtime/platform/memory.h
+--- a/src/runtime/platform/memory.h
++++ b/src/runtime/platform/memory.h
+@@ -16,6 +16,11 @@
+ // Drops the pages of a committed private anonymous range; the next access reads zeros and keeps `prot`.
+ bool discard(GuestAddr address, std::uint64_t size, std::uint32_t prot);
+ bool protect(GuestAddr address, std::uint64_t size, std::uint32_t prot);
++// Encore (docs/quest-games.md, "The files of a game"): a file's own pages, private and readable, over a reserved range. Returns the bytes that they
++// cover, whole pages up to the file's end; 0: nothing was changed, or the range is empty again. unplace: that range is a plain reservation again.
++std::uint64_t place_file(GuestAddr address, std::uint64_t size, int host_fd, std::uint64_t offset);
++bool unplace(GuestAddr address, std::uint64_t size);
++bool read_file(int host_fd, std::uint64_t offset, void* out, std::uint64_t size);  // all of it
+ // Overcommit: the range's pages take `prot` but are committed on first touch,
+ // as Linux backs an anonymous mapping, for a mapping the host's commit limit
+ // refuses whole (Windows). commit/protect/decommit keep the range lazy;
+diff --git a/src/runtime/platform/posix/libc_files.cpp b/src/runtime/platform/posix/libc_files.cpp
+--- a/src/runtime/platform/posix/libc_files.cpp
++++ b/src/runtime/platform/posix/libc_files.cpp
+@@ -38,6 +38,7 @@
+   explicit DiskFile(int fd, std::filesystem::path path, bool readonly)
+       : fd_(fd), host_path_(std::move(path)), readonly_(readonly) {}
+   ~DiskFile() override { ::close(fd_); }
++  int mapped_host_fd() override { return duplicate_host_fd(); }
+   int duplicate_host_fd() override {
+     auto fd = ::fcntl(fd_, F_DUPFD_CLOEXEC, 0);
+     return fd < 0 ? native_error() : fd;
+diff --git a/src/runtime/platform/posix/memory.cpp b/src/runtime/platform/posix/memory.cpp
+--- a/src/runtime/platform/posix/memory.cpp
++++ b/src/runtime/platform/posix/memory.cpp
+@@ -1,4 +1,5 @@
+ #include "platform/memory.h"
++#include "encore/file_pages.h"
+ #include "platform/process_info.h"
+ #include "core/address_space.h"
+ #include "core/error.h"
+@@ -349,6 +350,11 @@
+ }
+ void release(GuestAddr address, std::uint64_t size) { munmap(g2h(address), size); }
+ bool commit(GuestAddr address, std::uint64_t size, std::uint32_t prot) { return protect(address, size, prot); }
++bool unplace(GuestAddr address, std::uint64_t size) { return encore::unplace(g2h(address), size); }
++std::uint64_t place_file(GuestAddr address, std::uint64_t size, int host_fd, std::uint64_t offset) {
++  return encore::place_file(g2h(address), size, host_fd, offset);
++}
++bool read_file(int host_fd, std::uint64_t offset, void* out, std::uint64_t size) { return encore::read_file(host_fd, offset, out, size); }
+ bool commit_lazy(GuestAddr address, std::uint64_t size, std::uint32_t prot) { return commit(address, size, prot); }
+ void forget_lazy(GuestAddr, std::uint64_t) {}
+ bool decommit(GuestAddr address, std::uint64_t size) {

@@ -1,0 +1,15 @@
+A sky whose matrix mirrors it is drawn upright, as a cylinder is already (docs/quest-games.md, "Memory").
+
+diff --git a/src/runtime/hle/vrapi/layers.cpp b/src/runtime/hle/vrapi/layers.cpp
+--- a/src/runtime/hle/vrapi/layers.cpp
++++ b/src/runtime/hle/vrapi/layers.cpp
+@@ -599,7 +599,8 @@
+     for (int eye = 0; eye < 2 && XR_SUCCEEDED(r); ++eye) {
+       const auto &t = src.textures[eye];
+       if (!affine_texture(t.texture_matrix)) return XR_ERROR_VALIDATION_FAILURE;
+-      r = prepare(eye, t.chain, t.index, t.rect, src.tan_angles, head, venture::xr::LayerShape::far_sphere);
++      // Encore: a mirrored one is upright on a Quest too: V-Speedway's sky stood upside down, its "LOADING" with it (2026-12-27)
++      r = prepare(eye, t.chain, t.index, t.rect, unmirrored_cylinder(src.tan_angles), head, venture::xr::LayerShape::far_sphere);
+       if (XR_SUCCEEDED(r)) texture(layer.eyes[eye].placement, t.texture_matrix, 1 / (2 * pi), 0.5f, up / pi, 0.5f);
+     }
+   } else if (header.type == 4) {

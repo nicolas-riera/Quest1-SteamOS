@@ -18,6 +18,9 @@
 // itself votes wrong now and then: one that disagrees takes three votes away. Four make it known. Until then, and at a frame that is further off than
 // those two moments explain, nothing changes: vrcompositor's own choice stands.
 //
+// That distance is wrong in a slow game, whose numbers come at another moment (issue #224): since 2026-12-26 the textures say it (quest1_app_order.h),
+// and the count is asked only as long as they do not: another SteamVR, or a game that has just begun.
+//
 // The page lies in the shared memory of a semaphore of vrcompositor's (quest1_compat_timeline.c), which both processes have anyway: no file, and gone
 // with it.
 #ifndef QUEST1_APP_DONE_H
@@ -31,6 +34,15 @@
 #define Q1_DONE_VOTES 4                 // so many make it known; and there are 12 at most
 #define Q1_DONE_STALE_NS 300000000ull // a game that submitted nothing for so long says nothing
 
+#define Q1_APP_TEXTURES 64
+//! One of the textures that the game's pictures are written into (quest1_apporder.c)
+struct q1_app_tex
+{
+	uint32_t id;    //!< 0: none; another one for each texture that ever was there
+	int32_t fd;     //!< its file, in the game's process
+	uint64_t wrote; //!< the count of the last picture written into it, 0: none yet
+};
+
 //! In the memory of vrcompositor's semaphore, all 0 until a game's layer writes there
 struct q1_app_page
 {
@@ -39,6 +51,7 @@ struct q1_app_page
 	uint64_t ns;   //!< of the last picture submitted
 	uint64_t sent; //!< its count
 	uint64_t done; //!< the count of the last one that the GPU is done with
+	struct q1_app_tex tex[Q1_APP_TEXTURES];
 };
 
 enum q1_done { Q1_DONE_UNKNOWN, Q1_DONE_NOT, Q1_DONE_YES };
@@ -139,11 +152,21 @@ static inline void q1_done_look(struct q1_done_reader *r, const struct q1_app_pa
 // frames in a row had a newer finished one than they showed, nothing came late meanwhile, and the next frame goes to the newest. (To wait longer when it
 // was needed again soon after showed no more pictures.)
 //
+// Both of these are the fallback now: which picture is finished is read off the textures where that is possible (quest1_app_order.h, 2026-12-26).
+//
 // This reads no texture that the game may be drawing into. vrclient draws picture n into the texture of n-3 once vrcompositor has signalled the end of
 // its first frame at which n-2 or a later one was there (quest1_appring.h). So with v the newest, until this frame has ended the game draws v+1 at
 // most, into the texture of v-2, and v is safe; v-1 is too, unless a frame before this one had v there already: then v+2 may be under way in its
 // texture. (vrcompositor's own choice is v or v-1.) The ring in any order: test_app_done.c. A number used up by a missed frame moves v+1 into the texture
 // of v-1; that is taken only while the GPU has v before it, and all of v+1, behind which vrclient's copy into that texture waits.
+// A game that lags (worn, 2026-12-29, Pistol Whip and Phantom: "large parts of the view are broken for one frame"). A picture can be in the ring long
+// before the game submits it: 0.4 s in that session's log, with every picture submitted before it finished. Two rules then showed it, not begun:
+// - six frames without a new finished picture made what is known doubtful. But as long as the GPU has finished nothing since the frame before (`idle`),
+//   there is nothing newer to show, and no reason to doubt: the last copy stays, for Q1_TAKE_IDLE_NS;
+// - after a silence of Q1_DONE_STALE_NS nothing is known, and vrcompositor's own choice stood. That is right while it is the picture shown already.
+//   A newer one waits for its submission; but a game that goes on without a word (Q1_TAKE_HUSH pictures of it) is shown as before.
+#define Q1_TAKE_HUSH 3u
+#define Q1_TAKE_IDLE_NS 1500000000ull
 #define Q1_TAKE_LAST 3u               // the copy that the last frame showed, once more
 #define Q1_TAKE_LAST_NS 400000000ull  // for so long after it was made at most: its view is kept for 500 ms (quest1_keep_view.h). A fence later than
                                       // that is a GPU that hangs or a game that died, and a frozen picture must not stay for it
@@ -168,6 +191,11 @@ struct q1_take
 	uint32_t would;    //!< the number of the one that would have been taken, while nothing is believed
 	uint32_t there;    //!< the newest picture that was there at a frame
 	bool any;          //!< there was one
+	bool sure;         //!< the caller's: what is finished is known from the textures (quest1_app_order.h), so nothing is doubted
+	bool hushed;       //!< the caller's: the game submitted nothing for Q1_DONE_STALE_NS, that is why nothing is known
+	bool idle;         //!< the caller's: the GPU finished none of the game's pictures since the frame before
+	unsigned hush;     //!< pictures in a row that waited for its first word
+	uint32_t hush_number; //!< the last of them
 	unsigned lasts;    //!< frames in a row that showed it again, or would have
 	uint64_t doubt_ns; //!< nothing is believed until then
 	unsigned doubts;   //!< how often that came
@@ -178,7 +206,7 @@ struct q1_take
 //! The place in the ring that this frame's copy is made from, or Q1_TAKE_LAST. p: the ring's three by their places, own: the frame's place in it
 static inline uint32_t q1_take(struct q1_take *t, const struct q1_take_pic p[3], uint32_t own, uint64_t now)
 {
-	const bool last = t->shown_ns && now - t->shown_ns < Q1_TAKE_LAST_NS;
+	const bool last = t->shown_ns && now - t->shown_ns < (t->idle ? Q1_TAKE_IDLE_NS : Q1_TAKE_LAST_NS);
 	uint32_t newest = 0, best = 3;
 	for (uint32_t i = 1; i < 3; i++)
 		newest = (int32_t)(p[i].number - p[newest].number) > 0 ? i : newest;
@@ -186,12 +214,23 @@ static inline uint32_t q1_take(struct q1_take *t, const struct q1_take_pic p[3],
 	if (second)
 		t->there = p[newest].number;
 	t->any = true;
+	if (t->sure)
+		t->doubt_ns = 0;
 	const bool doubting = now < t->doubt_ns;
 	if (p[own].done == Q1_DONE_UNKNOWN) {
 		if (doubting)
 			t->good = 0; // (no proof)
+		if (t->hushed && last && p[own].number != t->shown) {
+			t->hush += t->hush <= Q1_TAKE_HUSH && (!t->hush || t->hush_number != p[own].number);
+			t->hush_number = p[own].number;
+			if (t->hush <= Q1_TAKE_HUSH)
+				return Q1_TAKE_LAST;
+		}
+		if (p[own].number == t->shown)
+			t->hush = 0;
 		return own;
 	}
+	t->hush = 0;
 	// While nothing is believed: what would have been shown, for the proof. What is shown meanwhile is vrcompositor's choice, often not finished yet,
 	// and nothing finished is as new as that: by it no proof ever came (53 to 58 pictures of 71 shown for half a minute, 2026-12-26).
 	const uint32_t shown = doubting ? t->would : t->shown;
@@ -210,7 +249,7 @@ static inline uint32_t q1_take(struct q1_take *t, const struct q1_take_pic p[3],
 		best = t->behind ? older : best;
 		t->lasts = 0;
 		t->would = p[best].number;
-	} else if (last && (++t->lasts < Q1_TAKE_LASTS || (int32_t)(p[own].number - shown) < 3)) {
+	} else if (last && (t->sure || t->idle || ++t->lasts < Q1_TAKE_LASTS || (int32_t)(p[own].number - shown) < 3)) {
 		best = Q1_TAKE_LAST;
 	} else {
 		t->good = t->lasts = 0;

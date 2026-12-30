@@ -9,7 +9,9 @@
 - With camtap loaded, head and both controllers stay valid (~490 poses/s, trackingservice ~93 % CPU worn, no rise).
 - The driver (`camera.cpp`) offers an `IVRCameraComponent` (cameras 0 and 2, stacked, rotated upright, 480x1280 RGBX).
 
-## Route (b), works now: head-locked overlay
+## Route (b): head-locked overlay (taken out on 2026-12-29)
+The room view (below) has long replaced it, and its program still ran on every headset, for nobody. What was learnt with it:
+
 `src/camtap/camoverlay.cpp` (build: `build_overlay.sh` -> `/usr/local/bin/q1-camoverlay`; installed with
 `device/holo-passthrough.sh install`, which also writes the persistent camtap drop-in, `q1-camoverlay.service` wanted by
 `quest1-steamvr.service`, and `/usr/local/bin/q1-passthrough on|off|toggle`). A SteamVR overlay that follows the HMD, 1.6 m
@@ -18,6 +20,12 @@ wide at 1 m, cameras 0 and 2 side by side (not eye-aligned, no depth correction)
   outstanding", frozen after ~200 frames, fd leak). The overlay writes a TGA to `/dev/shm` and calls `SetOverlayFromFile`
   (8 Hz default, `PT_HZ`; fds stable, no timeouts at 6 Hz; 15 Hz made the compositor time out). A Vulkan `SetOverlayTexture` was
   not tried (needs external-memory fd export on the Adreno blob).
+- **SteamVR 2.19.3 keeps each picture given by file or as raw memory** (2026-12-29, issue #280): 40 of 256x128 left 9 MB in vrcompositor, by
+  `SetOverlayFromFile` or `SetOverlayRaw`, with `ClearOverlayTexture` before each, on two overlays by turns, and after the overlays were
+  destroyed. Counted in our Vulkan layer: 87 images made, none destroyed; without our `texhold` it is the same, so it is SteamVR's [M]. What
+  changes all the time therefore goes through one Vulkan image (`src/q1desktop/q1gfx.h`), which it gives back. The performance overlay did not:
+  its small picture, twice a second, was 0.5 MB a second (56 to 152 buffers in 20 s). Now 116 of them and 323 MB, the same for 28 s on end.
+  What it takes for itself while shown is 22 MB, its graphics driver, given back as it is switched off.
 - The overlay connects as a Background app after vrserver and vrcompositor run: an Overlay-type connection starts vrserver and
   the dashboard inside the service's cgroup (stopping the unit would kill them).
 
@@ -1454,6 +1462,26 @@ and the owner found nothing wrong. The return to the usual picture with the hand
 - **Depth.** It is still made from the head tracking's pictures: a dark picture takes the last one there is, without
   waiting, turned by the head's motion since.
 - **Brightness.** No matching between the cameras (each gain is 1): there is little to compare in the dark pictures.
+
+## Over a game of the headset's own (2026-12-29)
+
+Worn: "in a game the room view and its depth lag too". Gorilla Tag, panels lit, nobody wearing it [M]:
+
+- **The provider waited for a CPU.** It needs 9 % of one and had to wait for it 16 to 19 % of the time, once for 120 ms: a game's main and render threads are realtime (docs/quest-games.md, "A frame's time"), and it
+  was an ordinary program. Its three threads that a picture waits for are `SCHED_FIFO` 2 now, with its unit's `LimitRTPRIO=2`. By turns in one run, its own work on the picture that took longest: 22 and 23 ms before, 2 to 4 now.
+  The pictures were 25 a second before as after (the cameras' own rate in this room); the longest time without a new one 60 to 77 ms, 83 to 160 before.
+- **The game under it was copied and mixed in all the same**, though the room hides all of it. `qs_room_over` (`quest1_scanout.c`) notes the room's draw: the game's picture is no longer copied then, and Monado puts the frame alone on the
+  panels. 63 % of the GPU for 66 to 68. The play area's walls, which go with a game's picture, were under the room with it; vrcompositor draws them over the room now.
+
+| Gorilla Tag, pictures a second | without the room view | with it |
+| --- | --- | --- |
+| before | 66 to 70 | 50 to 57 |
+| now | 62 to 63 | 61 to 63 |
+
+Each from one run, and the game's rate moves by 5 from one run to the next. **Tried and left out**: the room at half its size in a picture of its own, in the place of the game's, as behind a keyed stream: 54 for 67, as Monado's warp then took 27 % of the GPU for 16. What the room costs is its own draw (16 % of the GPU).
+
+The depth is still waited for, 12 to 25 ms for the slowest picture: its thread, in vrserver, is an ordinary one (8 to 12 ms of CPU, 13 times a second). Tried: that thread at `SCHED_FIFO` 1, by turns in one run. It waited for a CPU 18 to 30 % of the time as an ordinary one, 0 and 26 % as a realtime one, the slowest picture waited 5 to 12 ms
+for it either way and the game kept its rate (52 and 54): left as it is. Not checked worn, nor the walls over the room.
 
 ## Black after a sleep (2026-12-27)
 

@@ -5,10 +5,12 @@ the big files). Not covered: that every byte is still there, which full-image.ym
 import json
 import os
 import sys
+import tempfile
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "installer"))
+import parts  # noqa: E402
 import payload  # noqa: E402
 import q1net  # noqa: E402
 
@@ -29,6 +31,23 @@ def big_file(src):
     if n != src["size"]:
         raise q1net.Error("%s: %d bytes, %d expected" % (src["url"], n, src["size"]))
     return "%d MB" % (n / 1e6)
+
+
+def small_file(src):
+    """The whole file, from each of its addresses: a cloud drive that refuses a file (Google's "Quota exceeded" page) still tells its right size
+    when asked for one byte, so that nobody saw on 2026-12-28 that no headset got it any more. One address that has it is enough for an install."""
+    urls, gone = [src["url"]] + src["mirrors"], []
+    with tempfile.TemporaryDirectory() as t:
+        for i, url in enumerate(urls):
+            try:
+                q1net.fetch(url, os.path.join(t, str(i)), src["sha256"], src["size"])
+            except (q1net.Error, OSError) as e:
+                gone.append("%s: %s" % (url, e))
+    if len(gone) == len(urls):
+        raise q1net.Error("; ".join(gone))
+    for g in gone:
+        print("%sone address of %d: %s" % ("::warning::" if os.environ.get("GITHUB_ACTIONS") else "gone    ", len(urls), g), flush=True)
+    return "%d kB, whole, from %d of %d addresses" % (src["size"] / 1000, len(urls) - len(gone), len(urls))
 
 
 def databases(src):
@@ -53,9 +72,16 @@ def ota(src):
     return "%s, %d partitions" % (big_file(src), len(p.parts))
 
 
+def hud(src):
+    """The Frame's performance overlay, whole: taken out of the image as an install does it."""
+    with tempfile.TemporaryDirectory() as t:
+        parts.frame_hud(src, t)
+    return "%d files" % len(src["frame_hud"]["files"])
+
+
 CHECKS = {"holo_rootfs": big_file, "holo_packages": databases, "steam_client": steam, "steam_frame_ota": frame,
           "meta_ota": ota, "hands_v72": ota,
-          "charger_font": big_file, "sense_models": big_file}
+          "charger_font": small_file, "sense_models": small_file, "frame_hud": hud}
 
 
 def main():
@@ -64,8 +90,8 @@ def main():
     bad = 0
     for name, check in CHECKS.items():
         try:
-            print("ok      %-16s %s" % (name, check(src[name])), flush=True)
-        except (q1net.Error, OSError, KeyError, ValueError) as e:
+            print("ok      %-16s %s" % (name, check(src if check is hud else src[name])), flush=True)
+        except (q1net.Error, parts.frame_ota.Error, parts.btrfsread.Error, OSError, KeyError, ValueError) as e:
             bad += 1
             print("%s%s: %s" % ("::error::" if os.environ.get("GITHUB_ACTIONS") else "FAILED  ", name, e), flush=True)
     sys.exit(1 if bad else 0)

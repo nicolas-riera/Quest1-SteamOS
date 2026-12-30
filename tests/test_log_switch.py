@@ -202,7 +202,7 @@ def test_what_writes_to_the_kernels_log_knows_the_switch(m):
     """2026-12-25: q1-hangwatch and q1-memguard went on writing to /dev/kmsg with the logs off: no drop-in reaches that."""
     writers = {n for n, text in shipped() if re.search(r'(open\(|>\s*|:-)"?/dev/kmsg', text)}
     look = {"device/holo-perf.sh", "src/memguard/q1_memguard.c", "src/q1led/q1led.c"}
-    never_started = {"device/q1-hangwatch.py"}
+    never_started = {"src/hangwatch/q1_hangwatch.c"}
     # no system runs there, so no setting: the start before the root is mounted, a charge with the headset off. A few lines, in RAM
     before_or_after = {"initrd/init", "initrd/q1charger.c", "device/q1-charge-poweroff.sh"}
     assert writers - {"device/q1-log.py"} == look | never_started | before_or_after

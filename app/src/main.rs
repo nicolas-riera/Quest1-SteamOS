@@ -24,6 +24,8 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some(WINDOW) {
         std::panic::set_hook(Box::new(|i| logs::line(&format!("crash: {i}"))));
+        #[cfg(unix)]
+        sys::more_files();
         return match gui::run(args.iter().any(|a| a == PLAIN)) {
             Ok(()) if update::AGAIN.load(std::sync::atomic::Ordering::Relaxed) => ExitCode::from(update::RESTART),
             Ok(()) => ExitCode::SUCCESS,

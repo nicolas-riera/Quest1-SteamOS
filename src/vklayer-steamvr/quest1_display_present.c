@@ -125,8 +125,22 @@ static void qd_record_present_id(struct qd_swapchain *sc, uint64_t frame, uint64
 //! the panels, and the frame then goes at once, so the first picture is as fresh as with 9 frames a second.
 #define QD_IDLE_CHECK_NS 50000000ull
 
+//! The textures that clients gave back meanwhile: their turn is between two pictures, on this thread (src/texhold, issue #292).
+static void qd_textures_turn(void)
+{
+	static void (*turn)(void);
+	static bool looked;
+	if (!looked) {
+		turn = (void (*)(void))dlsym(RTLD_DEFAULT, "quest1_texhold_turn");
+		looked = true;
+	}
+	if (turn)
+		turn();
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL qd_QueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *pi)
 {
+	qd_textures_turn();
 	qd_trace("present");
 	ft("present", 0);
 	const uint64_t mode = q1_present_mode(pi->pNext);

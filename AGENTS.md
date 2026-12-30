@@ -183,7 +183,7 @@ does and why, page by page). What a change there needs:
 
 - **Look at it**: `cargo run --example gallery -- FOLDER 1280x800 en dark [page...]` makes pictures of the pages with made-up contents, no
   headset, no window on the screen. In 480x600 too, and in a long language (German) and Thai or Japanese.
-- **Words**: every string is a key of `app/lang/en.json`, in all 33 files (`cargo test` compares them). No sentence that
+- **Words**: every string is a key of `app/lang/en.json`, in all 35 files (`cargo test` compares them). No sentence that
   explains a title, no warning that talks down to the user. The logs are in English whatever the language.
 - **A feature of the headset** that comes, changes or goes: its tip (`tip-1`... in `app/lang`, shown during an installation) and the
   website (`site/`, all languages; `site/assets/app` holds the gallery's pictures).
@@ -291,6 +291,10 @@ expected failures (hardware units) are the allowlist `EXPECTED_FAILED`. It has r
 A build that compiles proves nothing here. **Check every change on the headset** before you call it done, with a
 measurement, and say what you checked and what you didn't.
 
+- **Parity first and last**: `python3 tools/headset-dev/parity.py` (read only; `--native` with the version's archive) lists
+  what the headset has that the repository would not give it, and the reverse. Before calling something done, nothing is
+  left that you put there by hand: it is in `device/` or `src/`, or it is gone (docs/updates.md, "Parity").
+
 - **Logs**: the layer writes one file per process, e.g. `/tmp/quest1-compat-vrcompositor.log` (its `display:`
   lines give vrcompositor's fps); `journalctl -u monado`, `-u steam`; SteamVR's own logs in `/tmp/steamvr/logs`
   (since 2026-12-22); `/run/q1-restarts.log`. Crashes: `dmesg | grep q1-core` and the compressed dumps in
@@ -349,6 +353,9 @@ measurement, and say what you checked and what you didn't.
   `main` takes changes only through a pull request with an approving review from the code owner (`.github/CODEOWNERS`,
   the maintainer's account), the review dismissed by a new push; only the admin role bypasses it. An AI agent works the
   same way, on a branch, and touches `main` or merges only when the maintainer asks it to.
+- **A contributor's pull request is opened as a draft when the work starts** (2026-12-28), with the branch's first commit
+  (`gh pr create --draft`), so that the maintainer can follow it and nobody does the same work twice. It becomes "Ready for
+  review" (`gh pr ready`) once it is finished and its Required boxes are filled in, and is reviewed from then on.
 - **Pull requests and issues follow the templates**, also when opened with `gh` or the API, which skip them: a pull
   request's description has the sections of `.github/pull_request_template.md` (What changed, Why, Required, When it
   applies, Verification), and an issue those of its template in `.github/ISSUE_TEMPLATE/`. Tick a Required box only

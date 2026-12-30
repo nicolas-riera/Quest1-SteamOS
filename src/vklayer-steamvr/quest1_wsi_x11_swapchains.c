@@ -1,14 +1,116 @@
 // quest1_wsi_x11_swapchains.c: part of quest1_wsi_x11.c (included there, not built alone): the present thread,
 // swapchain creation and destruction, acquire and present.
 
+// The memory for the first image of Steam's windows that have shown nothing yet: one for all of a size. Most of them never show anything
+// (unused_let_go), and the image that each has acquired cannot be freed. At its first present a window is one that shows something: that frame
+// goes out, then the swapchain is out of date, and the next one of that window has memory of its own.
+static struct parked {
+	struct dev *d;
+	VkDeviceSize size;
+	uint32_t type;
+	VkDeviceMemory mem;
+	unsigned users;
+	struct parked *next;
+} *parkeds; // under g_lock
+
+//! Gives sc's first image a part in that memory.
+static VkResult park(struct swapchain *sc, const VkMemoryAllocateInfo *mai, VkDeviceMemory *out)
+{
+	VkResult r = VK_SUCCESS;
+	pthread_mutex_lock(&g_lock);
+	struct parked *p = parkeds;
+	while (p && (p->d != sc->d || p->size != mai->allocationSize || p->type != mai->memoryTypeIndex))
+		p = p->next;
+	if (!p) {
+		p = calloc(1, sizeof(*p));
+		r = p ? sc->d->AllocateMemory(sc->d->device, mai, NULL, &p->mem) : VK_ERROR_OUT_OF_HOST_MEMORY;
+		if (r == VK_SUCCESS) {
+			p->d = sc->d;
+			p->size = mai->allocationSize;
+			p->type = mai->memoryTypeIndex;
+			p->next = parkeds;
+			parkeds = p;
+		} else {
+			free(p);
+		}
+	}
+	if (r == VK_SUCCESS) {
+		p->users++;
+		sc->parked = p;
+		*out = p->mem;
+	}
+	pthread_mutex_unlock(&g_lock);
+	return r;
+}
+
+//! Frees the memory of image i, or this swapchain's part in the shared one.
+static void free_image_memory(struct swapchain *sc, uint32_t i)
+{
+	struct img *im = &sc->img[i];
+	struct parked *p = i == 0 ? sc->parked : NULL;
+	if (p) {
+		sc->parked = NULL;
+		pthread_mutex_lock(&g_lock);
+		const int last = --p->users == 0;
+		for (struct parked **pp = &parkeds; last && *pp; pp = &(*pp)->next)
+			if (*pp == p) {
+				*pp = p->next;
+				break;
+			}
+		pthread_mutex_unlock(&g_lock);
+		if (last) {
+			sc->d->FreeMemory(sc->d->device, p->mem, NULL);
+			free(p);
+		}
+	} else if (im->mem) {
+		sc->d->FreeMemory(sc->d->device, im->mem, NULL);
+	}
+	im->mem = VK_NULL_HANDLE;
+}
+
+// A swapchain that never presented, and whose window is gone: nothing can show its images any more. Steam's browser process makes three of
+// 1280x800 at each restart of SteamVR, acquires one image of each, presents none and keeps them: 35 MB of GPU memory each time, which
+// no swap takes (27 images, 106 MB, on 2026-12-27). The images that the app has not acquired give their memory back: it may not touch
+// them, and gets no other, since an acquire says out of date from here on. One that it did acquire stays, as it may still draw into
+// it. The VkImages stay too: the app has their handles. Called and returns with sc->m held.
+static void unused_let_go(struct swapchain *sc)
+{
+	pthread_mutex_unlock(&sc->m);
+	const int gone = window_exists(sc->win) == 0;
+	pthread_mutex_lock(&sc->m);
+	if (!gone || sc->tail || !sc->given || sc->quit)
+		return;
+	sc->out_of_date = 1;
+	sc->let_go = 1;
+	sc->watched = 0;
+	uint32_t freed = 0;
+	for (uint32_t i = 0; i < sc->n; i++) {
+		if (sc->img[i].state != IMG_FREE)
+			continue;
+		free_image_memory(sc, i);
+		freed++;
+	}
+	LOG("swapchain %ux%u: nothing presented and window 0x%x is gone, the memory of %u of its %u images is given back\n",
+	    sc->extent.width, sc->extent.height, sc->win, freed, sc->n);
+}
+
 static void *present_thread(void *arg)
 {
 	struct swapchain *sc = arg;
 	struct dev *d = sc->d;
 	pthread_mutex_lock(&sc->m);
 	for (;;) {
-		while (sc->head == sc->tail && !sc->quit)
-			pthread_cond_wait(&sc->cv, &sc->m);
+		while (sc->head == sc->tail && !sc->quit) {
+			if (!sc->watched || sc->tail) {
+				pthread_cond_wait(&sc->cv, &sc->m);
+				continue;
+			}
+			struct timespec t;
+			clock_gettime(CLOCK_MONOTONIC, &t);
+			t.tv_sec += WATCH_S;
+			if (pthread_cond_timedwait(&sc->cv, &sc->m, &t) == ETIMEDOUT)
+				unused_let_go(sc);
+		}
 		if (sc->head == sc->tail)
 			break;
 		uint32_t i = sc->fifo[sc->head % MAX_IMAGES];
@@ -84,6 +186,8 @@ static void *present_thread(void *arg)
 		pthread_mutex_lock(&sc->m);
 		im->state = IMG_FREE;
 		sc->frames++;
+		if (sc->parked)
+			sc->out_of_date = 1; // this window shows something: its next swapchain is all its own
 		pthread_cond_broadcast(&sc->cv);
 	}
 	pthread_mutex_unlock(&sc->m);
@@ -114,8 +218,7 @@ static void destroy_sc(struct swapchain *sc)
 		}
 		if (im->image)
 			d->DestroyImage(d->device, im->image, NULL);
-		if (im->mem)
-			d->FreeMemory(d->device, im->mem, NULL);
+		free_image_memory(sc, i);
 		if (im->buf)
 			d->DestroyBuffer(d->device, im->buf, NULL);
 		if (im->bufmem)
@@ -298,6 +401,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_CreateSwapchainKHR(VkDevice device, c
 	sc->dsock = -1;
 	sc->d = d;
 	sc->s = s;
+	sc->win = s->win;
 	sc->extent = ci->imageExtent;
 	pthread_mutex_init(&sc->m, NULL);
 	pthread_condattr_t ca;
@@ -317,6 +421,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_CreateSwapchainKHR(VkDevice device, c
 	if (sc->n > MAX_IMAGES)
 		sc->n = MAX_IMAGES;
 
+	const int watched = window_exists(sc->win) == 1;
+	const int parks = watched && !sc->exportable && !s->shows && !strcmp(program_invocation_short_name, "steamwebhelper");
 	VkResult r = VK_ERROR_OUT_OF_DEVICE_MEMORY;
 	VkCommandPoolCreateInfo pci = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, NULL, 0, d->qfam};
 	if (d->CreateCommandPool(device, &pci, NULL, &sc->pool) != VK_SUCCESS)
@@ -383,7 +489,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_CreateSwapchainKHR(VkDevice device, c
 		                                   VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
 		VkMemoryAllocateInfo mai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, sc->exportable ? &ixai : NULL, mr.size,
 		                            (uint32_t)t};
-		if ((r = d->AllocateMemory(device, &mai, NULL, &im->mem)) != VK_SUCCESS) {
+		r = i == 0 && parks ? park(sc, &mai, &im->mem) : d->AllocateMemory(device, &mai, NULL, &im->mem);
+		if (r != VK_SUCCESS) {
 			LOG("swapchain image memory refused (%d%s)\n", r, sc->exportable ? ", exportable" : "");
 			goto fail;
 		}
@@ -409,6 +516,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_CreateSwapchainKHR(VkDevice device, c
 	xcb_create_gc(c, sc->gc, s->win, 0, NULL);
 	setup_shm(sc);
 	xcb_flush(c);
+	sc->watched = watched;
 	if (pthread_create(&sc->thread, NULL, present_thread, sc) != 0) {
 		r = VK_ERROR_INITIALIZATION_FAILED;
 		goto fail;
@@ -469,6 +577,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_GetSwapchainImagesKHR(VkDevice device
 		*count = sc->n;
 		return VK_SUCCESS;
 	}
+	pthread_mutex_lock(&sc->m);
+	const int gone = sc->let_go;
+	sc->given = 1;
+	pthread_mutex_unlock(&sc->m);
+	if (gone)
+		return VK_ERROR_OUT_OF_DATE_KHR;
 	uint32_t n = *count < sc->n ? *count : sc->n;
 	for (uint32_t i = 0; i < n; i++)
 		images[i] = sc->img[i].image;
@@ -601,6 +715,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_QueuePresentKHR(VkQueue queue, const 
 			r = VK_ERROR_SURFACE_LOST_KHR; // mixing with driver swapchains is not supported
 		} else {
 			struct dev *d = sc->d;
+			sc->s->shows = 1;
 			uint32_t idx = pi->pImageIndices[i];
 			struct img *im = &sc->img[idx];
 			VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO};

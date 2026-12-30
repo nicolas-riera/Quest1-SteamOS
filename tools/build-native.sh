@@ -12,6 +12,7 @@
 # Contents (paths in the image):
 #   /opt/hybris        libhybris (+ android-headers) and libbionictls.so (src/bionictls)
 #   /opt/monado        Monado @ MONADO_COMMIT + src/monado/quest1-monado.patch
+#   /usr/local/share/quest1/dxvk-sarek, games   Direct3D (DXVK-Sarek + dxvk/quest1.patch) and what a PC game gets (src/steamgames)
 #   /opt/quest1-steamvr/quest1   driver_quest1 (src/steamvr-quest1) and its resources
 #   /usr/local/lib     libVkLayer_quest1_steamvr_compat.so (src/vklayer-steamvr),
 #                      libquest1_v4l2.so and libquest1_vlcfix.so (src/v4l2shim), libquest1_rpspectator.so, libquest1_gamescopeid.so,
@@ -20,14 +21,14 @@
 #                      libquest1_memtrim.so (src/memtrim), libquest1_sdpmtu.so (src/btsdpmtu), libquest1_smblinks.so (src/smblinks),
 #                      qt6/plugins/ksystemstats (src/ksysgpu), ladspa/quest1_denoise.so (src/q1denoise)
 #   /usr/local/share/quest1/chromium-hwvideo   the Flatpak Chromium's extension (src/chromium-hwvideo)
-#   /usr/local/sbin/q1-memguard (src/memguard), /usr/local/sbin/q1-led (src/q1led)
+#   /usr/local/sbin/q1-memguard (src/memguard), /usr/local/sbin/q1-hangwatch (src/hangwatch), /usr/local/sbin/q1-led (src/q1led)
 #   /usr/local/sbin/mount.exfat-fuse (fuse-exfat), /usr/local/bin/ntfs-3g   USB drives in exFAT and NTFS
 #   /usr/local/bin/fastfetch            the project's own build of it (Holo has no package)
 #   /usr/local/lib/encore               Encore (src/encore) and its engine (src/questgames), with ENCORE= (device/holo-encore.sh)
 #   /usr/local/lib/quest1-vk, quest1-vk-steam   the Vulkan shim (vrcompositor; Steam's webhelper + vkredirect)
 #   /usr/local/lib/q1track/q1trackd, /data/local/tmp/{libq1camtap,libq1wmrhal,libq1jedi,libq1pmclient}.so   bionic tools (src/q1track, src/camtap, src/q1pmclient)
 #   /usr/local/lib/q1track/q1engines.so, q1hexagon.so                   the v72 hands (src/q1track)
-#   /usr/local/lib/q1splash/q1splash, /usr/local/bin/{ovrstub,q1black,xscreen,q1-camoverlay,q1screencast,
+#   /usr/local/lib/q1splash/q1splash, /usr/local/bin/{ovrstub,q1black,xscreen,q1screencast,
 #   q1-ptprovider,q1-perfhud,q1-pairing,vrdash,q1desktop,q1apps}, /usr/local/libexec/q1-pair-hal (src/q1pairing), /usr/local/libexec/q1wmrd (src/q1wmr)
 # To check against the development headset (built by hand there, recipe not recorded until now):
 #   the libhybris commit, Monado's CMake options, the vrcompositor shim (here the same build as Steam's).
@@ -39,6 +40,7 @@ HYBRIS=https://github.com/libhybris/libhybris;           HYBRIS_COMMIT=7079712a4
 AHEADERS=https://github.com/Halium/android-headers;     AHEADERS_COMMIT=217a38e92cc64a96b4d1ac7469f30827d84485d3 # halium-11.0
 MONADO=https://gitlab.freedesktop.org/monado/monado.git; MONADO_COMMIT=cfa6078b8d7f368fa5296f540a436d59833e496c
 OPENVR=https://github.com/ValveSoftware/openvr;          OPENVR_TAG=v2.15.6
+SAREK=https://github.com/pythonlover02/DXVK-Sarek;       SAREK_COMMIT=7c76eed915ee4b9f88039adf3afd7723a5c6eea8 # v1.15.0
 # exFAT and NTFS drives through FUSE (Linux 4.4 has neither driver): release tarballs, checked
 EXFAT_VER=1.4.0; EXFAT=https://github.com/relan/exfat/releases/download/v$EXFAT_VER/fuse-exfat-$EXFAT_VER.tar.gz
 EXFAT_SHA256=a1cfedc55e0e7a12c184605aa0f0bf44b24a3fb272449b20b2c8bbe6edb3001e
@@ -65,7 +67,7 @@ fetch() { # url ref dir: a shallow checkout of one commit or tag
 	git -C "$3" checkout -q -f FETCH_HEAD && git -C "$3" clean -qfdx
 }
 fetch_tar() { # url sha256 dir: a release tarball (it has its configure script), checked against its hash
-	curl -fsSL --retry 5 --retry-delay 10 -o "$3.tar.gz" "$1"
+	curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors -o "$3.tar.gz" "$1"
 	echo "$2  $3.tar.gz" | sha256sum -c --quiet
 	rm -rf "$3"; mkdir -p "$3"; tar -xzf "$3.tar.gz" -C "$3" --strip-components=1
 }
@@ -126,7 +128,8 @@ cc -fPIC -shared -fvisibility=hidden -Wextra -Wno-missing-field-initializers -Wn
 	-o $D/usr/local/lib/libVkLayer_quest1_steamvr_compat.so vklayer-steamvr/quest1_compat.c -lpthread -lm -ldl -Wl,-z,defs
 # -z nodelete: Chromium unloads Vulkan after probing it and loads it again for ANGLE
 cc -fPIC -shared -fvisibility=hidden -Wl,-soname,libvulkan.so.1 -Wl,-z,nodelete \
-	-o $D/usr/local/lib/quest1-vk-steam/libvulkan.so.1 vklayer-steamvr/quest1_vkshim.c vklayer-steamvr/quest1_wsi_x11.c \
+	-o $D/usr/local/lib/quest1-vk-steam/libvulkan.so.1 vklayer-steamvr/quest1_vkshim.c vklayer-steamvr/quest1_vkshim_bc.c \
+	vklayer-steamvr/quest1_wsi_x11.c \
 	-ldl -lpthread -lxcb -lxcb-shm
 cp $D/usr/local/lib/quest1-vk-steam/libvulkan.so.1 $D/usr/local/lib/quest1-vk/libvulkan.so.1
 cc -fPIC -shared -o $D/usr/local/lib/quest1-vk-steam/libquest1_vkredirect.so vklayer-steamvr/quest1_vkredirect.c -ldl
@@ -169,6 +172,8 @@ cc -std=gnu11 -O2 -fPIC -shared -fvisibility=hidden -Wall -Wextra -o $D/usr/loca
 # Ends the biggest app when memory runs out, before the headset freezes (device/holo-perf.sh)
 mkdir -p $D/usr/local/sbin
 cc -std=gnu11 -O2 -Wall -Wextra -o $D/usr/local/sbin/q1-memguard memguard/q1_memguard.c
+# What blocks the headset, into the kernel log (device/holo-perf.sh)
+cc -std=gnu11 -O2 -Wall -Wextra -o $D/usr/local/sbin/q1-hangwatch hangwatch/q1_hangwatch.c
 # The shutdown environment runs in RAM after the root filesystem is gone.
 cc -std=gnu11 -static -O2 -Wall -Wextra -s -o "$D/usr/local/sbin/q1charger" "$R/initrd/q1charger.c" -lm
 # The power LED and its effects (device/holo-battery.sh installs its unit)
@@ -259,20 +264,19 @@ while read -r url sha; do
 	case "$url" in ''|'#'*) continue ;; esac
 	f=$S/wmr-models/$(basename "$(dirname "$url")")-$(basename "$url")
 	case "$url" in *profile.json) f=$S/wmr-models/$(basename "$(dirname "$url")").profile.json ;; esac
-	mkdir -p $S/wmr-models; [ -f "$f" ] || { curl -fsSL --retry 3 -o "$f.part" "$url" && mv "$f.part" "$f"; }
+	mkdir -p $S/wmr-models; [ -f "$f" ] || { curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors -o "$f.part" "$url" && mv "$f.part" "$f"; }
 	echo "$sha  $f" | sha256sum -c --quiet
 done < wmr-models.txt
 install -d $V/resources/rendermodels; python3 mkwmrmodel.py $S/wmr-models $V/resources/rendermodels
 g++ -std=c++17 -O2 -o $D/usr/local/bin/vrdash vrdash.cpp $OVR
 cd "$R/src/camtap"
-g++ -std=c++17 -O2 -o $D/usr/local/bin/q1-camoverlay camoverlay.cpp $OVR
 g++ -std=c++17 -O3 -fno-math-errno -fno-trapping-math -o $D/usr/local/bin/q1-ptprovider ptprovider.cpp $OVR -ldl
 # the dashboard's camera test, preloaded into vrwebhelper (device/holo-steamvr.sh)
 # (headers only: it takes the real VR_GetGenericInterface with dlsym(RTLD_NEXT), it must not link libopenvr_api)
 g++ -std=c++17 -O2 -fPIC -shared -o $D/usr/local/lib/libq1trackedcam.so q1_trackedcam_shim.cpp -I$S/openvr/headers -ldl
 # Steam's Performance Overlay Level as a head-locked overlay (device/holo-frame-perf.sh)
 cd "$R/src/q1perfhud"
-g++ -std=c++17 -O2 -Wall -o $D/usr/local/bin/q1-perfhud q1perfhud.cpp $OVR
+g++ -std=c++17 -O2 -Wall -o $D/usr/local/bin/q1-perfhud q1perfhud.cpp $OVR -ldl -lX11 -lXext
 # Steam's Add controllers page for the Touch controllers (device/holo-pairing.sh)
 cd "$R/src/q1pairing"
 g++ -std=c++17 -O2 -Wall -o $D/usr/local/bin/q1-pairing q1pairing.cpp $OVR
@@ -362,6 +366,17 @@ step locales
 Q1_LOCALE_ROOT=$D sh "$R/device/holo-locale.sh" install
 rm -f $D/etc/locale.gen; rmdir $D/etc 2>/dev/null || true
 
+step dxvk
+# Direct3D for the PC games that Steam starts, x86 libraries: 7 min on 6 CPUs
+fetch $SAREK $SAREK_COMMIT $S/dxvk-sarek
+C=$D/usr/local/share/quest1/games
+install -d $C
+JOBS=$J "$R/src/steamgames/dxvk/build.sh" $S/dxvk-sarek $D/usr/local/share/quest1/dxvk-sarek >/dev/null
+install -m755 "$R/src/steamgames/q1-proton" $C/
+cc -fPIC -shared -fvisibility=hidden -Wextra -o $C/libquest1_games.so "$R/src/steamgames/quest1_games.c" -ldl
+# Steam Audio's simulation thread, paused beside a game (device/holo-steam-session.sh, q1-proton)
+cc -std=gnu11 -O2 -Wall -Wextra -o $C/q1-sndsim "$R/src/steamgames/q1_sndsim.c"
+
 step package
 rm -rf $D/usr/local/include $D/usr/local/lib/pkgconfig $D/usr/local/lib/cmake $D/opt/monado/include $D/opt/quest1-freedreno/include $D/opt/quest1-freedreno/lib/pkgconfig
 find $D -name '*.a' -delete; find $D -name '*.la' -delete
@@ -373,7 +388,7 @@ mkdir -p $D/usr/lib
 cat >$D/usr/lib/quest1-native.json <<EOF
 {"repo": "$(git -c safe.directory='*' -C "$R" rev-parse HEAD 2>/dev/null || echo unknown)",
  "libhybris": "$HYBRIS_COMMIT", "android-headers": "$AHEADERS_COMMIT", "monado": "$MONADO_COMMIT",
- "openvr": "$OPENVR_TAG",
+ "openvr": "$OPENVR_TAG", "dxvk-sarek": "$SAREK_COMMIT",
  "fuse-exfat": "$EXFAT_VER", "ntfs-3g": "$NTFS3G_VER",
  "fastfetch": "$FASTFETCH_VER", "mesa": "$MESA_VER"}
 EOF

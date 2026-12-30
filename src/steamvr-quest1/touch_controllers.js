@@ -14,7 +14,8 @@
   let opened = 0;
   // the rows' words in English; the schema item brings the headset's language's (src/q1lang, docs/headset-languages.md)
   const ENGLISH = { left: 'Left Touch controller', right: 'Right Touch controller', forget: 'Forget', confirm: 'Confirm',
-    connected: 'Connected', connectedBattery: 'Connected, {0} %', notConnected: 'Not connected', serial: 'Serial number {0}' };
+    connected: 'Connected', connectedBattery: 'Connected, {0} %', notConnected: 'Not connected', serial: 'Serial number {0}', firmware: 'Firmware {0}',
+    oldFirmware: 'Firmware {0} is too old: this controller works once Horizon OS has updated it' };
 
   // the list as it is now, and the request to forget one
   const connect = (onList) => {
@@ -75,7 +76,8 @@
       // two controllers of one hand: which is which
       const twin = c.model && list.some((o) => o !== c && o.hand === c.hand);
       const name = (c.hand === 'left' ? w.left : w.right) + (twin ? ' (' + c.model + ')' : '');
-      const state = (!c.connected ? w.notConnected : typeof c.battery === 'number' ? w.connectedBattery.replace('{0}', c.battery) : w.connected) +
+      const state = (typeof c.oldFirmware === 'string' ? w.oldFirmware.replace('{0}', c.oldFirmware) : !c.connected ? w.notConnected : typeof c.battery === 'number' ? w.connectedBattery.replace('{0}', c.battery) : w.connected) +
+        (typeof c.firmware === 'string' ? ' \u00b7 ' + w.firmware.replace('{0}', c.firmware) : '') +
         (typeof c.serial === 'string' ? ' \u00b7 ' + w.serial.replace('{0}', c.serial) : '');
       const mine = now && now.key === c.key;
       return h('div', { key: c.key, className: 'SettingsItem' },

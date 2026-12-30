@@ -91,6 +91,8 @@ static bool qs_enabled(void)
 // last time (QS_SCENE_SIZE_FILE, written when a distortion pass reads a scene image of another size: SteamVR's render
 // resolution changed; until vrcompositor starts again the eye renders are copied, as when no index was free).
 #include "quest1_single.h"
+#include "quest1_veil.h"
+static struct q1_veil qs_veil; //!< the one that SteamVR's menu lays over the picture under the frame (quest1_scanout_cmds.c)
 #define QS_SCENE_SIZE_FILE ".cache/quest1-scene-size" // in $HOME
 static uint32_t qs_scene_w, qs_scene_h; // 0: off
 static bool qs_scene_on;                // asked for (qs_scene_w may still be 0: size unknown)
@@ -118,6 +120,16 @@ static bool qs_streaming(void)
 static _Atomic uint64_t qs_app_ns;
 
 //! Whether vrcompositor's distortion pass draws a picture of its own under the eyes': a stream's, or an app's.
+static bool qs_pictured(void);
+//! By image: the eyes (a bit each) of its frame over which the room view was drawn, all of the eye and opaque, with a game of the headset's own under it.
+//! Nothing of that game shows: its picture is neither copied nor given to Monado, which puts the frame alone on the panels, and vrcompositor draws the
+//! play area's walls itself, over the room (quest1_roomview.c, 2026-12-29).
+static _Atomic uint8_t qs_room_over[16];
+static bool qs_covered(int idx, unsigned eyes)
+{
+	return idx >= 0 && idx < 16 && (atomic_load(&qs_room_over[idx]) & eyes) == eyes;
+}
+
 static bool qs_pictured(void)
 {
 	const uint64_t t = atomic_load(&qs_app_ns);
@@ -476,6 +488,8 @@ static VkResult qs_import(struct qd_swapchain *sc, const VkImageCreateInfo *ici,
 	return r;
 }
 
+static int lazy_next(VkDeviceSize size); // quest1_compat_ring.c
+
 //! An image from ici in plain device-local memory.
 static VkResult qs_plain_image(struct qd_swapchain *sc, const VkImageCreateInfo *ici, VkImage *image,
                                VkDeviceMemory *memory)
@@ -492,7 +506,8 @@ static VkResult qs_plain_image(struct qd_swapchain *sc, const VkImageCreateInfo 
 		return r;
 	VkMemoryRequirements mr;
 	reqs(device, *image, &mr);
-	// never rendered to nor read: they all share the first one's memory (18 MB each at 2880x1600, pinned)
+	// never rendered to nor read: they all share the first one's memory (18 MB at 2880x1600, pinned), and that gets no pages of its own
+	// (2026-12-27; before this it had them all)
 	if (sc->memory[0] && memory != &sc->memory[0]) {
 		*memory = VK_NULL_HANDLE; // freed with images[0]'s
 		return bind(device, *image, sc->memory[0], 0);
@@ -500,7 +515,10 @@ static VkResult qs_plain_image(struct qd_swapchain *sc, const VkImageCreateInfo 
 	VkMemoryAllocateInfo mai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
 	mai.allocationSize = mr.size;
 	mai.memoryTypeIndex = (uint32_t)__builtin_ctz(mr.memoryTypeBits);
+	const bool unbacked = lazy_next(mr.size) >= 0;
 	r = allocate(device, &mai, NULL, memory);
+	if (unbacked) // (had the driver taken another size: not for whoever asks for this one later)
+		lazy_next(0);
 	if (r == VK_SUCCESS)
 		r = bind(device, *image, *memory, 0);
 	return r;

@@ -200,6 +200,24 @@ Checked:
 
 **Not checked**: the page in the headset, the laser on its buttons, and a real Forget.
 
+### A controller with an old firmware says so (2026-12-28, issue #267)
+
+Meta's library takes no data from a controller whose firmware is not the version it was built for (docs/controllers-native.md): it connects, and nothing of
+it moves. Such a pair, last used under Horizon OS v12 to v32, did that on a tester's headset without a word. The library names it in its log at each
+connection (`Controller <8 hex>xxxxxxxx firmware version mismatch.  Expected: 1.17.2, Actual: 1.14.2`); `fakelogd` now keeps those that are older in
+`/run/q1track/ctlfirmware`, `q1-pairing` gives the page their version (`oldFirmware`), and the row says "Firmware 1.14.2 is too old: this controller works
+once Horizon OS has updated it" in place of its charge, in the headset's language. With the library's own check switched off the row is as before.
+SteamOS still writes no controller's firmware.
+
+**Every controller's version** is on its row too ("Connected, 80 % · Firmware 1.17.2 · Serial number ..."), as the owner asked. The HAL's
+`getPairedControllers` record has it: +0x11 is 1 when the firmware is not the one asked for, +0x28 the version, +0xe8 the one asked for (read in the HAL, which
+copies them from libsyncboss's `syncboss_input_device_info`; both are 1.17.2 for the two Quest 1 controllers here). It is empty for a controller that is off, so
+the row keeps the last one known. A version that comes before the one asked for gives the words above, without the log's line.
+
+Checked on the headset with that line sent to `fakelogd` by hand for one of its controllers: listed within 0.6 s, and gone again after "version mismatch
+ignored". The page by its test only. **Not checked**: with such a controller, there is none here. The PC app says it too, on the headset's page and in `q1steamos status`: `quest1-pc state` has the
+hand and the version of each such controller that is connected (`old_pads`).
+
 ## SteamVR ends with the page open (2026-12-26, read in the code)
 
 `q1pairing` outlives SteamVR, and the window that Steam's page had opened outlived it too: with a place free, the backend went on looking

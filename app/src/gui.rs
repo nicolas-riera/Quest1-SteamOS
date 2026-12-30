@@ -756,6 +756,7 @@ impl State {
             // (asked again as long as it is old: someone may be updating it by hand)
             let meta = if peek || old { meta::versions(&d) } else { None };
             let rates = if peek { work::rates(&d) } else { &[] };
+            let taken = headset::addresses_taken();
             let net = online.join().ok();
             post(move |s| {
                 s.free = free;
@@ -764,6 +765,7 @@ impl State {
                     return;
                 }
                 s.facts.battery = battery.or(s.facts.battery);
+                s.facts.taken = taken;
                 // (read before an update that ran meanwhile, it would bring the old versions back)
                 if meta.is_some() && s.job.is_none() && s.page != Page::Confirm {
                     s.facts.meta = meta;
@@ -2040,7 +2042,7 @@ impl State {
             self.show_keep();
         }
         let (state, message) = match mode {
-            Headset::Usb => ("state-usb", String::new()),
+            Headset::Usb => ("state-usb", k.pads_message()),
             Headset::Reverted => ("state-usb", tf("reverted-help", &[&name("", &k.failed), &name(&k.release, &k.version)])),
             Headset::Asleep => ("state-asleep", t("asleep-help")),
             Headset::Bootloader => (if self.in_installer() { "state-installer" } else { "state-bootloader" }, t("bootloader-help")),

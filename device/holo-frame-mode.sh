@@ -202,6 +202,19 @@ def logs_in_memory(paths, logs, owner):
     os.replace(paths + ".tmp", paths)
 
 
+ENV = "/run/user/1000/quest1-steamvr.env"
+
+
+def every_frame(d):
+    """What quest1-steamvr.service gives vrcompositor: a game's pictures as they come, 1 for each of its frames at most. Left to itself it gives a
+    game every second frame only as soon as the GPU is nearly full, and this GPU always is: a heavy song had 48 pictures a second instead of 60,
+    with 17 % of the GPU unused (2026-12-28, docs/quest-games.md "Every second frame"). SteamVR's own switches for it change nothing here. The
+    variable goes before the limits that somebody chose for a game in SteamVR's settings too, and is read once: with one there, none."""
+    limits = [s for s in d.values() if isinstance(s, dict) and any(isinstance(s.get(k), (int, float)) and s[k] > 0
+                                                                  for k in ("framesToThrottle", "additionalFramesToPredict"))]
+    return "" if limits else "__STEAMVR_OVERRIDE_PPF=1\n"
+
+
 def main():
     was = None
     try:
@@ -225,6 +238,11 @@ def main():
         print("quest1-frame-settings: %s: %s: kept as .bad, starting from the defaults" % (P, e), file=sys.stderr)
         os.replace(P, P + ".bad")
         d = {}
+    try:
+        with open(ENV, "w") as f:
+            f.write(every_frame(d))
+    except OSError as e:
+        print("quest1-frame-settings: %s" % e, file=sys.stderr)
     new = "driver_quest1" not in d
     for sec, kv in list(PORT.items()) + (list(FIRST.items()) if new else []):
         for k, v in kv.items():
@@ -284,13 +302,13 @@ chmod 755 /usr/local/sbin/quest1-frame-settings
 # --- SteamVR at boot ------------------------------------------------------------------------------
 # The Adreno blob renders vrcompositor's passes straight to memory (RenderMode=Direct, its "sysmem"; the Frame sets
 # TU_DEBUG=sysmem for vrcompositor the same way): with ~40 small render passes a frame, the tiled path's per-pass
-# loads and stores cost a third of its GPU time (docs/direct-scanout.md). SteamVR alone sees this qgl_config.txt
-# (bound over the system's in its unit): the system's, plus that key (hashed name, docs/adreno-vk-extensions.md).
+# loads and stores cost a third of its GPU time (docs/direct-scanout.md). SteamVR and Monado alone see this qgl_config.txt
+# (bound over the system's in their units): the system's, plus that key (hashed name, docs/adreno-vk-extensions.md).
 # Written here, not when the unit starts: there the bind would make the command read the very file it writes.
 # Not for Steam's CEF: tried on steam.service (2026-11-08), a GPU page fault in steamwebhelper, then the headset froze.
 mkdir -p /etc/quest1
 { grep -v "RenderMode" /data/vendor/gpu/qgl_config.txt 2>/dev/null
-  echo "0x1fd41fd8=direct   ; RenderMode=Direct (SteamVR only)"; } > /etc/quest1/qgl_config-steamvr.txt
+  echo "0x1fd41fd8=direct   ; RenderMode=Direct (SteamVR and Monado only)"; } > /etc/quest1/qgl_config-steamvr.txt
 ENV='Environment=HOME=/home/steamos USER=steamos XDG_RUNTIME_DIR=/run/user/1000 DISPLAY=:1
 Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus'
 
@@ -308,6 +326,8 @@ StartLimitIntervalSec=0
 User=steamos
 $ENV
 Environment=QUEST1_COMPAT_SPIRV=
+# quest1-frame-settings (below) writes it before each start: every_frame
+EnvironmentFile=-/run/user/1000/quest1-steamvr.env
 ExecStartPre=+/usr/bin/install -d -o steamos -g steamos -m 700 /run/user/1000
 # A vrserver that another program started: SteamVR's client library starts one for whoever asks while there is none, from the time between
 # a stop and this start. It has no headset (none of the driver's surroundings), stays for ever, and this unit's own ended at once beside it,
@@ -1677,6 +1697,16 @@ def steam(url):
     except OSError as e:
         print(f"quest1-powerbutton: {e}", flush=True)
 
+def power_menu():
+    # Steam draws its power menu in the dashboard and does not open that: over a game with the dashboard closed nothing
+    # showed (worn, 2026-12-28). vrdash wakes the dashboard's pages as well, and they stay awake while it is open.
+    try:
+        subprocess.run(["/usr/local/bin/vrdash", "steam"], timeout=5, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       env=dict(os.environ, XDG_RUNTIME_DIR="/run/user/1000", LD_LIBRARY_PATH="/opt/steamvr/bin/linuxarm64"))
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"quest1-powerbutton: {e}", flush=True)
+    steam("steam://longpowerpress")
+
 def idle_settings():
     # Steam's "sleep after" setting, on battery and on the charger (config.vdf, "system" section; seconds, 0 = never;
     # absent: never)
@@ -1755,7 +1785,7 @@ def main():
                 print("quest1-powerbutton: off the head for Steam's sleep time", flush=True)
                 steam("steam://shortpowerpress")
         if down is not None and not skip and now - down >= LONG:
-            steam("steam://longpowerpress")
+            power_menu()
             skip = True
         ready, _, _ = select.select(fds, [], [], 0.1)
         for fd in ready:

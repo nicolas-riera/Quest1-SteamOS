@@ -97,6 +97,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.ready.outputs.commit }}
+      # what prebuilt.yml built of its dependencies on main: without it 6 to 16 min each time (2026-12-27)
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+          shared-key: pc-app
+          save-if: false
       - run: sh tools/ci/app-tools.sh
       - env:
           VERSION: ${{ needs.ready.outputs.version }}

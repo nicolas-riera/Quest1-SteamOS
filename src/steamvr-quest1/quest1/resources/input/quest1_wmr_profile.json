@@ -121,6 +121,10 @@
 		{
 			"app_key": "vrlink.client",
 			"binding_url": "quest1_wmr_vrlink_bindings.json"
+		},
+		{
+			"app_key": "steam.client",
+			"binding_url": "quest1_wmr_steam_bindings.json"
 		}
 	]
 }

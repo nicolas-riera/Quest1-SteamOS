@@ -45,7 +45,7 @@
  "enc-installed": "Instalado",
  "enc-installing": "Instalando",
  "enc-k1": "Os jogos da loja da Meta pedem uma conta Meta e precisam ser seus. O Encore não contorna nenhuma proteção: ele pergunta à Meta a cada início, e um jogo que sua conta não possui não abre. Por isso esses jogos não são jogados offline.",
- "enc-k2": "Jogos de 32 bits, entre os mais antigos, não funcionam. Em jogos com centenas de extras, como músicas, os que você comprou ainda não são baixados.",
+ "enc-k2": "Em jogos com centenas de extras, como músicas, os que você comprou ainda não são baixados.",
  "enc-lib": "Do catálogo do primeiro Quest, para quem os tem",
  "enc-mb1": "38 MB",
  "enc-mb2": "412 MB",

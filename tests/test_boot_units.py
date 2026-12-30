@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import types
 from pathlib import Path
 
@@ -268,6 +269,14 @@ def test_steam_retries_once_quickly_then_backs_off():
     lines = unit_block(read(STEAM), "steam.service").splitlines()
     for setting in ("Restart=always", "RestartSec=1s", "RestartSteps=1", "RestartMaxDelaySec=5s"):
         assert setting in lines
+
+
+def test_steam_shares_android_gpu_partitions_with_proton():
+    steam = unit_block(read(STEAM), "steam.service")
+    assert "Environment=PRESSURE_VESSEL_FILESYSTEMS_RO=/system:/vendor:/apex" in steam
+    assert "quest1-sarek-tool" in steam
+    assert "quest1-bind-sarek" not in steam
+    assert "mount --bind" not in steam
 
 
 def test_steam_does_not_wait_for_network_online():
@@ -763,6 +772,29 @@ def test_a_quest_game_has_a_cpu_group_of_its_own(tmp_path, monkeypatch):
     assert moved == [(tmp_path.name, "22")]
 
 
+def test_a_realtime_budget_is_not_lent_between_cpus(tmp_path):
+    """What a game that spins leaves to ordinary threads: nothing before 2026-12-28, since the other CPUs lent it theirs (device/holo-cpuset.sh)."""
+    ns = {}
+    exec(unit_block(read(DEVICE / "holo-cpuset.sh"), "/q1-cpuset").split("\ncmd = ", 1)[0], ns)
+    ns.update(CPU_M=str(tmp_path), SCHED_FEATURES=str(tmp_path / "features"), RT_GLOBAL=str(tmp_path / "global"))
+    ns["budgets"]()  # no debugfs yet: another pass does it
+    assert not (tmp_path / "global").exists()
+    for group in ("game", "desktop"):
+        (tmp_path / group).mkdir()
+    (tmp_path / "features").write_text("LB_BIAS RT_RUNTIME_SHARE NO_LB_MIN \n")
+    ns["budgets"]()
+    assert (tmp_path / "features").read_text() == "NO_RT_RUNTIME_SHARE"
+    assert (tmp_path / "global").read_text() == (tmp_path / "cpu.rt_runtime_us").read_text() == "990000"
+    assert [(tmp_path / g / "cpu.rt_runtime_us").read_text() for g in ("game", "desktop")] == ["90000", "4000"]
+    # the kernel takes no groups above the whole: theirs are of a tenth of a second, the whole's of a second
+    assert 90000 + 4000 < 990000 / 10
+    (tmp_path / "features").write_text("LB_BIAS NO_RT_RUNTIME_SHARE NO_LB_MIN \n")
+    (tmp_path / "global").unlink()
+    ns["budgets"]()
+    assert not (tmp_path / "global").exists()  # done once
+    assert "\n    desktop()\n    budgets()\n" in read(DEVICE / "holo-cpuset.sh")  # after the groups are there
+
+
 def test_the_thread_that_draws_a_game_has_a_cpu_alone():
     """The realtime threads leave CPU 6 while a game's thread has it to itself, and get it back after the game (device/holo-cpuset.sh)."""
     ns = {}
@@ -1128,6 +1160,18 @@ def test_steamvr_starts_over_a_vrserver_of_somebody_elses():
     assert end in unit and unit.index(end) < unit.index("ExecStart=/usr/local/bin/steamvr-q1 vrserver")
 
 
+def test_steamvr_gives_a_game_every_frame():
+    """vrcompositor, which has its surroundings from this unit, gave a game every second frame as soon as the GPU was nearly full (2026-12-28)."""
+    unit = read(DEVICE / "holo-frame-mode.sh").split("cat > /etc/systemd/system/quest1-steamvr.service <<EOF\n")[1].split("\nEOF\n")[0]
+    script = unit_block(read(DEVICE / "holo-frame-mode.sh"), "/quest1-frame-settings")
+    ns = {"__name__": "x"}
+    exec(script, ns)
+    assert "\nEnvironmentFile=-%s\n" % ns["ENV"] in unit and unit.index("/quest1-frame-settings\n") < unit.index("ExecStart=")
+    assert ns["every_frame"]({"steamvr": {"motionSmoothing": False}, "steam.app.1": {"framesToThrottle": 0}, "x": 3}) == "__STEAMVR_OVERRIDE_PPF=1\n"
+    # a limit that somebody chose for a game in SteamVR's settings holds: the variable would go before it
+    assert ns["every_frame"]({"steam.app.1": {"framesToThrottle": 1}}) == ns["every_frame"]({"steam.app.1": {"additionalFramesToPredict": 2}}) == ""
+
+
 def test_what_a_path_unit_starts_has_no_start_limit():
     """Asked for more than 5 times in 10 s (a setting switched to and fro, Steam's update channel), systemd refuses the service and
     ends the .path unit with it ("unit-start-limit-hit"): the setting did nothing more until a restart (2026-12-24)."""
@@ -1238,19 +1282,26 @@ def test_the_rooms_map_is_every_versions(tmp_path):
         r = subprocess.run(["bash", "-c", shell_func(text, "vision") + 'vision "$1"', "-", str(top)], capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
         return (top / "vision/insideout/mapdb/map").read_text()
+
+    def unmount():  # ("target is busy" now and then while the other tests load the disk, 2026-12-27)
+        for _ in range(50):
+            if subprocess.run(["umount", str(top / "vision")], capture_output=True).returncode == 0:
+                return
+            time.sleep(0.2)
+        raise AssertionError("still busy: %s" % (top / "vision"))
     try:
         assert start() == "sysroot/quest1/roots/1-a/vision", "the newest one, the first time"
         assert start() == "sysroot/quest1/roots/1-a/vision", "mounted once"
         assert sum(l.split()[4] == str(top / "vision") for l in open("/proc/self/mountinfo")) == 1
         (top / "vision/insideout/mapdb/map").write_text("a new room")
     finally:
-        subprocess.run(["umount", str(top / "vision")])
+        unmount()
     # another version starts: its own old map is not what it gets
     assert (top / "vision/insideout/mapdb/map").read_text() == "vision"
     try:
         assert start() == "a new room"
     finally:
-        subprocess.run(["umount", str(top / "vision")])
+        unmount()
     setup = shell_func(text, "setup")
     assert setup.index('vision ""') < setup.index("/vision/tempMaps")
     unit = text.split("android-q1anchord-restore.service <<'EOF'\n", 1)[1].split("\nEOF", 1)[0].splitlines()

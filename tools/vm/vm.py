@@ -39,6 +39,9 @@ sync; $B poweroff -f
 """
 HOOK = """		case " $(cat /newroot/proc/cmdline) " in *" q1job "*)
 			cp /q1job.sh /newroot/run/; exec switch_root /newroot /run/holo-init/sh /run/q1job.sh ;;
+		*" q1hurry "*) # a version that cannot run well here is given up after 1 min, not after 7
+			q1d=/newroot/run/systemd/system/quest1-update-confirm.service.d; mkdir -p $q1d
+			printf '[Service]\\nExecStart=\\nExecStart=/usr/local/sbin/quest1-update confirm --timeout 60\\n' > $q1d/vm.conf ;;
 		esac
 """
 SWITCH = "\t\texec switch_root /newroot /usr/lib/systemd/systemd"

@@ -11,7 +11,7 @@
 #include "model.h"
 #include "pull.h"
 
-enum class Act { Nothing, GetEngine, SignIn, Page, SignOut, Refresh, Open, Install, Play, Remove, Cancel, Back, About, Close, AddApk, Pick, Filter, Downloads, OpenDownload, Answer, Reports };
+enum class Act { Nothing, GetEngine, SignIn, Page, SignOut, Refresh, Open, Install, Leave, Play, Remove, Cancel, Back, About, Close, AddApk, Pick, Filter, Downloads, OpenDownload, Answer, Reports };
 
 struct Hit {
 	double x, y, w, h;

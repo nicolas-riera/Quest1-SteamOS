@@ -276,7 +276,7 @@ def test_state(tmp_path):
         (tmp_path / n).write_text(t + "\n")
     s = pc.state(str(tmp_path))
     assert s["battery"] == 57 and s["charging"] is False and 0 < s["used"] <= s["size"]
-    assert set(s) == {"battery", "charging", "used", "size", "version", "release", "previous", "previous_release", "asleep", "failed", "next"}
+    assert set(s) == {"battery", "charging", "used", "size", "version", "release", "previous", "previous_release", "asleep", "failed", "next", "old_pads"}
     (tmp_path / "usb/online").write_text("1\n")  # full, or slower than it is used: the power still comes in
     assert pc.state(str(tmp_path))["charging"] is True
 
@@ -338,3 +338,11 @@ def test_ssh_leaves_the_users_settings_alone(tmp_path):
     assert a[:3] == [app.SSH, "-F", "none"] and a[-1] == "root@192.168.77.1"
     assert "StrictHostKeyChecking=yes" in o and "GlobalKnownHostsFile=none" in o and "HostKeyAlias=quest1" in o
     assert ' "' in next(x for x in a if x.startswith("UserKnownHostsFile"))
+
+
+def test_a_connected_controller_with_an_old_firmware_is_told(tmp_path):
+    """It does nothing in SteamOS, without a word until 2026-12-28 (issue #267)."""
+    assert pc.old_pads(str(tmp_path)) == []
+    (tmp_path / "ctlfirmware").write_text("11111111 1.14.2\n33333333 1.14.2\n")
+    (tmp_path / "controllers").write_text("1111111111111111 1 1 2\n2222222222222222 2 1 2\n3333333333333333 2 0 2\n")
+    assert pc.old_pads(str(tmp_path)) == [["left", "1.14.2"]]  # (the right one that is off may never come back)

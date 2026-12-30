@@ -395,6 +395,16 @@ mod unix {
 
     pub fn hide(_: &mut Command) {}
 
+    /// Files and connections that this program may have open at once. macOS gives an app 256: the headset's downloads went through them all,
+    /// and an installation then stopped in the middle ("No tunnel from the PC", 2026-12-27, 0.1.1). Its own ceiling is 10240.
+    pub fn more_files() {
+        let mut r: libc::rlimit = unsafe { std::mem::zeroed() };
+        if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut r) } == 0 && r.rlim_cur < 8192 {
+            r.rlim_cur = r.rlim_max.min(8192);
+            unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &r) };
+        }
+    }
+
     /// "2026-12-23 09:41", in the PC's own time.
     pub fn local_stamp(unix: u64) -> String {
         let t = unix as libc::time_t;

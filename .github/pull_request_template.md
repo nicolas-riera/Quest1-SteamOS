@@ -1,3 +1,5 @@
+<!-- Open this as a draft as soon as you start working, and press "Ready for review" once it is finished (CONTRIBUTING.md). -->
+
 ## What changed
 
 <!-- What someone wearing the headset, installing it or building it will notice, in a sentence or two. -->

@@ -67,6 +67,18 @@ int main()
 		      "{\"key\":\"w-1\",\"hand\":\"left\",\"connected\":true,\"battery\":80,\"model\":\"Quest 2\",\"serial\":\"1ABCDEFGHJ2345\"},"
 		      "{\"key\":\"w-2\",\"hand\":\"left\",\"connected\":false,\"battery\":null,\"model\":\"Quest 1\",\"serial\":null},"
 		      "{\"key\":\"w-3\",\"hand\":\"right\",\"connected\":true,\"battery\":null,\"model\":\"Quest 1\",\"serial\":null}]}");
+	// one whose firmware is too old says it, the others nothing
+	std::map<std::string, std::string> old;
+	for (const char *l : {"33333333 1.14.2\n", "22222222\n", "44444444 \"}\n"})
+		ParseFirmware(l, old);
+	CHECK(old.size() == 1);
+	CHECK(TouchControllersJson({two[0], two[1], two[2]}, charge, serials, keys, old).find("\"model\":\"Quest 1\",\"serial\":null,\"oldFirmware\":\"1.14.2\"}]}") != std::string::npos);
+	// each one's version, and whether it is too old: what the HAL knows, or the library's log
+	const auto versions = ParseVersions("2222222222222222 1ABCDEFGHJ2345 1.17.2 -\n3333333333333333 - 1.14.2 1.17.2\n4444444444444444 - 1.18.0 1.17.2\n1111111111111111 - - -\nrubbish\n");
+	CHECK(versions.size() == 3 && !versions.at("2222222222222222").old && versions.at("3333333333333333").old && !versions.at("4444444444444444").old);
+	const std::string both = TouchControllersJson({two[1], two[2]}, charge, serials, keys, {}, versions);
+	CHECK(both.find("\"firmware\":\"1.17.2\"}") != std::string::npos && both.find("\"oldFirmware\":\"1.14.2\"}") != std::string::npos);
+	CHECK(ParsePaired("2222222222222222 1ABCDEFGHJ2345 1.17.2 -\n").at("2222222222222222") == "1ABCDEFGHJ2345");
 	// a key stays its controller's when another one comes or goes, whatever the case of the id
 	CHECK(k2 == "w-1" && keys.Of(two[1]) == k2 && keys.Of(Read({"AAAAAAAAAAAAAAAA 1 1"})[0]) == keys.Of(Read({"aaaaaaaaaaaaaaaa 1 0"})[0]));
 	CHECK(TouchControllersJson({}, charge, serials, keys) == "{\"type\":\"touch_controllers\",\"controllers\":[]}");

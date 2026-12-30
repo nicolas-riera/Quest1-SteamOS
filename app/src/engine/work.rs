@@ -917,6 +917,8 @@ pub struct Facts {
     pub rates: &'static [u32],
     /// Meta's system and the controllers' firmware; None: not known.
     pub meta: Option<Versions>,
+    /// Another network of this PC has the headset's addresses (headset::addresses_taken).
+    pub taken: bool,
 }
 
 impl Facts {
@@ -1003,6 +1005,10 @@ pub fn checks(f: &Facts, free: Option<u64>, net: Option<bool>) -> Vec<Check> {
             Some(false) => check("net", false, t("net-none"), t("net-help")),
         },
     ];
+    // (no fault either: most of the time the headset is found all the same)
+    if f.taken {
+        l.push(Check { help: t("lan-help"), ..check("lan", true, "192.168.77.x".into(), String::new()) });
+    }
     // (an old one is no fault: the app brings the last one, after the backup)
     if let Some(v) = &f.meta {
         let value = match v.need() {
@@ -1084,6 +1090,7 @@ mod tests {
     /// A headset that came from its boot menu never said its version: v28 was installed on, and its sensors never worked (issue #261).
     #[test]
     fn an_old_horizon_os_is_told_before_anything_is_erased() {
+        let _one = plug(&[]); // (the running installation is one file for all the tests: another one's end took it away, 2026-12-28)
         let v28 = "oculus/vr_monterey/monterey:7.1.1/NGI77B/1584980.1.0:user/release-keys";
         let of = |build: &str, date: &str, known: bool| {
             crate::settings::set_running(Some(&crate::settings::Running { serial: "A1".into(), version_known: known, ..Default::default() }));
@@ -1608,8 +1615,12 @@ mod tests {
 
     #[test]
     fn checks_say_what_to_do() {
-        let ok = Facts { storage: 64, battery: Some(82), unlocked: Some(true), rates: &[60, 72], meta: None };
+        let ok = Facts { storage: 64, battery: Some(82), unlocked: Some(true), rates: &[60, 72], meta: None, taken: false };
         assert!(checks(&ok, Some(1 << 40), Some(true)).iter().all(|c| c.ok == Some(true) && c.help.is_empty()));
+        // another network with the headset's addresses is said, and holds nothing up
+        let c = checks(&Facts { taken: true, ..ok.clone() }, Some(1 << 40), Some(true));
+        assert!(c.iter().all(|c| c.ok == Some(true)));
+        assert_eq!(c.iter().filter(|c| !c.help.is_empty()).map(|c| c.id).collect::<Vec<_>>(), ["lan"]);
         let bad = Facts { battery: Some(18), ..ok };
         let c = checks(&bad, Some(120_000_000), Some(false));
         assert_eq!(c.iter().filter(|c| c.ok == Some(false) && !c.help.is_empty()).map(|c| c.id).collect::<Vec<_>>(), ["battery", "room", "net"]);

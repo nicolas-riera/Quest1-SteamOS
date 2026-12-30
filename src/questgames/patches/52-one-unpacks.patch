@@ -1,0 +1,16 @@
+A game's libraries are unpacked by one process at a time.
+
+diff --git a/src/runtime/core/process.cpp b/src/runtime/core/process.cpp
+--- a/src/runtime/core/process.cpp
++++ b/src/runtime/core/process.cpp
+@@ -244,6 +244,10 @@
+   if (config.no_native_code) return {};
+   const auto started = std::chrono::steady_clock::now();
+   mz_zip_archive zip{};
++  // One at a time: a game started as soon as it was installed met the engine that prepares it (encore/prepare.h) at the same file, and
++  // each took the other's away (2026-12-28)
++  std::filesystem::create_directories(config.native_lib_dir);
++  FileLock turn(config.native_lib_dir.parent_path() / (config.abi + ".lock"));
+   // Both enumeration and extraction use ZIP ordinals.
+   if (!mz_zip_reader_init_file(&zip, paths::utf8(paths::io_path(config.apk)).c_str(),
+                                MZ_ZIP_FLAG_DO_NOT_SORT_CENTRAL_DIRECTORY))

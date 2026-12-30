@@ -417,7 +417,7 @@ new file mode 100644
 index 0000000..b020f2f
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,1624 @@
+@@ -0,0 +1,1633 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -457,7 +457,9 @@ index 0000000..b020f2f
 +#include "quest1_black_lift.h"
 +#include "quest1_cpu_floor.h"
 +#include "quest1_frame_queue.h"
++#include "quest1_frame_hold.h"
 +#include "quest1_refresh.h"
++#include "quest1_tone.h"
 +#include "quest1_splash_fade.h"
 +#include "quest1_tick_lead.h"
 +#include "quest1_warp_cover.h"
@@ -881,6 +883,8 @@ index 0000000..b020f2f
 +	uint32_t oe_n;
 +	double age_ms_sum, age_ms_min, age_ms_max; //!< new frames: display time - the time their pose was predicted for
 +	uint32_t age_n;
++	uint32_t age_early, age_late; //!< ... of those, half a period and more before that time, and after it
++	uint32_t waited; //!< ticks that a frame waited at for its own vsync (quest1_frame_hold.h)
 +	uint32_t late;      //!< commits that returned after the next vsync: that vsync showed the previous image again
 +	uint32_t late_skips; //!< ticks without a commit after one that waited in the kernel and came late (commit_late)
 +	uint32_t gaps;      //!< vsync events never seen (the thread woke more than a period late)
@@ -976,6 +980,7 @@ index 0000000..b020f2f
 +	{
 +		uint64_t frame;
 +		int64_t time_ns;
++		int64_t first_ns; //!< when the tick after it came would have it on the panels (0: not known)
 +		float q[4];
 +		bool pose_valid;
 +		int hud;             //!< the set of `hud` holding its head-locked overlays, -1 when they are in the frame
@@ -1003,6 +1008,10 @@ index 0000000..b020f2f
 +	struct q1_frame_queue queue;
 +	struct q1_pose_age pose_age; //!< what driver_quest1 is told of the frames' delay
 +	struct direct_frame pend_frame;
++	//! The frame on the panels while the one after it waits for its own vsync (quest1_frame_hold.h), -1 none: the layer gets it back after that
++	int keep;
++	struct direct_frame keep_frame;
++	struct q1_frame_hold hold;
 +
 +	//! Commits that may still show an image: until their release fence signals
 +	struct
@@ -2047,7 +2056,7 @@ new file mode 100644
 index 0000000..0f8d7a2
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_direct.c
-@@ -0,0 +1,819 @@
+@@ -0,0 +1,829 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_direct.c: part of comp_window_mdp.c (included there, not built alone):
@@ -2084,7 +2093,7 @@ index 0000000..0f8d7a2
 +direct_release_unused(struct mdp_direct *D)
 +{
 +	for (uint32_t i = 0; i < D->count; i++) {
-+		if (!D->held[i] || (int)i == D->latest || (int)i == D->pend ||
++		if (!D->held[i] || (int)i == D->latest || (int)i == D->pend || (int)i == D->keep ||
 +		    (int)i + 1 == __atomic_load_n(&D->spect.hold, __ATOMIC_ACQUIRE)) { // (the spectator's picture reads it)
 +			continue;
 +		}
@@ -2306,6 +2315,8 @@ index 0000000..0f8d7a2
 +	D->count = 0;
 +	D->latest = -1;
 +	D->pend = -1;
++	D->keep = -1;
++	D->hold = (struct q1_frame_hold){0};
 +	D->fresh = false;
 +	D->o_valid = false;
 +}
@@ -2546,6 +2557,7 @@ index 0000000..0f8d7a2
 +			D->held[m.index] = true;
 +			D->stats.received++;
 +			__atomic_store_n(&mdp_refresh.want, m.hz, __ATOMIC_RELAXED);
++			const int64_t first_ns = D->prev_vsync > 0 ? D->prev_vsync + mdp_period_ns() + (int64_t)(D->knobs.display_delay_ms * 1e6) : 0;
 +			if (D->fresh && D->latest >= 0) {
 +				// not on the panels yet: shown at the next tick, before this one (see pend)
 +				if (D->pend >= 0 && D->last_tick_ns > 0) {
@@ -2553,6 +2565,11 @@ index 0000000..0f8d7a2
 +				}
 +				D->pend = D->latest;
 +				D->pend_frame = D->latest_frame;
++			} else if (D->latest >= 0 && first_ns > 0 && m.pose_valid != 0 && D->keep < 0 &&
++			           q1_hold_early(&D->hold, first_ns, m.time_ns, mdp_period_ns())) {
++				// it will wait at the next tick, which shows the one before once more
++				D->keep = D->latest;
++				D->keep_frame = D->latest_frame;
 +			}
 +			if (D->last_tick_ns > 0) {
 +				int64_t ph = os_monotonic_get_ns() - D->last_tick_ns;
@@ -2563,6 +2580,7 @@ index 0000000..0f8d7a2
 +			D->latest = (int)m.index;
 +			D->latest_frame.frame = m.frame;
 +			D->latest_frame.time_ns = m.time_ns;
++			D->latest_frame.first_ns = first_ns;
 +			D->latest_frame.pose_valid = m.pose_valid != 0;
 +			memcpy(D->latest_frame.q, m.pose, sizeof(m.pose));
 +			uint32_t hs = m.hud & 0xff;
@@ -2596,6 +2614,7 @@ index 0000000..0f8d7a2
 +	D->listen_fd = -1;
 +	D->latest = -1;
 +	D->pend = -1;
++	D->keep = -1;
 +	D->latest_frame.stream.buf = -1;
 +	D->pend_frame.stream.buf = -1;
 +	D->picture.fence = D->pic_wait.fence = D->pic_fence = D->ctrls.fence = -1;
@@ -2872,7 +2891,7 @@ new file mode 100644
 index 0000000..70bf655
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_panels.c
-@@ -0,0 +1,721 @@
+@@ -0,0 +1,758 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_panels.c: part of comp_window_mdp.c (included there, not built alone):
@@ -2904,6 +2923,7 @@ index 0000000..70bf655
 +
 +static float panel_gain[2][3] = {{1, 1, 1}, {1, 1, 1}}; //!< per-channel linear gain, [0] left eye, [1] right eye
 +static float brightness_set = -1.0f;                    //!< the brightness percent last applied
++static uint32_t tone_hz;                                //!< the rate whose tones the panels have (apply_tone), 0 none yet
 +
 +//! Reads one panel's uniformity file: its RGB -> XYZ matrix scaled by its white luminance.
 +static bool
@@ -3223,6 +3243,37 @@ index 0000000..70bf655
 +	brightness_set = pct;
 +}
 +
++//! Programs both panels' last table (PGC) with the tones of the rate they run at (quest1_tone.h): the light of 72 Hz (taken at the
++//! next commit). After the PCC, so the brightness and the colour gains are in what it is given.
++static void
++apply_tone(struct mdp_target *t)
++{
++	const uint32_t hz = __atomic_load_n(&mdp_refresh.tones, __ATOMIC_RELAXED) != 0
++	                        ? __atomic_load_n(&mdp_refresh.hz, __ATOMIC_RELAXED)
++	                        : Q1D_HZ_BASE;
++	if (hz == tone_hz) {
++		return;
++	}
++	tone_hz = hz;
++	static uint32_t table[3][Q1_TONE_LEN];
++	const bool on = q1_tone_table(hz, table);
++	// (the display engine's order: green, blue, red. The driver copies the table even to turn it off)
++	struct mdp_pgc_lut_data_v1_7 d = {.len = Q1_TONE_LEN, .c0_data = table[1], .c1_data = table[2], .c2_data = table[0]};
++	struct msmfb_mdp_pp pp;
++	memset(&pp, 0, sizeof(pp));
++	pp.op = mdp_op_lut_cfg;
++	pp.data.lut_cfg_data.lut_type = mdp_lut_pgc;
++	pp.data.lut_cfg_data.data.pgc_lut_data.version = mdp_pgc_v1_7;
++	pp.data.lut_cfg_data.data.pgc_lut_data.block = MDP_LOGICAL_BLOCK_DISP_0;
++	pp.data.lut_cfg_data.data.pgc_lut_data.flags = MDP_PP_OPS_WRITE | (on ? MDP_PP_OPS_ENABLE : MDP_PP_OPS_DISABLE);
++	pp.data.lut_cfg_data.data.pgc_lut_data.cfg_payload = &d;
++	if (ioctl(t->fb_fd, MSMFB_MDP_PP, &pp) < 0) {
++		U_LOG_W("mdp: cannot set the panels' tones for %u Hz: %s", hz, strerror(errno));
++		return;
++	}
++	U_LOG_W("mdp: the panels' tones: %u Hz, %s", hz, on ? "made those of 72" : "as they are");
++}
++
 +/*!
 + * mdss brings the panels back at its default backlight (127 of 255) on every unblank, while the
 + * LED class keeps showing the last value written: rewriting that same value does nothing. Write
@@ -3240,14 +3291,19 @@ index 0000000..70bf655
 +	write_backlight(level > 1 ? level - 1 : 2);
 +	write_backlight(level);
 +	apply_pcc(t, brightness_wanted());
++	tone_hz = 0; // (the display engine was off: once more)
++	apply_tone(t);
 +}
 +
-+//! Follows the setting while the panels are on (twice a second). Call with vsync_thread's mutex held.
++//! Follows the setting while the panels are on (twice a second), and their rate at once. Call with vsync_thread's mutex held.
 +static void
 +poll_brightness_locked(struct mdp_target *t)
 +{
 +	static int64_t last_ns;
 +	int64_t now = os_monotonic_get_ns();
++	if (t->unblanked) {
++		apply_tone(t);
++	}
 +	if (t->unblanked && t->fade_ns != 0) {
 +		apply_pcc(t, brightness_wanted());
 +		return;
@@ -3599,7 +3655,7 @@ new file mode 100644
 index 0000000..66d3250
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_refresh.c
-@@ -0,0 +1,189 @@
+@@ -0,0 +1,191 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_refresh.c: part of comp_window_mdp.c (included there, not built alone):
@@ -3630,6 +3686,7 @@ index 0000000..66d3250
 +	uint32_t rates[Q1D_RATES]; //!< the rates the panels take, 72 first, without those that failed (atomic)
 +	int on, worn;        //!< the panels are lit; the headset is worn (atomic)
 +	int changed;         //!< written to the kernel, which takes it after the next commit: one is needed (atomic)
++	int tones;           //!< the panels are those quest1_tone.h was measured on (atomic)
 +	int repower;         //!< the vsync thread is to power the panels down and up (atomic, back to 0 once it has)
 +} mdp_refresh = {.hz = Q1D_HZ_BASE, .rates = {Q1D_HZ_BASE}};
 +
@@ -3723,6 +3780,7 @@ index 0000000..66d3250
 +	if (atoi(b) <= 0) {
 +		refresh_read(MDP_FB_SYSFS "power_on_fps", b, sizeof(b));
 +	}
++	__atomic_store_n(&mdp_refresh.tones, q1_tone_known(info), __ATOMIC_RELAXED);
 +	struct q1_refresh *r = &mdp_refresh.r;
 +	q1_refresh_start(r, info, (uint32_t)atoi(b), 0);
 +	for (uint32_t i = 1; i < r->n; i++) {
@@ -4670,7 +4728,7 @@ new file mode 100644
 index 0000000..b91003c
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_tick.c
-@@ -0,0 +1,498 @@
+@@ -0,0 +1,517 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_tick.c: part of comp_window_mdp.c (included there, not built alone):
@@ -4822,6 +4880,7 @@ index 0000000..b91003c
 +			D->fresh = false;
 +		}
 +		D->pend = -1;
++		D->keep = -1;
 +		D->need_refresh = true;
 +		D->commit_late = false;
 +	} else if (vsync > 0 && D->latest >= 0 && D->commit_late) {
@@ -4837,7 +4896,17 @@ index 0000000..b91003c
 +			D->stats.caught_up++;
 +			D->stats.superseded++;
 +		}
-+		if (D->pend >= 0) {
++		const int64_t shown_at = vsync + (int64_t)(D->knobs.display_delay_ms * 1e6);
++		const struct direct_frame *next = D->pend >= 0 ? &D->pend_frame : &D->latest_frame;
++		if (D->fresh && D->keep >= 0 && next->pose_valid && !D->need_refresh && q1_hold_early(&D->hold, shown_at, next->time_ns, period)) {
++			// made for the vsync after this one: it waits, with the one behind it, and the frame before is turned once more (quest1_frame_hold.h)
++			newest = D->latest;
++			newest_frame = D->latest_frame;
++			D->latest = D->keep;
++			D->latest_frame = D->keep_frame;
++			D->fresh = false;
++			D->stats.waited++;
++		} else if (D->pend >= 0) {
 +			newest = D->latest;
 +			newest_frame = D->latest_frame;
 +			D->latest = D->pend;
@@ -4845,6 +4914,7 @@ index 0000000..b91003c
 +			D->pend = -1;
 +			D->stats.queued++;
 +		}
++		D->keep = -1; // (its buffer goes back after this tick)
 +		if (direct_take_picture(D, &D->latest_frame, now)) {
 +			D->need_refresh = true; // (a new picture under the frame shown before is a new view, however still the head)
 +		}
@@ -4873,14 +4943,17 @@ index 0000000..b91003c
 +		if (D->fresh && D->latest_frame.pose_valid) {
 +			// how late each new frame reaches the panels against the time its pose was predicted for (the same
 +			// display time as the warp's below): what the warp has to make up for
-+			double age = (double)(vsync + (int64_t)(D->knobs.display_delay_ms * 1e6) - D->latest_frame.time_ns) / 1e6;
++			double age = (double)(shown_at - D->latest_frame.time_ns) / 1e6;
 +			struct mdp_direct_stats *st = &D->stats;
 +			st->age_ms_min = st->age_n == 0 || age < st->age_ms_min ? age : st->age_ms_min;
 +			st->age_ms_max = st->age_n == 0 || age > st->age_ms_max ? age : st->age_ms_max;
 +			st->age_ms_sum += age;
 +			st->age_n++;
++			st->age_early += age * 1e6 < -(double)period / 2;
++			st->age_late += age * 1e6 > (double)period / 2;
 +			double report;
-+			if (q1_pose_age_add(&D->pose_age, now, age, &report)) {
++			const double way = q1_hold_shown(&D->hold, D->latest_frame.frame, shown_at, D->latest_frame.time_ns, period, D->latest_frame.first_ns);
++			if (q1_pose_age_add(&D->pose_age, now, way, &report)) {
 +				pose_age_tell(report);
 +			}
 +		}
@@ -5114,6 +5187,10 @@ index 0000000..b91003c
 +		}
 +		D->commit_late = committed && D->commit_ioctl_ns > U_TIME_1MS_IN_NS && done > period - U_TIME_1MS_IN_NS / 2;
 +		if (newest >= 0) {
++			if (newest_frame.pose_valid && q1_hold_early(&D->hold, shown_at + period, newest_frame.time_ns, period)) {
++				D->keep = D->latest; // the one behind it will wait at the next tick
++				D->keep_frame = D->latest_frame;
++			}
 +			D->latest = newest;
 +			D->latest_frame = newest_frame;
 +			D->fresh = true;
@@ -5129,7 +5206,7 @@ index 0000000..b91003c
 +		U_LOG_W("mdp: direct: %.1f/s warped (%.1f/s of them fresh), %.1f/s raw, %.1f/s kept; warp gpu %.2f ms avg (max %.2f), "
 +		        "cpu %.2f ms (mesh %.2f, gpu wait %.2f, commit %.2f); delta %.2f deg avg (max %.2f), "
 +		        "per axis x %.2f y %.2f z %.2f; o jitter %.2f deg avg (max %.2f); no free set %u; "
-+		        "late %u (ticks skipped after one %u), vsyncs missed %u, wake max %.2f ms; shown as rendered (over %.0f deg) %u; pose age %.1f ms avg (%.1f..%.1f); tick %.1f ms before the "
++		        "late %u (ticks skipped after one %u), vsyncs missed %u, wake max %.2f ms; shown as rendered (over %.0f deg) %u; pose age %.1f ms avg (%.1f..%.1f, half a period and more early %u, late %u; waited for their vsync %u); tick %.1f ms before the "
 +		        "vsync, display at vsync + %.1f ms",
 +		        s->warp_commits / el, s->fresh_warped / el, s->raw_commits / el, s->skipped / el,
 +		        s->warp_commits ? s->gpu_ms_sum / s->warp_commits : 0.0, s->gpu_ms_max,
@@ -5141,7 +5218,7 @@ index 0000000..b91003c
 +		        s->angle_n ? s->ax_sum / s->angle_n : 0.0, s->angle_n ? s->ay_sum / s->angle_n : 0.0,
 +		        s->angle_n ? s->az_sum / s->angle_n : 0.0, s->oe_n ? s->oe_sum / s->oe_n : 0.0, s->oe_max,
 +		        s->no_set, s->late, s->late_skips, s->gaps, s->wake_ms_max, (double)Q1_WARP_MAX_DEG, s->wild, s->age_n ? s->age_ms_sum / s->age_n : 0.0, s->age_ms_min,
-+		        s->age_ms_max, D->tick_offset_ns != 0 ? (double)(period - D->tick_offset_ns) / 1e6 : 0.0,
++		        s->age_ms_max, s->age_early, s->age_late, s->waited, D->tick_offset_ns != 0 ? (double)(period - D->tick_offset_ns) / 1e6 : 0.0,
 +		        D->knobs.display_delay_ms);
 +		U_LOG_W("mdp: direct: frames received %.1f/s (%u with head-locked overlays apart, %u over Steam Link VR's picture), shown a period late (queued) %u, "
 +		        "never shown %u (%u of them to catch up); came after the tick at 0-2 ms %u, 2-4 %u, 4-6 %u, 6-8 %u, 8-10 %u, 10-12 %u, 12+ %u",
@@ -12422,6 +12499,94 @@ index 0000000..c8b6174
 +//! holds one. Both eyes, half 0 above half 1, each as large as the frame's buffer
 +#define Q1D_CTRLS_BUFS_AT 13
 +#define Q1D_CTRLS_BUFS 3
+diff --git a/src/xrt/compositor/main/quest1_frame_hold.h b/src/xrt/compositor/main/quest1_frame_hold.h
+new file mode 100644
+--- /dev/null
++++ b/src/xrt/compositor/main/quest1_frame_hold.h
+@@ -0,0 +1,83 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief A frame made for a later vsync than the coming one waits for its own (comp_window_mdp_tick.c).
++ *
++ * While a Quest game has 72 frames a second in panels at 80, 90 or 104 Hz, driver_quest1 predicts each frame's pose for a vsync of the panels
++ * (q1_pose_at_vsync, quest1_pose_age.h). Which vsync a frame then came in time for was up to the load: in a game that loads its next level, one
++ * frame in ten was shown a period before the moment it was made for, and as many a period after (2026-12-29: up to 146 early and 91 late ones
++ * in 10 s at 90 Hz). The warp turns such a frame right, but it knows no distances: what is near, the hands and the controllers jumped by the way
++ * the head and the hands make in 11 ms, there and back. Worn: "the view trembles, above all while it loads".
++ *
++ * A late frame can only be shown at once. An early one can wait for its vsync: the frame before it is turned to the new pose once more
++ * meanwhile. And the driver is told of a frame's way as if it were Q1_HOLD_AHEAD_MS longer, more under load, so that it predicts that much further: the
++ * frames come early rather than late, and wait. In a model of both sides at 90 Hz (test_frame_hold.c): 748 wrong steps a minute without load before,
++ * none now, 3 ms more from the pose to the panels; with a burst of load every second 1186 and 102, for 8 ms.
++ *
++ * Only frames whose time lies on the vsyncs: at 72 Hz in 72, and at any rate of SteamVR's own, a pose's time is no vsync's, and nothing changes.
++ *
++ * No Monado in here: test_frame_hold.c checks it on the PC (tests/test_native.py).
++ */
++#pragma once
++
++#include <stdbool.h>
++#include <stdint.h>
++
++//! How far from a vsync a pose's time is still that vsync's (measured: 0.1 ms)
++#define Q1_HOLD_GRID_NS 250000
++//! So many frames in a row on the vsyncs, and the driver aims at them
++#define Q1_HOLD_RUN 16u
++//! How much longer than it is the driver is told that a frame's way is: at least; more by the first for each late frame, less by the second for
++//! each other one, so that about one in a hundred comes late while a load makes the way uneven, and nothing is added without one. At most the third: hands and controllers
++//! follow that much later (without that end 73 wrong steps a minute under load in the model at 90 Hz instead of 102, and 3 ms more)
++#define Q1_HOLD_AHEAD_MS 3.0
++#define Q1_HOLD_AHEAD_LATE_MS 1.0
++#define Q1_HOLD_AHEAD_BACK_MS 0.01
++#define Q1_HOLD_AHEAD_MORE_MS 5.0
++
++struct q1_frame_hold
++{
++	uint32_t run;     //!< frames in a row whose time was a vsync's
++	uint64_t counted; //!< the last one of them
++	double more_ms;   //!< beyond Q1_HOLD_AHEAD_MS
++};
++
++//! `ns` is a whole number of periods, 0 too
++static inline bool
++q1_hold_on_grid(int64_t ns, int64_t period)
++{
++	int64_t off = ns % period;
++	off = off < 0 ? off + period : off;
++	return off <= Q1_HOLD_GRID_NS || period - off <= Q1_HOLD_GRID_NS;
++}
++
++//! A frame for `time_ns` could be on the panels at `display_ns`. True: it is for the vsync after that one
++static inline bool
++q1_hold_early(const struct q1_frame_hold *h, int64_t display_ns, int64_t time_ns, int64_t period)
++{
++	const int64_t early = time_ns - display_ns;
++	return h->run >= Q1_HOLD_RUN && early > period / 2 && early < period * 3 / 2 && q1_hold_on_grid(early, period);
++}
++
++/*!
++ * It is shown at `display_ns`: what the driver is to know of its way (ms), as it corrects its prediction by it. `first_ns`: when it could have
++ * been on the panels, by the tick after it came (0: not known). Not the moment that it is shown: a frame that waits behind one that waits
++ * looks in time, and the driver would leave every frame a period more than it needs (2026-12-29: 684 of 720 frames came so).
++ */
++static inline double
++q1_hold_shown(struct q1_frame_hold *h, uint64_t frame, int64_t display_ns, int64_t time_ns, int64_t period, int64_t first_ns)
++{
++	const double age = (double)(display_ns - time_ns) / 1e6;
++	if (frame != h->counted) {
++		h->counted = frame;
++		h->run = !q1_hold_on_grid(display_ns - time_ns, period) ? 0 : h->run < Q1_HOLD_RUN ? h->run + 1 : h->run;
++	}
++	if (h->run < Q1_HOLD_RUN) {
++		return age;
++	}
++	const double way = first_ns > 0 && first_ns < display_ns ? (double)(first_ns - time_ns) / 1e6 : age;
++	h->more_ms += way > (double)period / 2e6 ? Q1_HOLD_AHEAD_LATE_MS : -Q1_HOLD_AHEAD_BACK_MS;
++	h->more_ms = h->more_ms < 0 ? 0 : h->more_ms > Q1_HOLD_AHEAD_MORE_MS ? Q1_HOLD_AHEAD_MORE_MS : h->more_ms;
++	return way + Q1_HOLD_AHEAD_MS + h->more_ms;
++}
 diff --git a/src/xrt/compositor/main/quest1_frame_queue.h b/src/xrt/compositor/main/quest1_frame_queue.h
 new file mode 100644
 index 0000000..59e514e
@@ -15245,6 +15410,135 @@ index 0000000..eb2db43
 +	}
 +	printf("black lift: all checks passed\n");
 +	return 0;
++}
+diff --git a/src/xrt/compositor/main/test_frame_hold.c b/src/xrt/compositor/main/test_frame_hold.c
+new file mode 100644
+--- /dev/null
++++ b/src/xrt/compositor/main/test_frame_hold.c
+@@ -0,0 +1,124 @@
++// Unit test of quest1_frame_hold.h: which frames wait for their vsync, what the driver is told, and both sides together: a game's 72 frames a
++// second in panels at another rate, with bursts of load, are shown at the moment they were made for.
++// Build: gcc -std=gnu11 -O2 test_frame_hold.c -o test_frame_hold
++#include "quest1_frame_hold.h"
++#include "quest1_pose_age.h"
++
++#include <stdio.h>
++
++static int fails;
++#define CHECK(c)                                                                                                       \
++	do {                                                                                                               \
++		if (!(c)) {                                                                                                    \
++			fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #c);                                                    \
++			fails++;                                                                                                   \
++		}                                                                                                              \
++	} while (0)
++
++//! The same numbers on every system (rand() is not)
++static uint32_t seed = 1;
++static double
++rnd(void)
++{
++	seed = seed * 1664525u + 1013904223u;
++	return (double)(seed >> 8) / (1 << 24);
++}
++
++//! Two minutes of it: frames whose moment jumps by over 4 ms against the one before, a minute; the mean way from the pose to the panels (ms).
++//! `load`: how often a burst of it begins
++static int
++run(double hz, bool hold, double load, double *mean)
++{
++	const int64_t frame = 13923500, period = (int64_t)(1e9 / hz), start = 1000000000ll;
++	struct q1_pose_age a = {0};
++	struct q1_frame_hold h = {0};
++	double ahead = 45, to = 45, told = 0;
++	int64_t due = 0, last_at = 0, last_shown = 0, slow = start, last_age = 0;
++	int steps = 0, burst = 0, n = 0;
++	double way_sum = 0;
++	seed = 7;
++	for (int i = 0; i < 72 * 120; i++) {
++		const int64_t now = start + i * frame + (int64_t)((rnd() - .5) * 6e5);
++		if (due && now >= due) {
++			to = q1_pose_predict_to(ahead, told);
++			due = 0;
++		}
++		ahead = q1_pose_predict_glide(ahead, to, 13.92);
++		const int64_t at = last_at = q1_pose_at_vsync(now, (int64_t)(ahead * 1e6), now - now % period, period, last_at);
++		if (burst == 0 && rnd() < load) {
++			burst = 1 + (int)(rnd() * 12);
++		}
++		burst -= burst > 0;
++		const int64_t ready = now + 35000000 + (int64_t)((rnd() - .5) * 4e6) + (burst ? (int64_t)(4e6 + rnd() * 12e6) : 0);
++		// the first tick after that, unless the frame before went at it; a commit is on the panels a period and a half later
++		const int64_t first = (ready / period + 1) * period + period * 3 / 2;
++		int64_t shown = first <= last_shown ? last_shown + period : first;
++		if (hold && q1_hold_early(&h, shown, at, period)) {
++			shown += period;
++		}
++		last_shown = shown;
++		const double age = (double)(shown - at) / 1e6;
++		const double way = hold ? q1_hold_shown(&h, i + 1, shown, at, period, first) : age;
++		double r;
++		bool tell = q1_pose_age_add(&a, now, way, &r);
++		if (!tell && now >= slow) {
++			slow = now + 2000000000ll;
++			tell = q1_pose_age_slow(&a, &r);
++		}
++		if (tell) {
++			told = r;
++			due = now + 120000000;
++		}
++		if (i > 72 * 20) {
++			const int64_t step = (shown - at) - last_age;
++			steps += step > 4000000 || step < -4000000;
++			n++;
++			way_sum += (double)(shown - now) / 1e6;
++		}
++		last_age = shown - at;
++	}
++	*mean = way_sum / n;
++	return steps * 72 * 60 / n;
++}
++
++int
++main(void)
++{
++	const int64_t T = 11111111;
++	struct q1_frame_hold h = {0};
++	// it takes a run of frames on the vsyncs to begin with
++	CHECK(!q1_hold_early(&h, 5 * T, 6 * T, T));
++	for (uint32_t i = 1; i < Q1_HOLD_RUN; i++) {
++		CHECK(q1_hold_shown(&h, i, 5 * T, 5 * T + 90000, T, 0) < 0);
++		CHECK(q1_hold_shown(&h, i, 5 * T, 5 * T + 90000, T, 0) < 0); // (shown again: it counts once)
++		CHECK(h.run == i);
++	}
++	CHECK(!q1_hold_early(&h, 5 * T, 6 * T, T));
++	CHECK(q1_hold_shown(&h, 40, 5 * T, 5 * T, T, 0) == Q1_HOLD_AHEAD_MS);
++	// for the next vsync: it waits, once; on time, late, far ahead: it does not
++	CHECK(q1_hold_early(&h, 5 * T, 6 * T, T) && q1_hold_early(&h, 5 * T, 6 * T + 100000, T));
++	CHECK(!q1_hold_early(&h, 6 * T, 6 * T, T) && !q1_hold_early(&h, 7 * T, 6 * T, T) && !q1_hold_early(&h, 4 * T, 6 * T, T));
++	CHECK(!q1_hold_early(&h, 5 * T, 6 * T - 2000000, T));
++	// the driver is told of its way as it would have been, whatever it waited behind
++	const double way = q1_hold_shown(&h, 41, 6 * T, 6 * T, T, 5 * T);
++	CHECK(way < -8 && way > -8.2);
++	CHECK(q1_hold_shown(&h, 42, 7 * T, 7 * T, T, 0) == Q1_HOLD_AHEAD_MS);
++	// one frame off the vsyncs, and it is over: SteamVR's own rate
++	CHECK(q1_hold_shown(&h, 43, 7 * T, 7 * T - 3000000, T, 0) == 3 && h.run == 0 && !q1_hold_early(&h, 5 * T, 6 * T, T));
++
++	// both sides, at the rates of Samsung's panels: without load, then with a burst of it every second or so
++	for (int k = 0; k < 3; k++) {
++		const double hz = (double[]){80, 90, 104}[k];
++		double way[4];
++		const int was = run(hz, false, 0, &way[0]), is = run(hz, true, 0, &way[1]), was_loaded = run(hz, false, .012, &way[2]), loaded = run(hz, true, .012, &way[3]);
++		printf("%.0f Hz: %d wrong steps a minute (%.1f ms from the pose to the panels), %d (%.1f) with it; under load %d (%.1f), %d (%.1f)\n", hz, was, way[0], is, way[1], was_loaded, way[2],
++		       loaded, way[3]);
++		CHECK(way[1] < way[0] + 4 && way[3] < way[2] + 9);
++		CHECK(is < 60 && is * 5 <= was + 60);
++		CHECK(loaded < was_loaded / 5);
++	}
++	if (fails == 0) {
++		printf("frame hold: ok\n");
++	}
++	return fails != 0;
 +}
 diff --git a/src/xrt/compositor/main/test_lift_shaders.c b/src/xrt/compositor/main/test_lift_shaders.c
 new file mode 100644
@@ -25709,6 +26003,95 @@ index 0000000..a681705
 +{
 +	return 0xff000000 | (((p & 0xff00ff) * m >> 8) & 0xff00ff) | (((p & 0xff00) * m >> 8) & 0xff00);
 +}
+diff --git a/src/xrt/compositor/main/quest1_tone.h b/src/xrt/compositor/main/quest1_tone.h
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/src/xrt/compositor/main/quest1_tone.h
+@@ -0,0 +1,83 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief The panels' tones, the same at every refresh rate (comp_window_mdp_panels.c; docs/direct-scanout.md "The tones at each rate").
++ *
++ * Samsung's panels are set at the factory for 72 Hz. The same level gives more light at 60 Hz in the dark and middle tones, less at 80
++ * and 90, and at 104, on its faster link, less in the darkest and more from the middle up (issue #273, measured 2026-12-27 with a camera
++ * at a lens). Red, green and blue do not move by the same, green the most: greys get a tint too.
++ *
++ * The display engine's last table (DSPP PGC: 1024 entries a colour, after the brightness and the colour gains, so what it is given is
++ * what the panels get) is set at each change of rate: for the level of 72 Hz, the level that gives the same light at this one.
++ * It costs nothing: the hardware reads it for every pixel.
++ *
++ * No Monado in here: test_tone.c checks it on the PC (tests/test_native.py).
++ */
++#pragma once
++
++#include <stdbool.h>
++#include <stdint.h>
++#include <string.h>
++
++#define Q1_TONE_LEN 1024
++#define Q1_TONE_KNOTS 10
++
++//! The levels (of 255) at which the light was compared
++static const float q1_tone_at[Q1_TONE_KNOTS] = {0, 14, 24, 32, 48, 72, 112, 160, 208, 255};
++
++//! What to add to the level at each of them, of 255: red, green, blue
++static const struct
++{
++	uint32_t hz;
++	float add[3][Q1_TONE_KNOTS];
++} q1_tone_rates[] = {
++	{60, {{0, -1, -1, -1, -0.9f, -1, -0.6f, 0, 0, 0},
++	      {0, -2, -1.8f, -1.6f, -1.4f, -1.4f, -0.9f, 0, 0, 0},
++	      {0, -1.2f, -1.2f, -1, -0.9f, -0.9f, -0.6f, 0, 0, 0}}},
++	{80, {{0, 1.1f, 0.9f, 0.8f, 0.6f, 0.6f, 0.7f, 0.5f, 0.3f, 0},
++	      {0, 1.9f, 1.3f, 1, 0.9f, 0.8f, 0.8f, 0.6f, 0.4f, 0},
++	      {0, 1.2f, 0.9f, 0.8f, 0.7f, 0.7f, 0.7f, 0.6f, 0.4f, 0}}},
++	{90, {{0, 2.2f, 1.8f, 1.6f, 1.3f, 1.4f, 1.5f, 1.4f, 0.4f, 0},
++	      {0, 3.5f, 2.5f, 2.1f, 1.9f, 1.8f, 1.9f, 1.6f, 0.5f, 0},
++	      {0, 2.2f, 1.7f, 1.6f, 1.3f, 1.4f, 1.5f, 1.2f, 0.3f, 0}}},
++	{104, {{0, 0.8f, 0.6f, 0.2f, -0.3f, -0.9f, -1.9f, -2.7f, -3.3f, -4},
++	      {0, 2.8f, 1.7f, 1.2f, 0.5f, -0.3f, -1.5f, -2.6f, -3.4f, -4.2f},
++	      {0, 1.1f, 0.6f, 0.3f, -0.3f, -1.1f, -2.1f, -2.8f, -3.5f, -4.2f}}},
++};
++
++//! Are these the panels it was measured on? (fb0/msm_fb_panel_info; AUO's have only 60 besides 72, and nobody measured them)
++static inline bool
++q1_tone_known(const char *panel_info)
++{
++	return strstr(panel_info, "panel_name=Dual Samsung ") != NULL;
++}
++
++//! The table for a rate: red, green, blue, 0 to 1023. False when the rate needs none (72, or one that was not measured): then
++//! it is each level as it is.
++static inline bool
++q1_tone_table(uint32_t hz, uint32_t table[3][Q1_TONE_LEN])
++{
++	const float(*add)[Q1_TONE_KNOTS] = NULL;
++	for (uint32_t i = 0; i < sizeof(q1_tone_rates) / sizeof(q1_tone_rates[0]); i++) {
++		if (q1_tone_rates[i].hz == hz) {
++			add = q1_tone_rates[i].add;
++		}
++	}
++	for (int c = 0; c < 3; c++) {
++		for (int i = 0, k = 0; i < Q1_TONE_LEN; i++) {
++			const float v = (float)i * 255.0f / (Q1_TONE_LEN - 1);
++			while (k < Q1_TONE_KNOTS - 2 && v > q1_tone_at[k + 1]) {
++				k++;
++			}
++			float out = v;
++			if (add != NULL) {
++				const float s = (v - q1_tone_at[k]) / (q1_tone_at[k + 1] - q1_tone_at[k]);
++				out += add[c][k] + s * (add[c][k + 1] - add[c][k]);
++			}
++			const float e = out * (Q1_TONE_LEN - 1) / 255.0f + 0.5f;
++			table[c][i] = e < 0 ? 0 : e > Q1_TONE_LEN - 1 ? Q1_TONE_LEN - 1 : (uint32_t)e;
++		}
++	}
++	return add != NULL;
++}
 diff --git a/src/xrt/compositor/main/test_splash_fade.c b/src/xrt/compositor/main/test_splash_fade.c
 new file mode 100755
 index 0000000..b07ac3a
@@ -25750,5 +26133,79 @@ index 0000000..b07ac3a
 +		was = now;
 +	}
 +	printf(fails ? "%d failed\n" : "ok\n", fails);
++	return fails != 0;
++}
+diff --git a/src/xrt/compositor/main/test_tone.c b/src/xrt/compositor/main/test_tone.c
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/src/xrt/compositor/main/test_tone.c
+@@ -0,0 +1,68 @@
++// Unit test of quest1_tone.h: 72 Hz and a rate nobody measured are left as they are; at the others black stays black, the tables
++// rise everywhere without a jump, never leave the range, and go the way the measures do.
++// Build: gcc -std=gnu11 -O2 test_tone.c -o test_tone -lm
++#include "quest1_tone.h"
++
++#include <stdio.h>
++
++static int fails;
++#define CHECK(c)                                                                                                       \
++	do {                                                                                                               \
++		if (!(c)) {                                                                                                    \
++			fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #c);                                                    \
++			fails++;                                                                                                   \
++		}                                                                                                              \
++	} while (0)
++
++static uint32_t t[3][Q1_TONE_LEN];
++
++//! What the table adds to the level `v` of 255, in levels
++static float
++adds(int c, int v)
++{
++	const int i = v * (Q1_TONE_LEN - 1) / 255;
++	return ((float)t[c][i] - (float)i) * 255.0f / (Q1_TONE_LEN - 1);
++}
++
++int
++main(void)
++{
++	const uint32_t none[] = {0, 72, 75, 120};
++	for (int n = 0; n < 4; n++) {
++		CHECK(!q1_tone_table(none[n], t));
++		for (int c = 0; c < 3; c++) {
++			for (uint32_t i = 0; i < Q1_TONE_LEN; i++) {
++				CHECK(t[c][i] == i);
++			}
++		}
++	}
++	const uint32_t hz[] = {60, 80, 90, 104};
++	for (int n = 0; n < 4; n++) {
++		CHECK(q1_tone_table(hz[n], t));
++		for (int c = 0; c < 3; c++) {
++			CHECK(t[c][0] == 0);
++			for (int i = 1; i < Q1_TONE_LEN; i++) {
++				CHECK(t[c][i] >= t[c][i - 1] && t[c][i] - t[c][i - 1] <= 2 && t[c][i] < Q1_TONE_LEN);
++			}
++			CHECK(t[c][Q1_TONE_LEN - 1] >= 1000); // white stays white
++			// 60 Hz gives too much light in the dark, 80 and 90 too little, 90 the least
++			const float d = adds(c, 32);
++			CHECK(hz[n] == 60 ? d < -0.5f : hz[n] == 104 ? d > -0.5f : d > 0.5f);
++		}
++		CHECK(adds(1, 32) * (hz[n] == 60 ? -1 : 1) > adds(0, 32) * (hz[n] == 60 ? -1 : 1)); // green the most
++	}
++	q1_tone_table(80, t);
++	const float at80 = adds(1, 32);
++	q1_tone_table(90, t);
++	CHECK(adds(1, 32) > at80);
++	q1_tone_table(104, t);
++	CHECK(adds(1, 200) < -1.5f); // too much light from the middle up
++
++	CHECK(q1_tone_known("dyn_fps_en=1\npanel_name=Dual Samsung video mode dsi panel\n"));
++	CHECK(!q1_tone_known("dyn_fps_en=1\npanel_name=Dual AUO video mode dsi panel w/ DSC+SPR\n"));
++	CHECK(!q1_tone_known(""));
++	if (fails == 0) {
++		puts("ok");
++	}
 +	return fails != 0;
 +}

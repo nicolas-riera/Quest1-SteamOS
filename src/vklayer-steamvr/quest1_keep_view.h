@@ -28,6 +28,7 @@ struct qkv
 	uint32_t key[2];                //!< and the key colour it came with (q1d_stream's key)
 	uint32_t colour;                //!< the last key colour there was (0: none yet)
 	uint64_t last_ns[2];            //!< and when (0: none yet)
+	uint64_t longer_ns;             //!< the caller's: so much longer than QKV_KEEP_NS
 };
 
 //! Half h of a frame at time now: a view (inside's half size not 0) is remembered; none takes the last one if it is
@@ -45,7 +46,7 @@ static inline bool qkv_apply(struct qkv *k, int h, struct q1d_stream_half *half,
 		k->last_ns[h] = now;
 		return false;
 	}
-	if (k->last_ns[h] && now >= k->last_ns[h] && now - k->last_ns[h] < QKV_KEEP_NS) {
+	if (k->last_ns[h] && now >= k->last_ns[h] && now - k->last_ns[h] < QKV_KEEP_NS + k->longer_ns) {
 		float world[12];
 		bool head = false; // (a frame that says nothing of its head has the last one's)
 		memcpy(world, half->world, sizeof(world));

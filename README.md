@@ -26,14 +26,6 @@
 SteamVR runs on the headset itself. Head tracking, the panels, the controllers and the
 Wi-Fi are driven natively.
 
-> **Status: released, an early version.** [Download the app for the PC](https://github.com/nicolas-riera/Quest1-SteamOS/releases/latest):
-> [Windows](https://github.com/nicolas-riera/Quest1-SteamOS/releases/latest/download/Quest1-SteamOS.exe),
-> [Linux](https://github.com/nicolas-riera/Quest1-SteamOS/releases/latest/download/Quest1-SteamOS-x86_64.AppImage)
-> ([command line](https://github.com/nicolas-riera/Quest1-SteamOS/releases/latest/download/q1steamos)) or
-> [macOS](https://github.com/nicolas-riera/Quest1-SteamOS/releases/latest/download/Quest1-SteamOS.dmg) (never tried on a Mac yet).
-> It backs the headset up, installs SteamOS on it in about 8 minutes, and can put Horizon OS back as it was ([installer/](installer/)).
-> The headset downloads SteamOS and Steam from Valve's servers and what it needs of Meta's own Quest 1 update.
-
 ## What works
 
 ### Hardware
@@ -72,7 +64,7 @@ Wi-Fi are driven natively.
 | Spectator | Steam's "share your view" |
 | Access | SSH over USB or Wi-Fi, serial console over USB; from the PC app, the headset's files as a disk and its terminal |
 | Updates | From Steam's settings, on the headset itself; a version that does not start goes back to the one before ([updates](docs/updates.md)) |
-| Languages | The headset's own settings and menus in Steam's language, 29 of them ([headset-languages](docs/headset-languages.md)) |
+| Languages | The headset's own settings and menus in Steam's language, 29 of them, and the Quest games that have it ([headset-languages](docs/headset-languages.md)) |
 
 ### Bonus
 
@@ -93,7 +85,7 @@ erased, the saves of its Quest games kept for Encore, its files as a disk of the
 > **Experimental.** Many games run, some do not start or run slowly: [docs/quest-games.md](docs/quest-games.md) says what was tried.
 
 Encore is a small app on the headset for the Quest 1 games of your own Meta account: sign in on Meta's own page, then install,
-play and uninstall them, in SteamVR. It also installs APK files that you bring. A game's code runs on the headset's own processor, with its own graphics driver and no
+play and uninstall them, in SteamVR. It also installs APK files that you bring. A game's code, 64-bit or 32-bit, runs on the headset's own processor, with its own graphics driver and no
 Android underneath, and each installed game gets its entry in your Steam library.
 
 - The games of Meta's store need a Meta account and must be yours. Encore goes round no protection: it asks Meta at each
@@ -106,7 +98,6 @@ Android underneath, and each installed game gets its entry in your Steam library
   number; until you agree nothing is sent. A game's page then shows how it runs for others ([docs/game-reports.md](docs/game-reports.md)).
 - Whether the store sells an APK's app is looked up in [OculusDB](https://oculusdb.rui2015.me), a community's public database,
   which is sent the package's name only.
-- 32-bit games, among the oldest, do not run.
 - It uses Meta's private web services with your own sign-in, from a program that is not Meta's: Meta's terms may forbid it,
   and Meta can break it at any time.
 - Its game engine is made from [Venture](https://github.com/Villagers654/Venture), by Villagers654 and its contributors, and is

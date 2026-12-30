@@ -1,12 +1,16 @@
 #!/usr/bin/python3
 # mkrendermodel.py <SteamVR runtime dir> <driver dir>: the Touch controllers' render models (rendermodels/quest1_controller*,
-# picked by controllers.cpp when present), copies of SteamVR's with two changes.
+# picked by controllers.cpp when present), copies of SteamVR's with three changes.
 # Each has the part "status", without which SteamVR left the controllers' icons at its panels' corner (statusmesh.py).
 # The Quest 1's right one has the Oculus logo on its Oculus button. SteamVR's oculus_quest_controller_right texture has the menu button's glyph (three
 # bars, as on the left controller) where the right controller's Oculus button is. This redraws
 # only that glyph in the copy's texture: the bars are painted over with the button face around them, and the logo
 # is taken from SteamVR's Quest 2 controller (oculus_quest2_controller_right, its Oculus button), at the same size
 # relative to the button, in the bars' colour. Nothing else changes: same meshes, animations and specular map.
+# Their colour textures are 1024x1024 for SteamVR's 2048x2048 (texture_small): SteamVR keeps both controllers' uncompressed, with their mip levels,
+# 21.5 MB of GPU memory each that no swap takes, all the time. At 2048 the Quest 1's have 5.2 to 12.6 texels for each mm of the controller, 8.6 for the
+# median of its surface (2026-12-27, from its mesh); an eye's 1500 pixels over its ~94 degrees are 2.3 to a mm at 30 cm, so the GPU reads the 1024
+# level there anyway.
 # Made on the headset from the installed SteamVR: none of Valve's files are in this repository.
 # Pure Python (no PIL on Holo): PNG decode and encode with zlib.
 import json, os, re, shutil, struct, sys, zlib
@@ -74,6 +78,59 @@ def png_write(path, w, h, bpp, rows):
     hdr = struct.pack(">IIBBBBB", w, h, 8, 2 if bpp == 3 else 6, 0, 0, 0)
     with open(path, "wb") as f:
         f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", hdr) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+
+def _linear():
+    """sRGB's 256 levels as 0..16383 of light, and back."""
+    to = [int(16383 * (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4) + 0.5) for c in (i / 255 for i in range(256))]
+    back = bytes(int(255 * (12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055) + 0.5) for c in (i / 16383 for i in range(16384)))
+    return to, back
+
+
+def halve(w, h, bpp, rows):
+    """Half the width and height, each pixel the mean light of four, as the GPU's own next mip level."""
+    to, back = _linear()
+    out = []
+    for y in range(0, h - 1, 2):
+        new = bytearray(w // 2 * bpp)
+        for k in range(bpp):
+            a, b = rows[y][k::bpp], rows[y + 1][k::bpp]
+            four = zip(a[::2], a[1::2], b[::2], b[1::2])
+            if k == 3:  # alpha is no colour
+                new[k::bpp] = bytes((p + q + r + s + 2) >> 2 for p, q, r, s in four)
+            else:
+                new[k::bpp] = bytes(back[(to[p] + to[q] + to[r] + to[s] + 2) >> 2] for p, q, r, s in four)
+        out.append(new)
+    return w // 2, h // 2, bpp, out
+
+
+def png_size(path):
+    with open(path, "rb") as f:
+        return struct.unpack(">II", f.read(24)[16:])
+
+
+TEXTURE_MAX = 1024
+
+
+def texture_small(model_dir):
+    """The colour textures that the model's materials name, at most TEXTURE_MAX wide and high."""
+    names = set()
+    for f in os.listdir(model_dir):
+        if f.endswith(".mtl"):
+            with open(os.path.join(model_dir, f), encoding="latin-1") as g:
+                names.update(re.findall(r"(?m)^map_Kd\s+(\S+\.png)\s*$", g.read()))
+    for name in sorted(names):
+        p = os.path.join(model_dir, name)
+        try:  # (one that can't be read stays as it is: the model is good without this)
+            if min(png_size(p)) <= TEXTURE_MAX:
+                continue
+            pic = png_read(p)
+            while min(pic[:2]) > TEXTURE_MAX:
+                pic = halve(*pic)
+        except (OSError, ValueError, AssertionError, IndexError, KeyError, struct.error, zlib.error) as e:
+            print("texture %s kept as it is: %s: %s" % (name, type(e).__name__, e), file=sys.stderr)
+            continue
+        png_write(p, *pic)
 
 
 def uv_box(obj):
@@ -206,6 +263,7 @@ def make(runtime, driver, src_name, name):
         w, h, bpp, pixels = png_read(tex)
         redraw_button(w, h, bpp, pixels, uv_box(os.path.join(tmp, "button_enter.obj")), logo_mask(runtime))
         png_write(tex, w, h, bpp, pixels)
+    texture_small(tmp)
     shutil.rmtree(dst, ignore_errors=True)
     os.rename(tmp, dst)
     print("render model", dst)

@@ -19,6 +19,7 @@
 // controller by a key of ours, never its id or serial, and gives the mailbox to answer:
 //   touch_controllers {returnAddress} | forget_touch_controller {returnAddress, key}
 // Answer to both: {"type":"touch_controllers","controllers":[{"key","hand","connected","battery","model","serial"}]}
+// and "firmware", its version, or "oldFirmware" for a controller that does nothing because of it (issue #267)
 // The real serial number (class SerialBook) is personal data: it goes in that answer only, which stays on the headset
 // (vrserver's web socket listens on 127.0.0.1 and refuses other sites' pages), and never in the log.
 //
@@ -73,6 +74,7 @@ static const char *k_requestMailbox = "frame_controller_pairing";
 static const char *k_stateMailbox = "web_steam_mailbox";
 static const char *k_controllerFile = "/run/q1track/controllers";
 static const char *k_chargeFile = "/run/q1track/ctlbattery";
+static const char *k_firmwareFile = "/run/q1track/ctlfirmware";
 static const char *k_calibrationDir = "/data/vendor/misc/sensors/controllercal/"; //!< one file a controller, by its id
 static const int k_slots = 2;
 
@@ -136,6 +138,7 @@ public:
 	void Forget() { next = 0; }
 	//! The paired ones, with the serial numbers the HAL gives (connected controllers only). Empty while it is not known.
 	const Serials &Ids() const { return ids; }
+	const std::map<std::string, Firmware> &Versions() const { return versions; }
 	bool Known() const { return known; }
 
 private:
@@ -152,9 +155,13 @@ private:
 			out.append(b, n);
 		known = pclose(p) == 0;
 		ids = ParsePaired(out);
+		// (none for a controller that is off: the last one known is still right)
+		for (auto &v : ParseVersions(out))
+			versions[v.first] = v.second;
 	}
 
 	Serials ids;
+	std::map<std::string, Firmware> versions;
 	bool known = false;
 	long long mtime = -1;
 	double next = 0;
@@ -409,6 +416,18 @@ static std::map<std::string, int> ReadCharge()
 	return charge;
 }
 
+static std::map<std::string, std::string> ReadOldFirmware()
+{
+	std::map<std::string, std::string> old;
+	if (FILE *f = fopen(k_firmwareFile, "r")) {
+		char line[64];
+		while (fgets(line, sizeof(line), f))
+			ParseFirmware(line, old);
+		fclose(f);
+	}
+	return old;
+}
+
 static Keys &PageKeys()
 {
 	static Keys keys = [] {
@@ -532,11 +551,11 @@ struct Pairing
 		}
 		const auto shown = Shown();
 		const Serials serials = g_serials.Of(shown, g_paired);
-		// (one just connected may not have its serial number in the HAL's list yet: asked again at the page's next look)
+		// (one just connected may not have its serial number or its firmware's version in the HAL's list yet: asked again at the page's next look)
 		for (auto &c : shown)
-			if (c.connected && serials.at(LowerHex(c.hexId)).empty())
+			if (c.connected && (serials.at(LowerHex(c.hexId)).empty() || !g_paired.Versions().count(LowerHex(c.hexId))))
 				g_paired.Forget();
-		mb->SendMessage(handle, address.c_str(), TouchControllersJson(shown, ReadCharge(), serials, PageKeys()).c_str());
+		mb->SendMessage(handle, address.c_str(), TouchControllersJson(shown, ReadCharge(), serials, PageKeys(), ReadOldFirmware(), g_paired.Versions()).c_str());
 	}
 
 	void SendState(bool force)

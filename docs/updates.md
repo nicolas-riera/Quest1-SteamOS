@@ -105,6 +105,9 @@ Quest 1", and its whole text), an update of the client Valve's "Steam Client Bet
 The first real update found by Steam with it (2026-12-27) had the note of the version before: Steam had found acfe945, and the texts, 20 min old,
 still said "test version 3574971". A version found by a check that has no text yet now has it asked for within 5 s (every 2 min at most), and no
 note is shown under that update until then. Tested off the headset, not seen on it yet.
+The other way round, the same evening: Steam had found fe3ae0d at 21:24, two pushes replaced that test version, its text never came and no note was shown.
+Texts that are two minutes younger than the find now show whatever version they are of: that one is what the update installs. And the test version's text,
+which only had its commit, lists the lines that docs/release-notes.md got since the last release (`candidate` in `tools/ci/releases.py`).
 
 Until the first release there is nothing to install or update to, except with `--channel test`.
 
@@ -234,7 +237,9 @@ there (`usr/lib/quest1/ours.json`). For each file they write:
 - changed by the user: **theirs stays**, the new one is put beside it as `<name>.q1new` (which goes once the file is ours again);
 - removed by the user (`systemctl disable`...): it stays removed;
 - users, groups, `hosts`, `pacman.conf`...: our scripts add to what is there, so their result is taken;
-- a package's configuration file: pacman's own rule (`.pacnew`).
+- a package's configuration file: pacman's own rule (`.pacnew`);
+- `resolv.conf`: NetworkManager writes it at each connection, so it is nobody's choice: not kept, not named (until 2026-12-28 every
+  update said that it was the user's).
 
 Nothing of ours may write into a file that an install script writes, it would pass for the user's: until 2026-12-24 the
 microphones' names, in a headset set to another language, were put into the three PipeWire files at each start, and what later
@@ -327,6 +332,20 @@ hold Meta's image. When a new version did not start there, the one before came b
 Meta's image (rightly) and ended the clean-up: an error at each start, and the failed version kept its gigabytes. A partition that
 does not hold our image is now left as it is, and the rest is done.
 
+### What an install goes on without (2026-12-28)
+
+All that an install downloads is checked by its hash, goes on where it stopped and is asked for up to 15 times; what does not come stops the
+install with a message. Two files are the exception (three things since 2026-12-29, with the Steam Frame's performance overlay, docs/frame-features.md), as SteamOS runs without them: the PS VR2 Sense controllers' pictures (one file on a
+contributor's cloud drive, which refuses it for hours once it was asked for too often) and the charge screen's font. Until 2026-12-28 a headset
+that did not get them stayed without until its next update, and nothing said so.
+
+`quest1-complete.timer` now runs `quest1-update complete` 2 minutes after each start and then every 15 minutes, while one of them is
+missing (`installer/parts.py`, `LATER`; the service's conditions name the same files, so that nothing starts once they are there). It
+downloads in the background, from the mirrors too, and holds the updates' lock only to put a file in place. The pictures show from the next
+time the controller connects. `tools/ci/sources_check.py` downloads
+them whole, each day, from each of their addresses: an address that is gone is a warning, all of them an error. It used to ask for one byte,
+which Google's drive answered while it refused the file ("Quota exceeded", 2026-12-28): the check said ok and no headset got the pictures.
+
 ## The first installer's system
 
 It is the version called `legacy`: `/usr`, `/etc`... at the top of the file system. An update makes the new version beside
@@ -414,3 +433,46 @@ python3 tools/vm/vm.py initrd rd.gz boot.img --tree .
 python3 tools/vm/vm.py run base.raw --kernel kernel-out/Image.vm --initrd rd.gz --log boot.log --timeout 600
 python3 tools/vm/vm.py cuts base.raw ... --job update.sh --share DIR --times 9    # the power cut at random moments
 ```
+
+## Parity: the headset, the repository, a fresh install, an update (2026-12-27)
+
+Several times something worked on the development headset only, because a file, a setting or a build had been put there by
+hand. A fresh or an updated headset then lacked it, or had an older one.
+
+| Kind of fault | Seen | What catches it now |
+| --- | --- | --- |
+| State made by hand that no script makes (the `/system` mount point, `/etc/quest1-tracking`, a masked unit, `/usr/bin/steam`) | 2026-11-21, 12-18, 12-23 | `image_tests.py` (its required list, units' programs) for what it names; `parity.py` for the rest, on a headset that has the hand's file |
+| A program built or copied by hand, not in the archive or not installed (Encore, the WMR shim, fastfetch) | 2026-12-19, 12-24, 12-25 | `tests/test_packed.py`; `image_tests.py static --native` (every file of the archive installed); `parity.py` |
+| A binary that only the real build gets wrong (`sqrtf`, atomics) | 2026-11-21, 12-23 | `tests/test_bionic_symbols.py`, the build itself |
+| A script that needs a file a new system has not (`set -e`, Wi-Fi, time zone) | 2026-12-18, 12-20 | the full-image check's fresh install; `tests/test_shell_set_e.py`. What only shows at run time on a first start (boundary, Steam's welcome, settings): **not caught**, installer/README.md says how to replay one |
+| An update that does not renew, or does not remove, what a fresh install would not have | hidden until 2026-12-27 | the fresh-against-updated comparison (below) for what differs since the last release; `parity.py` on an older headset |
+| A file put by hand, later shipped as it was: in no record, so never removed again | 2026-12-27, 168 files on the development headset | `parts.py record()` takes it for ours in the folders where only the install writes; elsewhere `parity.py` lists it |
+| Left in `/run` (a bench's drop-in that makes something work) | often | `parity.py` |
+| A kernel started from RAM instead of the installed one | often | `parity.py` |
+
+Not caught by anything off the headset: what a person wearing it sees, choices made in Steam's or SteamVR's settings (they
+are the user's, in `/home`), and the muted or unmuted state of a device.
+
+### `tools/headset-dev/parity.py`
+
+```sh
+python3 tools/headset-dev/parity.py                                    # the headset on USB, against HEAD
+python3 tools/headset-dev/parity.py --native native-arm64.tar.zst      # the version's own archive: its binaries verified too
+```
+
+It reads only, over ssh, about 10 s. Never `/home`, `/var`, Wi-Fi profiles or keys. Exit status 0: the same; 1: something
+differs; 2: nothing differs but some files could not be verified. What is expected comes from the install's own records on the
+headset (`usr/lib/quest1/manifest.json`: every file our component wrote, with its hash, since 2026-12-27; `ours.json`,
+`files-frame.json`, the seeds, pacman's database) and from the repository; there is no list of files to keep up to date.
+Anything under `/usr` or `/opt` newer than the version was put there after it. A version installed before the manifest
+needs `--native` for its binaries (the release's file: it is checked against the version's key), and the files its scripts
+generate are listed as not verified. The allowlist is in the script, one reason per line.
+
+### Fresh install against update (full-image.yml, job `from-release`)
+
+After the last release was installed and updated to the version under test, that version is installed from scratch on the
+same runner and the two version folders are compared (`image_tests.py tree`, `compare`). A file of ours (recorded by either
+install, or where only the install writes) that differs, is only there once or only there the other time fails; packages,
+Valve's files and caches are listed. A component whose way of being put in place changed without its key changing
+(`parts.py` `RECIPE`) shows here: installed headsets never run it again.
+

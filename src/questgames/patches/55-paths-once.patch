@@ -1,0 +1,52 @@
+The real path of a game's file is only looked for when there is a link on its way, and the headset's folders only when it may be one (encore/inside.h).
+
+diff --git a/src/runtime/hle/libc/vfs.cpp b/src/runtime/hle/libc/vfs.cpp
+--- a/src/runtime/hle/libc/vfs.cpp
++++ b/src/runtime/hle/libc/vfs.cpp
+@@ -1,3 +1,4 @@
++#include "encore/inside.h"
+ #include "common/paths.h"
+ #include "common/saves_migration.h"
+ #include "vfs.h"
+@@ -310,6 +311,7 @@
+     if (map(obb, c.obb_dir, false)) {
+       out->readonly = p.size() > obb.size() && published_expansion(std::string_view(p).substr(obb.size() + 1));
+       if (out->readonly && p.find('/', obb.size() + 1) == std::string::npos) out->expansion = p.substr(obb.size() + 1);
++      if (out->readonly && encore::below_a_file(c.obb_dir, std::string_view(p).substr(obb.size() + 1))) return -err::enotdir;
+       note_missing_expansion(out->host, p);
+       mapped = true;
+       break;
+@@ -323,6 +325,7 @@
+              map("/system", c.data_dir / "volumes/system", true);
+   if (!mapped) return -err::enoent;
+   if (int error = 0; host::unredirected_path(out->root, out->host, &error)) return error;
++  if (encore::no_link_below(out->root, out->host)) return 0;
+   std::error_code ec;
+   auto root = std::filesystem::weakly_canonical(out->root, ec);
+   if (ec) return -err::eacces;
+diff --git a/src/runtime/core/process_paths.h b/src/runtime/core/process_paths.h
+--- a/src/runtime/core/process_paths.h
++++ b/src/runtime/core/process_paths.h
+@@ -1,15 +1,22 @@
+ // Host paths returned by the Java framework are aliases of these Android mounts.
+ #pragma once
+ #include <array>
++#include <functional>
+ #include <optional>
++#include <ranges>
+ #include "common/paths.h"
+ #include "core/document_roots.h"
+ #include "core/process.h"
++#include "encore/inside.h"
+ 
+ namespace venture {
+ inline std::optional<std::string> host_path_to_guest(std::string_view path) {
+   const auto& c = process_config();
+   // Every guest path passes here first (vfs resolve_path); it may be any bytes.
++  if (const auto picked = document_roots::snapshot();
++      encore::not_of_the_headset(path, std::array{std::cref(c.apk), std::cref(c.native_lib_dir), std::cref(c.obb_dir), std::cref(c.data_dir), std::cref(c.guest_cache_dir)}) &&
++      encore::not_of_the_headset(path, *picked | std::views::keys))
++    return std::nullopt;
+   const auto requested = paths::from_utf8(path).lexically_normal();
+   if (!requested.is_absolute()) return std::nullopt;
+   const std::array<std::pair<std::filesystem::path, std::string>, 9> roots{{

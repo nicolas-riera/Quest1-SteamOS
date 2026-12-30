@@ -114,7 +114,9 @@ static void lazy_trim_start(int fd)
 	pthread_attr_destroy(&a);
 }
 
-static void lazy_hint(VkDeviceSize size)
+//! The next GPU memory of exactly this size gets its pages one by one, as the CPU touches them; until then all of it is one shared page. Size 0
+//! takes that back. Returns the driver's file, or -1 without that kernel patch.
+static int lazy_next(VkDeviceSize size)
 {
 	static atomic_int kgsl_fd = -2;
 	struct { uint64_t size; } a = { size };
@@ -129,7 +131,13 @@ static void lazy_hint(VkDeviceSize size)
 			fd = expected;
 		}
 	}
-	if (fd >= 0 && ioctl(fd, _IOW(0x09, 0x58, a), &a) == 0) {
+	return fd >= 0 && ioctl(fd, _IOW(0x09, 0x58, a), &a) == 0 ? fd : -1;
+}
+
+static void lazy_hint(VkDeviceSize size)
+{
+	const int fd = lazy_next(size);
+	if (fd >= 0) {
 		struct lazy_trim_args t = lazy_trim_times(program_invocation_short_name); // before the ring is written
 		const uint32_t asked = t.take_ms;
 		const bool known = lazy_trim(fd, &t) == 0 && t.take_ms == asked;

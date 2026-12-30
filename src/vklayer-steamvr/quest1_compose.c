@@ -731,8 +731,10 @@ static const struct q1_app_page *qap_page(void)
 //! An app's frame, at its submit: whether it takes the newest finished picture in the place of its own, or the last copy once more (quest1_app_done.h). B, the
 //! caller's copy, is made to say so: whatever reads a picture's place, pose or view asks qmc_slot, and gets those of the same one. False: the last
 //! copy. *number: SteamVR's of the picture taken.
-static unsigned qap_newest, qap_last, qap_unproven; //!< for the log (the render thread's): frames that took the newest, the last copy, one not known
-static bool qap_take(const uint8_t *L, float *B, uint32_t *number)
+static unsigned qap_blind;                                        //!< new ones shown though not known to be finished
+static unsigned qap_newest, qap_last, qap_unproven, qap_counted; //!< for the log (the render thread's): frames that took the newest, the last copy, one
+                                                                //!< not known; and those whose textures did not tell
+static bool qap_take(struct device *d, VkDescriptorSet set, const uint8_t *L, float *B, uint32_t *number)
 {
 	const uint32_t own = qmc_slot(L, B);
 	uint32_t numbers[3];
@@ -740,6 +742,21 @@ static bool qap_take(const uint8_t *L, float *B, uint32_t *number)
 	for (int i = 0; i < 3; i++) // (what is known of each picture starts with its number)
 		memcpy(&numbers[i], L + Q1_RING_PICS_AT + (size_t)i * Q1_RING_PIC, 4);
 	q1_done_look(&qap.reader, qap_page(), numbers, now_ns(), done);
+	VkImageView view[3] = {0};
+	pthread_mutex_lock(&rm_lock);
+	const struct rm_set *e = rm_set_find(set);
+	for (int i = 0; e && i < 3; i++)
+		view[i] = e->app[i].imageView;
+	pthread_mutex_unlock(&rm_lock);
+	qap.take.sure = qov_look(d, qap_page(), view, numbers, now_ns(), done);
+	qap_counted += !qap.take.sure;
+	const struct q1_app_page *const said = qap_page();
+	const uint64_t spoke = said ? __atomic_load_n(&said->ns, __ATOMIC_SEQ_CST) : 0, at = now_ns();
+	qap.take.hushed = spoke && at > spoke && at - spoke > Q1_DONE_STALE_NS;
+	static uint64_t done_was;
+	const uint64_t done_now = said ? __atomic_load_n(&said->done, __ATOMIC_SEQ_CST) : 0;
+	qap.take.idle = spoke && done_now == done_was;
+	done_was = done_now;
 	const struct q1_take_pic p[3] = {{numbers[0], done[0]}, {numbers[1], done[1]}, {numbers[2], done[2]}};
 	pthread_mutex_lock(&qmc.lock);
 	const bool copy = qmc.latest >= 0;
@@ -763,6 +780,7 @@ static bool qap_take(const uint8_t *L, float *B, uint32_t *number)
 	qap_newest += s != Q1_TAKE_LAST && s != own;
 	qap_last += s == Q1_TAKE_LAST;
 	qap_unproven += s == own && p[own].done == Q1_DONE_UNKNOWN;
+	qap_blind += s != Q1_TAKE_LAST && p[s].done != Q1_DONE_YES && p[s].number != qap.take.shown;
 	if (s == Q1_TAKE_LAST)
 		return false;
 	*number = p[s].number;
@@ -781,15 +799,18 @@ static void qap_seen(const uint8_t *L, const float *B, bool last)
 	uint8_t pose[sizeof(seen.pose)];
 	memcpy(pose, last ? seen.pose : L + 16 + (size_t)slot * 928 + 32 + 256, sizeof(pose));
 	q1_app_seen(&seen, last ? seen.slot : slot, pose, now);
+	static struct menuhold_steady steady;
+	if (seen.at_ns == now && menuhold_plays(&steady, now))
+		menuhold_mark_played(); // its loading is over: the menus' pages go on for good (q1_menuhold.h)
 	if (now - since < 5000000000ull)
 		return;
 	if (since && now - since < 7000000000ull)
 		LOG("an app's own pictures: %.1f a second (%u frames showed the one before again, %u never shown, %u not for as long as the one "
 		    "before, the longest %.0f ms); %u frames took the newest finished one in the place of their own, %u the last once more as theirs was "
-		    "not finished, %u one of which that is not known\n",
+		    "not finished, %u one of which that is not known; %u went by the count, %u new ones shown unproven\n",
 		    seen.news * 1e9 / (double)(now - since), seen.again, seen.passed, seen.uneven, (double)seen.longest_ns / 1e6, qap_newest, qap_last,
-		    qap_unproven);
-	qap_newest = qap_last = qap_unproven = 0;
+		    qap_unproven, qap_counted, qap_blind);
+	qap_newest = qap_last = qap_unproven = qap_counted = qap_blind = 0;
 	since = now;
 	q1_app_seen_told(&seen);
 }
@@ -906,6 +927,7 @@ static bool qap_submit(struct device *d, VkCommandBuffer cb, const struct qap_te
 	}
 	if (!tex[0].view || !tex[1].view || !fb)
 		return false;
+	qw_app_picture(st->half[0].clip);
 	over.n = q1w_app_parts(over.part, eye);
 	over.l = qw_over(cb, pic, over.part, over.n, qwd.ok && over.fb);
 	*extra = qap_record(d, fb, w, h, eye, tex, encode, over.l ? &over : NULL);
@@ -1015,6 +1037,8 @@ static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint3
 			st.buf = cap.buf;
 			st.empty = cap.empty;
 			st.live = cap.live;
+			if (cap.empty) // (no eye was drawn: the menu is closed)
+				q1_veil_asked(&qs_veil, 0, now_ns());
 			struct rm_cb *c = rm_get(cb);
 			struct q1_views views;
 			float tile[2][4];
@@ -1048,7 +1072,10 @@ static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint3
 					break;
 				}
 				if (cap.app && h == 0) {
-					again = !qap_take(L, B, &number);
+					again = !qap_take(device_of(cb), hc->set, L, B, &number);
+					pthread_mutex_lock(&qmc.lock);
+					qmc.kv.longer_ns = again ? Q1_TAKE_IDLE_NS : 0; // (the last copy may stay that long)
+					pthread_mutex_unlock(&qmc.lock);
 					place = qmc_slot(L, B);
 				} else if (cap.app && !again) {
 					q1_app_take_slot(B, place); // (both eyes the same one)
@@ -1108,8 +1135,11 @@ static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint3
 			if (cap.app) {
 				VkCommandBuffer cbx = VK_NULL_HANDLE;
 				const bool uniforms = st.buf >= 0;
-				const bool ok = uniforms && !extra && qap_submit(device_of(cb), cb, tex, have_app, pic, &st, &cbx, &walls);
-				qw_done(cb, again && ok ? qap.walls : walls);
+				const bool covered = qs_covered(cap.idx, 3); // (the room view hides it)
+				const bool ok = covered || (uniforms && !extra && qap_submit(device_of(cb), cb, tex, have_app, pic, &st, &cbx, &walls));
+				if (covered)
+					st.buf = -1;
+				qw_done(cb, again && ok && !covered ? qap.walls : walls);
 				if (!ok) // (the last picture, from where it was last seen, rather than none)
 					qmc_last(&st);
 				if (ok && cbx) {

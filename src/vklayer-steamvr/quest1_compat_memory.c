@@ -26,6 +26,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL AllocateMemory(VkDevice device, const VkMe
 		if (r == VK_SUCCESS && dmabuf)
 			close(imp->fd); // a successful import owns the fd (the blob closed the OPAQUE_FD one itself)
 	}
+	// a texture of vrcompositor's, that a game's pictures are written into (quest1_apporder.c)
+	if (keep >= 0 && r == VK_SUCCESS && ded && imp->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT && !qs_enabled() && !qdb_vrlink() &&
+	    called_from_vrclient() && qor_keep(ded->image, keep))
+		keep = -1;
 	if (keep >= 0)
 		close(keep);
 	// An image imported from another process must have the layout of the exporter's image, which shows in its size:
@@ -48,6 +52,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL AllocateMemory(VkDevice device, const VkMe
 	}
 	if (r == VK_SUCCESS)
 		qpg_note_memory(*out, ai); // (quest1_pagecut.c)
+	if (r == VK_SUCCESS && qs_enabled())
+		qov_note_memory(*out, ai); // (quest1_apporder_read.c)
 	if (r == VK_SUCCESS && !dmabuf)
 		qrw_alloc(*out, ai->allocationSize); // vrcompositor's transfer ring (quest1_ringwrap.c)
 	if (r != VK_SUCCESS && fail_logs < 40) {

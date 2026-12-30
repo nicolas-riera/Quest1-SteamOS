@@ -263,6 +263,8 @@ void View::head(const Model &m)
 		std::string label = words("downloads");
 		double width = 0;
 		if (!m.downloads.empty() && m.downloads.front().state == Download::Active) {
+			if (const int more = m.waiting())
+				label += " (" + std::to_string(1 + more) + ")";
 			width = text_width(label + "  100 %", 20, true) + 48; // it does not move as the number grows
 			label += "  " + percent(m.downloads.front().done, m.downloads.front().total);
 		}
@@ -392,6 +394,7 @@ void View::library(const Model &m)
 		const bool now = m.busy_id == g.id && m.busy == "install";
 		const std::string state = now ? words("installing") + "  " + percent(m.done, m.total)
 				  : m.busy_id == g.id && m.busy == "play" ? words("running")
+				  : m.waits(g.id) ? words("downloadWaiting")
 				  : g.installed ? words("installed") : g.trial ? words("trial") : "";
 		text(x + 14, y + ph + 40, state, 17, g.installed && !now ? Good : Dim, w - 28);
 		const double from = std::max(y, y0 - 8);
@@ -468,8 +471,12 @@ void View::game(const Model &m)
 		button(x, y, words("play"), Act::Play, 1, rw, idle);
 		button(x, y + 66, words(m.sure ? "removeSure" : "remove"), Act::Remove, 2, rw, idle);
 		y += 132;
+	} else if (m.waits(g.id)) {
+		text(x, y, words("downloadWaiting"), 20, Text, rw, true);
+		button(x, y + 42, words("cancel"), Act::Leave, m.chosen, rw);
+		y += 108;
 	} else {
-		button(x, y, words(g.partial ? "resume" : "install"), Act::Install, 1, rw, idle && !g.refused());
+		button(x, y, words(g.partial ? "resume" : "install"), Act::Install, 1, rw, m.can_install(g));
 		y += 66;
 		if (g.partial) {
 			button(x, y, words(m.sure ? "removeSure" : "remove"), Act::Remove, 2, rw, idle);
@@ -619,7 +626,7 @@ void View::downloads(const Model &m)
 		const double y = y0 + i * (h + gap) - std::round(scroll);
 		if (y > H || y + h < y0)
 			continue;
-		const bool active = d.state == Download::Active;
+		const bool active = d.state == Download::Active, queued = d.state == Download::Waiting;
 		bool there = false; // a game of the library has its page to go to
 		for (auto &g : m.games)
 			there |= g.id == d.id;
@@ -629,7 +636,7 @@ void View::downloads(const Model &m)
 		if (there && y + h > from)
 			hits.push_back({x, from, w, y + h - from, Act::OpenDownload, i});
 		const std::string c = words("cancel");
-		const double wc = std::max(180.0, text_width(c, 20, true) + 48), inner = w - 40 - (active ? wc + 20 : 160);
+		const double wc = std::max(180.0, text_width(c, 20, true) + 48), inner = w - 40 - (active || queued ? wc + 20 : 160);
 		text(x + 20, y + 16, d.name, 22, Text, inner, true);
 		if (active) {
 			const std::string state = words("installing") + "  " + percent(d.done, d.total);
@@ -640,7 +647,12 @@ void View::downloads(const Model &m)
 			continue;
 		}
 		const std::string state = d.state == Download::Done ? words("installed")
+				  : queued ? words("downloadWaiting")
 				  : d.state == Download::Stopped ? words("downloadStopped") : words("error." + d.error);
+		if (queued && y >= y0)
+			for (int g = 0; g < int(m.games.size()); g++)
+				if (m.games[g].id == d.id)
+					button(x + w - 20 - wc, y + 22, c, Act::Leave, g, wc);
 		text(x + 20, y + 52, state, 18, d.state == Download::Done ? Good : d.state == Download::Failed ? Bad : Dim, w - 40);
 		if (d.bytes) {
 			bool big;

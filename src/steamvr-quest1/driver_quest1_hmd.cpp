@@ -16,6 +16,9 @@ public:
 		VRProperties()->SetStringProperty(c, Prop_ManufacturerName_String, "Oculus");
 		VRProperties()->SetStringProperty(c, Prop_TrackingSystemName_String, "quest1");
 		VRProperties()->SetStringProperty(c, Prop_DriverVersion_String, "0.2");
+		// Without a profile no binding is ever found for the headset in an app whose manifest names none for it, Steam's
+		// client the first: SteamVR reported it each time and kept its bindings page open for that, hidden, 240 MB
+		VRProperties()->SetStringProperty(c, Prop_InputProfilePath_String, "{quest1}/input/quest1_hmd_profile.json");
 		SetRates(c);
 		VRProperties()->SetFloatProperty(c, Prop_UserIpdMeters_Float, xr.ipd);
 		VRProperties()->SetFloatProperty(c, Prop_UserHeadToEyeDepthMeters_Float, 0.0f);
@@ -120,6 +123,7 @@ public:
 		if (mm < 55.0f || mm > 75.0f || fabsf(mm / 1000.0f - xr.ipd) < 0.0003f)
 			return;
 		xr.ipd = mm / 1000.0f;
+		menuhold_wake_panel(); // (SteamVR's page shows the distance, and stands still beside a game: q1_menuhold.h)
 		VRProperties()->SetFloatProperty(VRProperties()->TrackedDeviceToPropertyContainer(id), Prop_UserIpdMeters_Float,
 		                                 xr.ipd);
 		Log("quest1: IPD slider: %.1f mm\n", mm);

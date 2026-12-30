@@ -88,7 +88,7 @@ inline Apk read(const fs::path& file) {
 
 // Refuses what cannot run here.
 inline void must_run_here(const Apk& a) {
-  if (const auto* word = a.code.refusal()) throw Refusal(word, "No arm64 code in the APK");
+  if (const auto* word = a.code.refusal()) throw Refusal(word, "No ARM code in the APK");
   if (!for_quest1(a.min_sdk, a.devices))
     throw Refusal("newer-quest", "Made for a newer headset: minSdkVersion " + std::to_string(a.min_sdk) + ", supportedDevices \"" +
                                      a.devices + "\"");

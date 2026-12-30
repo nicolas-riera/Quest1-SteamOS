@@ -1,0 +1,32 @@
+kernfs: no sleep in a notification that is sent with interrupts off
+
+The headset froze under memory pressure and its watchdog started it again (2026-12-27, a Quest game that needs more memory than there is):
+"BUG: scheduling while atomic", __wait_on_freeing_inode < find_inode_fast < ilookup < __notify_kernfs_node < kernfs_notify < cgroup_file_notify <
+shrink_zone. Linux' kernfs_notify() may be called from any context and leaves the inode's part to a work item. Meta's does it at once when it is
+not in an interrupt. cgroup_file_notify() holds a spinlock with interrupts off, and looking the inode up waits if it is being freed, which is what
+happens when memory is short: that CPU slept with the lock held, the next one to want it span forever with its interrupts off, and the watchdog
+came 10 s later. A control group's memory.events is notified each time the group is held back (memory.high), so q1-memguard's brake made it likely.
+
+It is done at once only where it may sleep now, else by the work item, as in Linux.
+
+Ours: Linux has no such shortcut. tools/vm/notify.c shows it in a virtual machine.
+
+--- a/fs/kernfs/file.c
++++ b/fs/kernfs/file.c
+@@ -892,9 +892,14 @@
+ 	}
+ 	spin_unlock_irqrestore(&kernfs_open_node_lock, flags);
+ 
+-	if (!in_interrupt() && mutex_trylock(&kernfs_mutex)) {
++	/*
++	 * Looking up the node's inode sleeps when that inode is being freed, and
++	 * so may putting it. cgroup_file_notify() holds a spinlock with interrupts
++	 * off: no sleep there, the work item does it.
++	 */
++	if (!in_atomic() && !irqs_disabled() && mutex_trylock(&kernfs_mutex)) {
+ 		/*
+-		 * notify the kernfs node directly if not in an interrupt
++		 * notify the kernfs node directly if this may sleep
+ 		 * and the lock is successfully grabbed
+ 		 */
+ 		kernfs_get(kn);

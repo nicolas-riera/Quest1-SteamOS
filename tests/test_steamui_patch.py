@@ -10,6 +10,7 @@ messages in the two protobuf shapes; the headset's NetworkManager accepting the 
 import base64
 import importlib.util
 import json
+import os
 import re
 import shutil
 import socket
@@ -88,8 +89,24 @@ const barRule = (selectorText, transform) => ({ selectorText, style: { transform
 const bar = { made: [], createElement: () => ({}), head: { appendChild(e) { bar.made.push(e.textContent); } }, styleSheets: [
   { get cssRules() { throw new Error('another origin'); } },
   { cssRules: [barRule('.a::after', 'translateY(3px)'), barRule('.a:not(.b):not(:active)::after', 'translateY(6px)'), barRule('.c:not(.d)', 'translateY(6px)'), {}] }] };
+// which applications run, as Steam's page keeps it (SteamUIStore.ScopeRunningApps and its window store, client 1798075442, 2026-12-27)
+class WindowStore {
+  constructor() { this.m_mapAppWindows = new Map(); }
+  SetRunningAppWindowIDs(e, t) { this.m_mapAppWindows.set(e, { appid: e, focusedWindowID: 0, windowids: t }); }
+  GetAppWindowIDs(e) { let t = this.m_mapAppWindows.get(e); return t ? t.windowids : []; }
+  BHasAppWindow(e) { return this.GetAppWindowIDs(e).length != 0; }
+  OnAppNoLongerRunning(e) { this.m_mapAppWindows.delete(e); }
+}
+const ui = {
+  m_WindowStore: new WindowStore(), m_runningAppIDs: [], apps: [],
+  ScopeRunningApps() {
+    const runs = this.apps.filter((e) => e.status == 4 || e.status == 1 || this.m_WindowStore.BHasAppWindow(e.appid)).map((e) => e.appid);
+    for (const e of this.m_runningAppIDs) if (!runs.includes(e)) this.m_WindowStore.OnAppNoLongerRunning(e);
+    return this.m_runningAppIDs = runs;
+  },
+};
 globalThis.window = {
-  XMLHttpRequest,
+  XMLHttpRequest, SteamUIStore: ui,
   g_PopupManager: { m_mapPopups: new Map([[1, { m_strName: 'valve.steam.gamepadui.barpopup.1_uid0', m_popup: {} }],
     [2, { m_strName: 'valve.steam.gamepadui.bar.64900000_uid0', m_popup: { document: bar } }]]) },
   UpdateStore: { m_updater: { m_updateState: { update_check_results: [] } } },
@@ -152,8 +169,8 @@ def test_strips_no6_from_connect_and_setoptions(tmp_path):
         ["setopts", "SetOptions", base64.b64encode(setopts).decode()],
     ]
     out = run(tmp_path, msgs)
-    assert out[0] == "patched patched patched patched patched patched patched patched"
-    assert out[1] == "ok ok ok ok ok ok ok ok"
+    assert out[0] == "patched patched patched patched patched patched patched patched patched"
+    assert out[1] == "ok ok ok ok ok ok ok ok ok"
     assert out[2][1] == "connect"
     assert base64.b64decode(out[2][2]) == varint(1, 7) + ld(2, varint(1, 42)) + string(4, "pw")
     assert base64.b64decode(out[3][2]) == connect_ok
@@ -324,7 +341,25 @@ def test_a_part_that_fails_is_alone(tmp_path):
     broken = patch_text().replace("const input = window.SteamClient?.Input", "window.Gone.further(); const input = window.SteamClient?.Input")
     assert broken != patch_text()
     script = HARNESS % (json.dumps([LO, USB]), json.dumps(broken), json.dumps([]))
-    assert node(tmp_path, script)[0] == "patched error patched patched patched patched patched patched"
+    assert node(tmp_path, script)[0] == "patched error" + " patched" * (len(service().PARTS) - 2)
+
+
+def test_a_closed_game_is_not_a_running_one(tmp_path):
+    """#225: Steam's page is told of a window 0 for a VR game, which is none, and kept the game for it after its end."""
+    games = """
+const vr = { appid: 7, status: 4 }, flat = { appid: 8, status: 11 };
+ui.apps = [vr, flat];
+ui.m_WindowStore.SetRunningAppWindowIDs(7, [0]);
+ui.m_WindowStore.SetRunningAppWindowIDs(8, [0, 52]);  // (a window of its own, though its process has another number)
+const said = [ui.ScopeRunningApps()];
+vr.status = 11;
+said.push(ui.ScopeRunningApps(), [...ui.m_WindowStore.m_mapAppWindows.keys()]);
+console.log(JSON.stringify(said));
+"""
+    script = HARNESS % (json.dumps([LO, USB]), json.dumps(patch_text()), json.dumps([]))
+    assert node(tmp_path, script.replace("console.log(JSON.stringify(out));", games)) == [[7, 8], [8], [8]]
+    without = script.replace("const out = [eval(patch), eval(patch)];", "const out = ['', ''];")
+    assert node(tmp_path, without.replace("console.log(JSON.stringify(out));", games)) == [[7, 8], [7, 8], [7, 8]]  # (Steam's own)
 
 
 def test_a_line_for_each_patch_and_start(tmp_path, monkeypatch):
@@ -334,26 +369,26 @@ def test_a_line_for_each_patch_and_start(tmp_path, monkeypatch):
     (tmp_path / "package" / "steam_client_x.manifest").write_text('"linuxarm64"\n{\n\t"version"\t\t"1797911173"\n')
     r = m.Report(lines.append)
     r.started("ws://a")
-    r.parts("wait patched patched patched wait no-motion-smoothing patched wait")
+    r.parts("wait patched patched patched wait no-motion-smoothing patched wait wait")
     assert len(lines) == 5 and all(x.startswith("Steam 1797911173: ") for x in lines)
     assert sum(x.endswith(": applied") for x in lines) == 4 and ": not needed: " in lines[3]
-    r.parts("ok ok ok ok wait no-motion-smoothing ok wait")
-    r.parts("ok ok ok ok wait no-motion-smoothing ok wait")
+    r.parts("ok ok ok ok wait no-motion-smoothing ok wait wait")
+    r.parts("ok ok ok ok wait no-motion-smoothing ok wait wait")
     assert len(lines) == 6 and lines[5] == "Steam 1797911173: %s: applied" % m.PARTS[0]
     r.waits[m.PARTS[4]] -= m.WAIT_S + 1
-    r.parts("ok ok ok ok wait no-motion-smoothing ok wait")
-    r.parts("ok ok ok ok wait no-motion-smoothing ok wait")
+    r.parts("ok ok ok ok wait no-motion-smoothing ok wait wait")
+    r.parts("ok ok ok ok wait no-motion-smoothing ok wait wait")
     assert len(lines) == 7 and m.PARTS[4] + ": not found: " in lines[6]
-    r.parts("ok ok no-device-properties ok patched no-motion-smoothing ok wait")
+    r.parts("ok ok no-device-properties ok patched no-motion-smoothing ok wait wait")
     assert m.PARTS[2] + ": not found: " in lines[7] and lines[8].endswith(m.PARTS[4] + ": applied")
-    r.parts("wait wait wait wait wait wait wait wait")  # its page is loaded again, hours later: nothing to say yet
+    r.parts("wait wait wait wait wait wait wait wait wait")  # its page is loaded again, hours later: nothing to say yet
     assert len(lines) == 9
     # an update, and Steam starts again: its version, and every line again
     (tmp_path / "package" / "steam_client_x.manifest").write_text('"linuxarm64"\n{\n\t"version"\t\t"1799999999"\n')
     del lines[:]
     r.started("ws://b")
     r.parts("exception: SyntaxError")
-    assert len(lines) == 8 and all(x.startswith("Steam 1799999999: ") and ": not found: " in x for x in lines)
+    assert len(lines) == 9 and all(x.startswith("Steam 1799999999: ") and ": not found: " in x for x in lines)
 
 
 def test_the_connection_stays_through_silence_pings_and_pieces():
@@ -424,13 +459,14 @@ def test_a_release_becomes_an_announcement():
     assert len(set(gids)) == 6 and all(re.fullmatch(r"\d{19}", g) for g in gids)
 
 
-def asked(tmp_path, there, queries, base="https://store.steampowered.com/events/ajaxgetadjacentpartnerevents/?"):
+def asked(tmp_path, there, queries, gone="", base="https://store.steampowered.com/events/ajaxgetadjacentpartnerevents/?"):
     """The names of the events answered for each query, None for one that goes to Valve"""
     m = service()
     notes = sorted((m.announcement(r) for r in (RELEASE, TEST, OLD)), key=lambda e: -e["rtime32_start_time"])
     script = HARNESS % (json.dumps([LO, USB]), json.dumps(patch_text()), "[]")
     script = script.rsplit("console.log", 1)[0] + """
 window.__q1Notes.list = %s;
+window.__q1Notes.gone = %s;
 window.UpdateStore.m_updater.m_updateState.update_check_results = %s;
 console.log(JSON.stringify(%s.map((url) => {
   const x = new XMLHttpRequest();
@@ -441,7 +477,7 @@ console.log(JSON.stringify(%s.map((url) => {
   const a = JSON.parse(decodeURIComponent(data));
   if (a.success !== 1) throw new Error('no success');
   return a.events.map((e) => e.event_name);
-})));""" % (json.dumps(notes), json.dumps([dict(zip(("type", "available", "version"), t)) for t in there]), json.dumps([base + q for q in queries]))
+})));""" % (json.dumps(notes), json.dumps(gone), json.dumps([dict(zip(("type", "available", "version"), t)) for t in there]), json.dumps([base + q for q in queries]))
     return node(tmp_path, script)
 
 
@@ -465,6 +501,9 @@ def test_an_update_never_shows_another_versions_note(tmp_path):
     assert asked(tmp_path, [(2, True, "03289b6")], [preview]) == [[OURS_TEST]]
     assert asked(tmp_path, [(2, True, "v0.1.0")], [stable]) == [[OURS]]
     assert asked(tmp_path, [(2, True, "acfe945")], [preview, SYSTEM % (10, "previewchannel")]) == [[], [OURS, OURS_TEST, OURS_OLD]]
+    # found, and replaced by a newer test version since: the text there is of the one that the update installs
+    assert asked(tmp_path, [(2, True, "acfe945")], [preview], gone="acfe945") == [[OURS_TEST]]
+    assert asked(tmp_path, [(2, True, "acfe945")], [preview], gone="fe3ae0d") == [[]]
 
 
 def test_the_note_of_an_update_that_was_found_is_asked_for_at_once(tmp_path, monkeypatch):
@@ -488,6 +527,28 @@ def test_the_note_of_an_update_that_was_found_is_asked_for_at_once(tmp_path, mon
     assert push(-600) == 0
 
 
+def test_an_update_that_was_replaced_since_shows_the_newer_note(tmp_path, monkeypatch):
+    # 2026-12-27: fe3ae0d found at 21:24, d196c96 its successor: no text for the first ever comes, and there was none under the update
+    m, status, kept, asks, page = service(), tmp_path / "status.json", tmp_path / "notes.json", [], []
+    n = m.Notes(str(kept), str(status))
+    monkeypatch.setattr(m, "evaluate", lambda url, js: page.append(js) or "")
+    monkeypatch.setattr(m.threading, "Thread", lambda target, daemon: type("T", (), {"start": lambda self: asks.append(1)})())
+    n.list = [m.announcement(TEST)]
+    status.write_text(json.dumps({"op": "check", "rc": 0, "version": "fe3ae0d"}))
+    kept.write_text("[]")
+    now, mono = 1798400000, m.time.monotonic()
+    for age, gone in ((-1200, None), (5, None), (300, "fe3ae0d")):  # the texts' age against the find's
+        os.utime(status, (now, now))
+        os.utime(kept, (now + age, now + age))
+        n.next, n.last, n.busy = mono + 3000, mono - 600, False
+        asks.clear(), page.clear()
+        n.push("ws://a", lambda *a: None)
+        assert n.gone() == gone and len(asks) == (gone is None)
+        assert any('n.gone = "%s"' % (gone or "") in js for js in page)
+    status.write_text(json.dumps({"op": "check", "rc": 0, "version": "03289b6"}))
+    assert n.gone() is None and n.behind() is None
+
+
 def test_the_list_of_notes_and_one_of_them(tmp_path):
     gid = service().announcement(RELEASE)["gid"]
     q = [SYSTEM % (10, "stablechannel"), SYSTEM % (10, "previewchannel"), SYSTEM % (1, "stablechannel") + "&gidevent=" + gid,
@@ -498,8 +559,8 @@ def test_the_list_of_notes_and_one_of_them(tmp_path):
 def test_every_other_request_is_left_alone(tmp_path):
     there = [(2, True)]
     assert asked(tmp_path, there, ["appid=440&count_after=1", "appid=4165890&count_after=1", CLIENT.replace("after=1", "after=10")]) == [None] * 3
-    assert asked(tmp_path, there, [SYSTEM % (1, "stablechannel")], "https://store.steampowered.com/events/other/?") == [None]
-    assert asked(tmp_path, there, [""], "/not/a/whole/address") == [None]
+    assert asked(tmp_path, there, [SYSTEM % (1, "stablechannel")], base="https://store.steampowered.com/events/other/?") == [None]
+    assert asked(tmp_path, there, [""], base="/not/a/whole/address") == [None]
 
 
 def test_the_notes_are_kept_and_given_once(tmp_path, monkeypatch):
@@ -544,3 +605,138 @@ def test_the_notes_are_kept_and_given_once(tmp_path, monkeypatch):
     page["mark"] = ""  # loaded again
     n.push("ws://a", lambda *a: said.append(a))
     assert len(said) == 2
+
+
+# --- Steam without its page in VR (issue #291) ---
+
+def test_steam_without_its_page_in_vr_is_started_again_once(tmp_path, monkeypatch):
+    m, now, said, up = service(), [0], [], {"vrdashboard"}
+    monkeypatch.setattr(m, "running", lambda *names: bool(up & set(names)))
+    flag = tmp_path / "no-vr-page"
+    vr = m.VrPage(said.append, str(flag), lambda: now[0])
+    desktop, right = ["SharedJSContext", "Steam", "Steam Root Menu"], ["SharedJSContext", "SteamVR", "SteamVR - Keyboard"]
+
+    def after(seconds, titles):
+        now[0] += seconds
+        vr.look(titles)
+        return flag.exists()
+    # it comes late, it goes as SteamVR starts over, and Steam is not there yet
+    assert not after(0, desktop) and not after(m.NO_PAGE_S - 1, desktop) and not after(5, right) and not after(m.NO_PAGE_S - 1, desktop)
+    assert not after(5, []) and not after(600, []) and not after(5, desktop)
+    up.clear()
+    assert not after(600, desktop)  # SteamVR is not running: no page to miss
+    up.add("vrdashboard")
+    assert not after(5, desktop) and not after(m.NO_PAGE_S - 1, desktop)
+    up.add("encore-cli")
+    assert not after(600, desktop)  # not under a game
+    up.discard("encore-cli")
+    assert after(5, desktop) and len(said) == 1
+    flag.unlink()
+    assert not after(600, desktop) and len(said) == 1  # once: the restart ends this program too
+
+
+def test_steam_is_started_again_twice_an_hour_at_most(tmp_path):
+    text = (Path(ROOT) / "device/holo-frame-perf.sh").read_text(encoding="utf-8")
+    assert "RuntimeDirectory=q1-steamui-patch\n" in text and "PathExists=/run/q1-steamui-patch/no-vr-page\n" in text
+    assert re.search(r"^systemctl enable .*quest1-steam-page\.path", text, re.M)
+    if not shutil.which("sh") or not os.path.exists("/proc/uptime"):
+        pytest.skip("needs Linux")
+    script = text.split("cat > /usr/local/sbin/quest1-steam-page <<'EOF'\n")[1].split("\nEOF\n")[0]
+    for real in ("/run/q1-steamui-patch/no-vr-page", "/etc/steamos-oobe-image", "/home/steamos/.local/share/Steam/config/loginusers.vdf", "/proc/uptime"):
+        script = script.replace(real, str(tmp_path / real.rsplit("/", 1)[1]))
+    (tmp_path / "s").write_text(script)
+    (tmp_path / "systemctl").write_text("#!/bin/sh\necho RESTART $*\n")
+    (tmp_path / "systemctl").chmod(0o755)
+
+    def run(uptime):
+        (tmp_path / "uptime").write_text("%d.25 9.00\n" % uptime)
+        (tmp_path / "no-vr-page").write_text("")
+        out = subprocess.run(["sh", str(tmp_path / "s")], capture_output=True, text=True, check=True, timeout=10,
+                             env=dict(os.environ, PATH="%s:%s" % (tmp_path, os.environ["PATH"]), TIMES=str(tmp_path / "times"))).stdout
+        assert not (tmp_path / "no-vr-page").exists()  # else the .path unit asks again at once
+        return "RESTART restart steam.service" in out
+    assert not run(100)  # nobody has signed in yet
+    (tmp_path / "loginusers.vdf").write_text('"AccountName"\t"x"')
+    assert run(200) and run(400) and not run(500) and not run(3700) and run(3900) and not run(3950) and run(8000)
+    (tmp_path / "steamos-oobe-image").write_text("")
+    assert not run(90000)
+
+
+# --- a Windows game runs with our tool unless somebody chose another (2026-12-29) ---
+
+COMPAT = """
+const set = [], store = {};
+globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; } };
+const tools = { 1: ['proton-stable', 85], 2: ['proton_11-arm64', 250], 3: ['', 0], 4: ['proton-experimental', 100], 5: ['proton-stable', 85], 6: ['SteamLinuxRuntime_sniper', 100],
+  7: ['proton-stable', 85] };
+const app = (appid, app_type, installed = true) => ({ appid, app_type, local_per_client_data: { installed } });
+const load = () => { globalThis.window = {
+  SteamClient: { Apps: {
+    SpecifyCompatTool: (id, t) => { set.push([id, t]); tools[id] = t ? [t, 250] : ['proton-stable', 85]; },
+    RegisterForAppDetails: (id, f) => { f({ strCompatToolName: tools[id][0], nCompatToolPriority: tools[id][1] }); return { unregister() {} }; } } },
+  appStore: { allApps: [app(1, 1), app(2, 1), app(3, 1), app(4, 8), app(5, 1, false), app(6, 1), app(7, 4), app(2147483649, 1073741824)] } }; };
+load();
+const look = (ready) => (0, eval)(%s.replace('%%s', ready));
+const out = [];
+const step = (what) => { out.push([what, set.splice(0)]); };
+%s
+console.log(JSON.stringify(out));
+"""
+
+
+def compat(tmp_path, steps):
+    return node(tmp_path, COMPAT % (json.dumps(service().COMPAT), steps))
+
+
+def test_a_windows_game_gets_our_tool_once_and_a_choice_is_kept(tmp_path):
+    out = compat(tmp_path, """
+      step(look('true'));
+      step(look('true'));
+      tools[1] = ['proton-stable', 85];                                      // "Force the use of..." is unticked
+      load(); step(look('true'));                                            // ... and Steam's page is loaded again
+      window.appStore.allApps[4].local_per_client_data.installed = true;     // a game is installed
+      step(look('true'));
+    """)
+    ours = "quest1-sarek"
+    assert out == [["ok 1 4", [[1, ours], [4, ours]]], ["ok ", []], ["ok ", []], ["ok 5", [[5, ours]]]]
+
+
+def test_without_proton_a_game_gets_steams_choice_back(tmp_path):
+    """Steam then fetches Proton by itself, and the game is given our tool again."""
+    out = compat(tmp_path, """
+      step(look('true')); step(look('false')); step(look('false')); step(look('true'));
+    """)
+    assert [o[1] for o in out] == [[[1, "quest1-sarek"], [4, "quest1-sarek"]], [[1, ""], [4, ""]], [], [[1, "quest1-sarek"], [4, "quest1-sarek"]]]
+
+
+def test_a_steam_without_the_call_is_left_alone(tmp_path):
+    assert compat(tmp_path, "delete window.SteamClient.Apps.SpecifyCompatTool; step(look('true'));") == [["wait", []]]
+
+
+def test_the_tool_is_filled_when_proton_is_new(tmp_path):
+    import sys
+    m, now = service(), [100.0]
+    ran = tmp_path / "ran"
+    make = (sys.executable, "-c", "open(%r, 'a').write('x')" % str(ran))
+    c = m.Compat(str(tmp_path).replace("\\", "/"), make, lambda: now[0])
+    tool, proton = tmp_path / "compatibilitytools.d/quest1-sarek", tmp_path / "steamapps/common/Proton 11.0 (ARM64)"
+    inside = "files/lib/wine/dxvk/aarch64-windows"
+    tool.mkdir(parents=True)
+    c.fill()
+    assert not ran.exists() and c.ready() is None
+    now[0] += c.GONE_S
+    assert c.ready() is False
+    (proton / inside).mkdir(parents=True)
+    (proton / "version").write_text("1")
+    c.fill()
+    c.fill()
+    assert ran.read_text() == "x"  # (Steam still writes it: tried again, not at once)
+    now[0] += c.AGAIN_S
+    c.fill()
+    assert ran.read_text() == "xx"
+    (tool / inside).mkdir(parents=True)
+    (tool / inside / "dxgi.dll").write_text("")
+    (tool / "made-from").write_text("1")
+    now[0] += c.AGAIN_S
+    c.fill()
+    assert ran.read_text() == "xx" and c.ready() is True

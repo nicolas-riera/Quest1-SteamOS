@@ -37,6 +37,7 @@ def setup(tmp_path, monkeypatch):
     (tmp_path / "lib").mkdir()
     for name in m.OURS:
         (tmp_path / "lib" / name).write_bytes(name.encode())
+    shutil.copy(ENCORE / m.API, tmp_path / "lib")
     return m
 
 
@@ -116,7 +117,30 @@ def test_the_engine_is_put_together(setup, tmp_path, monkeypatch, capsys):
     (tmp_path / "lib/encore-cli").write_bytes(b"newer")
     assert setup.main(["check"]) == 0
     assert len(asked) == 1 and (engine / "encore-cli").read_bytes() == b"newer"
+    # the games are made ready again for the new Java half, by a program that nothing waits for
+    run = tmp_path / "lib/encore-run"
+    run.write_text('#!/bin/sh\necho "$@" > "%s"\n' % (tmp_path / "ran"))
+    run.chmod(0o755)
+    (tmp_path / "lib/encore-cli").write_bytes(b"newer still")
+    assert setup.main(["check"]) == 0
+    until = time.monotonic() + 10
+    while not ((tmp_path / "ran").exists() and (tmp_path / "ran").read_text()) and time.monotonic() < until:
+        time.sleep(0.02)
+    assert (tmp_path / "ran").read_text() == "prepare\n"
+    # as the headset starts: the same without Encore's window, and the games are made ready once Steam is open
+    (tmp_path / "lib/encore-cli").write_bytes(b"newest")
+    became = []
+    with monkeypatch.context() as c:
+        assert setup.READY_AFTER_S > 60
+        c.setattr(setup, "READY_AFTER_S", 0)
+        c.setattr(setup, "make_ready", lambda: became.append((engine / "encore-cli").read_bytes()))
+        for _ in range(2):  # and nothing at the next one
+            assert setup.main(["renew"]) == 0 and became == [b"newest"]
+    assert len(asked) == 1
+    # before that, Java's archive of classes. The release's java is no program here: without the archive all goes on
+    assert not (engine / setup.SHARED).exists() and not (engine / (setup.SHARED + ".new")).exists()
     assert setup.main(["remove"]) == 0 and not engine.exists()
+    assert setup.main(["renew"]) == 0 and not engine.exists()  # Encore was never opened: nothing is downloaded by itself
 
 
 @posix
@@ -126,7 +150,7 @@ def test_venture_s_java_half_gets_what_it_lacks(setup, tmp_path, monkeypatch, ca
     assert setup.main(["get"]) == 0
     jar, own = Path(setup.ENGINE, setup.FRAMEWORK), Path(setup.DATA, "engine/venture-" + setup.VERSION, setup.FRAMEWORK)
     with zipfile.ZipFile(jar) as z:
-        assert sorted(z.namelist()) == ["NOTICE", "android/view/Window.class"] and z.testzip() is None
+        assert z.testzip() is None and z.namelist().count("android/view/Window.class") == 1 and "android/view/animation/AnimationSet.class" in z.namelist()
         assert b"setSustainedPerformanceMode" in z.read("android/view/Window.class") and z.read("NOTICE") == b"theirs"
     assert own.read_bytes() == FILES["venture-framework.jar"]  # the release's own file stays as it came
     # an engine put together before this: again, with nothing to download
@@ -135,35 +159,178 @@ def test_venture_s_java_half_gets_what_it_lacks(setup, tmp_path, monkeypatch, ca
     assert setup.main(["check"]) == 0 and len(asked) == 1 and jar.read_bytes() != own.read_bytes()
 
 
-@pytest.mark.skipif(not (shutil.which("javac") and shutil.which("java")), reason="needs a JDK")
-def test_java_runs_the_added_method(setup, tmp_path):
+def jdk():
+    """The java and javac of one JDK, 21 or newer as the engine's own, whose classes these are. GitHub's machines have a java older than their javac."""
+    where = Path(shutil.which("javac") or "").resolve().parent
+    java = shutil.which("java", path=str(where))
+    said = java and subprocess.run([java, "-version"], capture_output=True, text=True, timeout=60).stderr
+    version = re.search(r'version "(\d+)', said or "")
+    return where if version and int(version[1]) >= 21 else None
+
+
+@pytest.mark.skipif(not jdk(), reason="needs a JDK, 21 or newer")
+def test_java_runs_the_added_methods(setup, tmp_path):
     """A class of javac's with what a constant pool can hold, through a jar and Java's own verifier."""
     def java(tool, *args):
-        r = subprocess.run([tool, *args], cwd=tmp_path, capture_output=True, text=True, timeout=120)
+        r = subprocess.run([str(jdk() / tool), *args], cwd=tmp_path, capture_output=True, text=True, timeout=120)
         return r.returncode, r.stdout + r.stderr
 
-    entry, name, kind, slots = setup.EMPTY_METHODS[0]
-    window = tmp_path / "Window.java"
-    body = """package android.view; public class Window { public static final long A = 1L << 40; double b = 2.5; float c = 3f;
+    # what a class that is there lacks, then classes that are not there: their names, what they come from, and a use of them
+    added = {"set(JZ[Landroid/view/Window;D)V": "void set(long a, boolean b, Window[] c, double d)", "yes()Z": "boolean yes()", "n(I)I": "int n(int a)",
+             "j()J": "long j()", "f()F": "float f()", "d()D": "double d()", "text()Ljava/lang/String;": "String text()", "all()[I": "int[] all()",
+             "of(Landroid/view/Window;J)I+": "static int of(Window w, long a)", "sum(I)J": "long sum(int x)", "above()I": "int above()"}
+    (tmp_path / "lib" / setup.API).write_text("# made up\nandroid/view/Window\n" + "".join(" %s\n" % m for m in added) + """ count J
+ last Landroid/view/Window;+
+android/view/Gone
+ x()V
+android/view/Anim class android/view/Above android/view/Kind$Heard
+ <init>(Landroid/view/Window;J)V
+ <init>(Z)V
+ clone()Landroid/view/Anim;
+ name Ljava/lang/String;
+android/view/Set class android/view/Anim
+ <init>(I)V
+ size()I
+android/view/Kind enum java/lang/Enum
+ BIG Landroid/view/Kind;+
+ values()[Landroid/view/Kind;+
+android/view/Kind$Heard interface
+ heard(Landroid/view/Anim;D)V-
+ more()Z
+android/view/Bare class java/lang/Object
+""")
+    body = """package android.view; public class Window extends Above { public static final long A = 1L << 40; double b = 2.5; float c = 3f;
         public long sum(int x) { Runnable r = () -> b++; r.run(); return A + x + (long) b; } public void flags(boolean on) {} %s }"""
-    game = tmp_path / "Game.java"
-    game.write_text("""public class Game extends android.view.Window { public static void main(String[] a) { var w = new Game();
-        w.setSustainedPerformanceMode(true); System.out.println("goes on " + (w.sum(1) - android.view.Window.A)); } }""")
-    window.write_text(body % "public void setSustainedPerformanceMode(boolean on) {}")
-    assert java("javac", "-d", "out", "Window.java", "Game.java")[0] == 0
-    full = (tmp_path / "out" / entry).read_bytes()
-    assert setup.with_method(full, name, kind, slots) == full  # a Venture that has it is left alone
+    (tmp_path / "Above.java").write_text("package android.view; public class Above { public int above() { return 5; } }")
+    (tmp_path / "Game.java").write_text("""public class Game extends android.view.Window { public static void main(String[] a) { var w = new Game();
+        w.set(1, true, null, 2.0); System.out.println(w.yes() + " " + w.n(7) + w.j() + w.f() + w.d() + w.text() + w.all() + android.view.Window.of(w, 3)
+        + " " + w.above() + " " + (w.sum(1) - A) + " " + android.view.Window.class.getDeclaredMethods().length);
+        var s = new android.view.Set(3) { public void heard(android.view.Anim a, double d) { System.out.print("heard "); } };
+        android.view.Kind.Heard h = s; h.heard(s, 1.5); w.count = 1L << 33; new android.view.Bare();
+        System.out.println(s.size() + s.above() + " " + h.more() + s.name + android.view.Kind.BIG + android.view.Kind.values() + s.clone()
+        + android.view.Window.last + w.count + (android.view.Bare.class.getSuperclass() == Object.class)); } }""")
+    # the same for javac, which has them of another make (--release: as old as the engine's own half)
+    (tmp_path / "Anim.java").write_text("""package android.view; public abstract class Anim extends Above implements Kind.Heard { public String name;
+        public Anim(boolean a) {} public Anim(Window w, long a) {} public Anim clone() { return null; } }""")
+    (tmp_path / "Set.java").write_text("package android.view; public abstract class Set extends Anim { public Set(int a) { super(true); } public int size() { return 9; } }")
+    (tmp_path / "Kind.java").write_text("package android.view; public enum Kind { BIG; public interface Heard { void heard(Anim a, double d); default boolean more() { return true; } } }")
+    (tmp_path / "Bare.java").write_text("package android.view; public class Bare {}")
+    window = tmp_path / "Window.java"
+    fields = "public long count; public static Window last = new Window(); "
+    window.write_text(body % (fields + " ".join("public %s { throw null; }" % m for m in added.values() if "sum(" not in m)))
+    assert java("javac", "--release", "11", "-d", "out", "Above.java", "Window.java", "Anim.java", "Set.java", "Kind.java", "Bare.java", "Game.java") == (0, "")
     window.write_text(body % "")
-    assert java("javac", "-d", "without", "Window.java")[0] == 0
+    assert java("javac", "--release", "11", "-d", "without", "Above.java", "Window.java")[0] == 0
     jar = tmp_path / "half.jar"
     with zipfile.ZipFile(jar, "w") as z:
-        z.write(tmp_path / "without" / entry, entry)
-    (tmp_path / "out" / entry).unlink()
+        for name in ("Window", "Above"):
+            z.write(tmp_path / "without/android/view" / (name + ".class"), "android/view/%s.class" % name)
+    shutil.rmtree(tmp_path / "out/android")
     run = ["java", "-Xverify:all", "-cp", "half.jar" + os.pathsep + "out", "Game"]
-    assert "NoSuchMethodError" in java(*run)[1]
+    assert "NoClassDefFoundError" in java(*run)[1]
     setup.complete(str(jar))
-    code, text = java(*run)
-    assert code == 0 and "goes on 4" in text, text
+    # what the class or the one above it has already is not hidden by an empty one: 5, 4, and 9 added to the 3 of javac's
+    assert java(*run) == (0, "false 000.00.0nullnull0 5 4 12\nheard 5 falsenullnullnullnullnull8589934592true\n")
+    before = jar.read_bytes()
+    setup.complete(str(jar))
+    assert jar.read_bytes() == before
+
+
+@pytest.mark.skipif(not jdk(), reason="needs a JDK, 21 or newer")
+def test_a_game_gets_the_object_of_its_opengl_context(setup, tmp_path):
+    """Godot's copy of Android's GLSurfaceView takes no null for it: VR Warmup ended there."""
+    def java(tool, *args):
+        r = subprocess.run([str(jdk() / tool), *args], cwd=tmp_path, capture_output=True, text=True, timeout=120)
+        return r.returncode, r.stdout + r.stderr
+
+    gl = "javax/microedition/khronos/opengles"
+    (tmp_path / gl).mkdir(parents=True)
+    (tmp_path / "javax/microedition/khronos/egl").mkdir()
+    (tmp_path / gl / "GL.java").write_text("package %s; public interface GL {}" % gl.replace("/", "."))
+    (tmp_path / gl / "GL10.java").write_text("package %s; public interface GL10 extends GL { int GL_ONE = 1; void glClear(int a); int glGetError(); String glGetString(int a); }" % gl.replace("/", "."))
+    (tmp_path / gl / "GL11.java").write_text("package %s; public interface GL11 extends GL10 { void glClear(int a); boolean glIsTexture(int a); }" % gl.replace("/", "."))
+    (tmp_path / "javax/microedition/khronos/egl/EGLContext.java").write_text("""package javax.microedition.khronos.egl; import javax.microedition.khronos.opengles.GL;
+        public class EGLContext { final long handle = 1L << 40; public static Object getEGL() { return "egl"; } public GL getGL() { return null; }
+        public boolean equals(Object o) { return o instanceof EGLContext && ((EGLContext) o).handle == handle; } public int hashCode() { return 7; } }""")
+    (tmp_path / "Game.java").write_text("""import javax.microedition.khronos.opengles.*; public class Game { public static void main(String[] a) {
+        var c = new javax.microedition.khronos.egl.EGLContext(); GL10 gl = (GL10) c.getGL(); if (gl == null) { System.out.println("none"); return; }
+        gl.glClear(1); System.out.println(gl.glGetError() + gl.glGetString(3) + ((GL11) gl).glIsTexture(2) + c.getEGL() + c.equals(c) + c.hashCode()); } }""")
+    assert java("javac", "--release", "11", "-d", "out", "Game.java", "%s/GL11.java" % gl) == (0, "")
+    jar = tmp_path / "half.jar"
+    with zipfile.ZipFile(jar, "w") as z:
+        for f in sorted((tmp_path / "out/javax").rglob("*.class")):
+            z.write(f, f.relative_to(tmp_path / "out").as_posix())
+    shutil.rmtree(tmp_path / "out/javax")
+    run = ["java", "-Xverify:all", "-cp", "half.jar" + os.pathsep + "out", "Game"]
+    assert java(*run) == (0, "none\n")
+    setup.with_gl(str(jar))
+    assert java(*run) == (0, "0nullfalseegltrue7\n")
+    before = jar.read_bytes()
+    setup.with_gl(str(jar))
+    assert jar.read_bytes() == before
+
+
+@pytest.mark.skipif(not jdk(), reason="needs a JDK, 21 or newer")
+def test_the_engine_takes_over_the_certificates_of_a_start(setup, tmp_path):
+    """The method that writes them has another name, by which the engine calls it (encore/trust_roots.h), and a native one stands in its place."""
+    def java(tool, *args):
+        r = subprocess.run([str(jdk() / tool), *args], cwd=tmp_path, capture_output=True, text=True, timeout=120)
+        return r.returncode, r.stdout + r.stderr
+
+    name, kind = setup.TRUST
+    (tmp_path / "RuntimeEnvironment.java").write_text("""package com.venture.runtime; public final class RuntimeEnvironment { static final long A = 1L << 40;
+        static int before(int a) { return a + 1; } public static void configure() { %s(new RuntimeEnvironment()); System.out.println("configured"); }
+        private static void %s(RuntimeEnvironment e) { try { System.out.println("written " + before(1) + (e != null) + A); } finally { before(2); } }
+        static int after() { return 3; } }""" % (name, name))
+    (tmp_path / "Game.java").write_text("""public class Game { public static void main(String[] a) throws Exception { var c = com.venture.runtime.RuntimeEnvironment.class;
+        if (a.length == 0) { com.venture.runtime.RuntimeEnvironment.configure(); return; }
+        try { com.venture.runtime.RuntimeEnvironment.configure(); } catch (UnsatisfiedLinkError e) { System.out.println("the engine's"); }
+        var m = c.getDeclaredMethod(a[0], c); m.setAccessible(true); m.invoke(null, new Object[] {null}); } }""")
+    assert java("javac", "--release", "11", "-d", "out", "RuntimeEnvironment.java", "Game.java") == (0, "")
+    jar, inside = tmp_path / "half.jar", setup.RUNTIME + ".class"
+    with zipfile.ZipFile(jar, "w") as z:
+        z.write(tmp_path / "out" / inside, inside)
+    (tmp_path / "out" / inside).unlink()
+    run = ["java", "-Xverify:all", "-cp", "half.jar" + os.pathsep + "out", "Game"]
+    assert java(*run) == (0, "written 2true1099511627776\nconfigured\n")
+    setup.with_trust(str(jar))
+    assert java(*run, setup.ONCE) == (0, "the engine's\nwritten 2false1099511627776\n")
+    before = jar.read_bytes()
+    setup.with_trust(str(jar))
+    assert jar.read_bytes() == before
+    # the engine's own half of it speaks of the same two
+    ours = (Path(ROOT) / "src/questgames/files/src/encore/trust_roots.h").read_text(encoding="utf-8")
+    assert all('"%s"' % word in ours for word in (name, kind, setup.ONCE))
+
+
+@posix
+@pytest.mark.skipif(not jdk(), reason="needs a JDK, 21 or newer")
+def test_java_has_an_archive_of_the_classes_of_a_start(setup, tmp_path):
+    """Java takes the classes of its own and of the engine's Java half from it, for those very files and as they are named there."""
+    engine, seen = Path(setup.ENGINE), tmp_path / "Half.java"
+    (engine / setup.SHARED).parent.mkdir(parents=True)
+    (engine / "java/jdk/bin").mkdir()
+    (engine / "java/jdk/bin/java").symlink_to(jdk() / "java")
+    seen.write_text("public class Half { public static void main(String[] a) { System.out.println(new java.util.concurrent.ConcurrentSkipListMap<>()); } }")
+    subprocess.run([str(jdk() / "javac"), "-d", tmp_path / "out", seen], check=True, timeout=120)
+    for name in (setup.FRAMEWORK, "venture-java-bridge.jar"):
+        with zipfile.ZipFile(engine / name, "w") as z:
+            z.write(tmp_path / "out/Half.class", "Half.class" if name == setup.FRAMEWORK else "Other.class")
+    (tmp_path / "lib" / setup.CLASSES).write_text((ENCORE / setup.CLASSES).read_text(encoding="ascii") + "Half\nnot/There\n")
+    setup.share_classes()
+    shared = engine / setup.SHARED
+    assert shared.stat().st_size > 1 << 20 and not (engine / (setup.SHARED + ".new")).exists()
+    path = os.pathsep.join(str(engine / name) for name in (setup.FRAMEWORK, "venture-java-bridge.jar"))
+
+    def start():
+        r = subprocess.run([str(jdk() / "java"), "-XX:+UseSerialGC", "-XX:SharedArchiveFile=%s" % shared, "-Xlog:class+load", "-cp", path, "Half"], capture_output=True, text=True, timeout=60)
+        assert r.returncode == 0 and "{}" in r.stdout
+        return re.search(r" Half source: (.*)", r.stdout)[1]
+
+    assert "shared objects file" in start()
+    with zipfile.ZipFile(engine / setup.FRAMEWORK, "a") as z:  # another Java half
+        z.writestr("more", "x")
+    assert "shared objects file" not in start()
 
 
 @posix
@@ -250,6 +417,9 @@ class Steam:
             if "remove" in self.missing:
                 return {"missing": True}
             self.library.pop(op["remove"], None)
+        elif "strays" in op:
+            for n in [n for n, (name, _) in self.library.items() if name == 'encore"' and n not in op["strays"]]:
+                del self.library[n]
         elif "art" in op:
             self.art.append((op["id"], op["type"]))
         elif "icon" in op:
@@ -341,6 +511,47 @@ def test_an_entry_that_steam_did_not_keep_is_not_noted(setup):
     assert list(setup.follow({"app": {"name": "Encore"}}, state, lambda **op: answers.pop(0), None)) == [] and state == {}
     list(setup.follow({"app": {"name": "Encore"}}, state, lambda **op: answers.pop(0), None))
     assert state == {"app": 7}
+
+
+def steams_page(setup, late, ops, first=()):
+    """What JS above does in Steam's page, in node: a Steam that has the entries `late` ms after it was asked. (answers, entries left)"""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("no node")
+    script = """
+// a clock of its own: the next timer runs as soon as nothing else has anything to do, however slow this PC is
+let now = 0; const timers = []; globalThis.setTimeout = (f, ms) => { timers.push([now + ms, timers.length, f]); };
+const turn = () => { timers.sort((a, b) => a[0] - b[0] || a[1] - b[1]); const t = timers.shift(); if (t) { now = t[0]; t[2](); setImmediate(turn); } };
+const list = new Map(%s.map((a) => [a.appid, a])); let n = 100;
+globalThis.window = globalThis; globalThis.appStore = {get allApps() { return [...list.values()]; }, GetAppOverviewByAppID: (id) => list.get(id) || null};
+const set = (k) => async (id, v) => { if (list.has(id)) list.get(id)[k] = v; };
+globalThis.SteamClient = {Apps: {
+  AddShortcut: async () => { const id = ++n; setTimeout(() => list.set(id, {appid: id, display_name: 'encore"'}), %d); return id; },
+  RemoveShortcut: async (id) => { list.delete(id); },
+  SetShortcutName: set("display_name"), SetShortcutExe: set("exe"), SetShortcutStartDir: set("dir"), SetAppLaunchOptions: set("args")}};
+(async () => { const said = []; for (const op of %s) said.push(await eval(%s.replace("%%s", () => JSON.stringify(op))));
+  console.log(JSON.stringify([said, [...list.values()].map((a) => a.display_name)])); })();
+setImmediate(turn);
+""" % (json.dumps(list(first)), late, json.dumps(ops), json.dumps(setup.JS))
+    r = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_a_busy_steam_gets_one_entry_with_its_name(setup):
+    """Worn, 2026-12-27: two Encore in the library, one of them named after the program's path. Steam had made it after we gave it up."""
+    add = {"name": "Encore", "exe": '"/usr/local/bin/encore"', "dir": "/", "args": ""}
+    for late in (0, 3000, 15000):
+        said, names = steams_page(setup, late, [add])
+        assert said == [{"id": 101}] and names == ["Encore"], late
+    assert steams_page(setup, 60000, [add])[0] == [{"lost": True}]
+
+
+def test_an_entry_that_came_too_late_goes(setup):
+    first = [{"appid": 1, "display_name": "Encore"}, {"appid": 2, "display_name": 'encore"'}, {"appid": 3, "display_name": "Half-Life"},
+             {"appid": 4, "display_name": 'encore"'}]
+    said, names = steams_page(setup, 0, [{"strays": [1, 4]}], first)
+    assert said == [{"ok": True, "removed": 1}] and names == ["Encore", "Half-Life", 'encore"']  # 4 is noted: ours, and in use
 
 
 def account(setup, monkeypatch, tmp_path, signed_in=True, shortcuts=True):
@@ -740,7 +951,7 @@ def test_a_hand_without_its_controller_is_a_free_hand(build_native):
           using A = std::array<bool, 3>;
           encore::FreeHands h;
           int asked = 0;
-          auto says = [&](A a) { return [&asked, a] { ++asked; return a; }; };
+          auto says = [&](A a) { return [&asked, a](std::array<bool, 2>) { ++asked; return a; }; };
           std::int64_t t = 1'000'000'000;
           assert(!h.update(t, true, says({true, false, false})) && asked == 1);
           assert(!h.update(t + 1'000'000, true, says({true, true, true})) && asked == 1);
@@ -753,8 +964,100 @@ def test_a_hand_without_its_controller_is_a_free_hand(build_native):
           assert(h.update(t += encore::kFreeHandsEvery, true, says({true, true, true})) && h.free[1]);
           asked = 0;
           assert(h.update(t += encore::kFreeHandsEvery, false, says({true, true, true})) && !h.free[1] && !asked);
+          // who is asked knows what each hand was: one out of sight stays that (xr/openvr_devices.cpp)
+          auto unseen = [](std::array<bool, 2> was) { return A{true, was[0], was[1]}; };
+          assert(h.update(t += encore::kFreeHandsEvery, true, says({true, true, false})));
+          assert(!h.update(t += encore::kFreeHandsEvery, true, unseen) && h.free[0] && !h.free[1]);
+          assert(!h.held(0) && h.held(1));
+          assert(!encore::FreeHands{}.held(0) && !encore::FreeHands{}.held(1));  // nobody to ask: as before
         }""", flags=["-I" + str(GAMES / "files/src")])
     subprocess.run([exe], check=True, timeout=10)
+
+
+def test_a_game_that_requires_hands_still_has_its_controllers():
+    """Worn, 2026-12-27, Hand Physics Lab: it requires hand tracking and plays with controllers too. It was given the hands that SteamVR makes from held
+    controllers, and goes over to controllers only when no hand is tracked: never."""
+    patch = (GAMES / "patches/46-hands-or-controllers.patch").read_text(encoding="utf-8")
+    assert "\n+  const bool hands_only = !native.next && requested_sources.empty() && hand_tracking_required() && !controls::plays_with_controllers();\n" in patch
+    assert "\n+      out[std::size_t(hand) + 1] = before[std::size_t(hand)];\n" in patch
+
+
+def test_a_held_controller_is_not_taken_away_for_a_hand():
+    """Worn, 2026-12-27, Phantom: Covert Ops (VrApi): the click it asks for never came. The finger's move made SteamVR give a hand, which replaced the
+    controller in the list of devices at that very moment (#217)."""
+    patch = (GAMES / "patches/48-held-is-no-hand.patch").read_text(encoding="utf-8")
+    assert "\n+  if (state().input.free_hands.held(hand) && !state().input.hands_required) return XR_SUCCESS;\n" in patch
+    assert "\n+  if (r == XR_SUCCESS && state().input.hands_supported)\n" in patch
+
+
+def test_a_hand_out_of_sight_is_no_controller():
+    """In the hands' mode the device of a lost hand keeps no render model, by which a game is told that the hand holds nothing (encore/free_hands.h)."""
+    text = (Path(ROOT) / "src/steamvr-quest1/controllers_update.cpp").read_text(encoding="utf-8")
+    away = text[text.index("// hands mode, this hand not the device"):]
+    assert "d->SetHandModel(!frozen);" in away[:away.index("d->Publish(p);")]
+
+
+def test_the_wrist_points_at_the_knuckles(build_native):
+    """encore/wrist.h: a made-up hand, lying any way in space, with a wrist turned as SteamVR's is: it comes back as a Quest has it, for both hands."""
+    exe = build_native('#include "encore/wrist.h"\n#include <cassert>\n#include <cstdint>\n' + r"""
+        struct V { float x, y, z; }; struct Q { float x, y, z, w; };
+        struct Joint { std::uint64_t locationFlags; struct { Q orientation; V position; } pose; float radius; };
+        V turn(Q q, V v) {
+          const V c{q.y * v.z - q.z * v.y, q.z * v.x - q.x * v.z, q.x * v.y - q.y * v.x};
+          const V d{q.y * c.z - q.z * c.y, q.z * c.x - q.x * c.z, q.x * c.y - q.y * c.x};
+          return {v.x + 2 * (q.w * c.x + d.x), v.y + 2 * (q.w * c.y + d.y), v.z + 2 * (q.w * c.z + d.z)};
+        }
+        float dot(V a, V b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+        int main() {
+          const Q ways[]{{0, 0, 0, 1}, {1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {.5f, .5f, .5f, .5f}, {-.3f, .1f, .9f, .3f}, {.7f, -.7f, .1f, .1f}};
+          for (Q way : ways) for (bool left : {true, false}) {
+            const float n = std::sqrt(way.x * way.x + way.y * way.y + way.z * way.z + way.w * way.w);
+            way = {way.x / n, way.y / n, way.z / n, way.w / n};
+            const float thumb = left ? 1 : -1;
+            Joint j[26]{};
+            const auto put = [&](int i, V v) { v = turn(way, v); j[i].pose.position = {v.x + .4f, v.y + 1.2f, v.z - .3f}; j[i].locationFlags = 2; };
+            put(1, {0, 0, 0}); put(7, {thumb * .025f, .002f, -.092f}); put(12, {0, 0, -.095f}); put(17, {thumb * -.02f, .001f, -.088f});
+            j[1].pose.orientation = {.3f, .3f, .3f, .85f};
+            encore::straighten_wrist(left, j, 2);
+            const Q q = j[1].pose.orientation;
+            assert(std::fabs(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w - 1) < 1e-4f);
+            assert(dot(turn(q, {0, 0, -1}), turn(way, {0, 0, -1})) > .9999f);  // to the middle finger
+            assert(dot(turn(q, {0, 1, 0}), turn(way, {0, 1, 0})) > .999f);     // out of the back of the hand, for both hands
+            const Q before = j[1].pose.orientation;
+            j[1].pose.orientation = {0, 0, 0, 1}; j[17].locationFlags = 0;     // a knuckle out of sight: as it was
+            encore::straighten_wrist(left, j, 2);
+            assert(j[1].pose.orientation.w == 1); (void)before;
+          }
+          assert(!encore::wrist_turn(true, {0, 0, 0}, {0, 0, -.1f}, {0, 0, -.1f}, {0, 0, -.09f}));  // on a line
+        }""", flags=["-I" + str(GAMES / "files/src")])
+    subprocess.run([exe], check=True, timeout=10)
+    patch = (GAMES / "patches/47-wrist.patch").read_text(encoding="utf-8")
+    assert patch.count("encore::straighten_wrist(") == 2  # OpenXR's games and VrApi's
+
+
+def test_a_held_controller_is_touched_from_the_start(build_native):
+    """encore/first_touch.h (#218): a touch now and then until the first real one, none after it, and again once the hand took its controller back."""
+    exe = build_native('#include "encore/first_touch.h"\n#include <cassert>\n' + r"""
+        int main() {
+          encore::FirstTouch f;
+          std::int64_t t = 5'000'000'000;
+          assert(!f.update(t, 0, false, false).touch);  // a free hand touches nothing
+          assert(f.update(t, 1, true, false).touch && !f.update(t, 0, false, false).touch);
+          assert(!f.update(t + encore::kTouchFor, 1, true, false).touch);
+          assert(f.update(t + encore::kTouchEvery, 1, true, false).touch);  // a game that was still loading hears the next
+          const auto real = f.update(t + 7'000'000'000, 1, true, true);
+          assert(!real.touch && real.first && real.after == 7'000'000'000);
+          for (int i = 0; i < 100; ++i) {
+            const auto s = f.update(t + 7'000'000'000 + i * 100'000'000LL, 1, true, i % 2);
+            assert(!s.touch && !s.first);  // from then on the game has what the controller says
+          }
+          assert(!f.update(t + 20'000'000'000, 1, false, false).touch);
+          assert(f.update(t + 21'000'000'000, 1, true, false).touch);
+        }""", flags=["-I" + str(GAMES / "files/src")])
+    subprocess.run([exe], check=True, timeout=10)
+    patch = (GAMES / "patches/45-first-touch.patch").read_text(encoding="utf-8")
+    added = [l[1:].strip() for l in patch.splitlines() if l.startswith("+")]
+    assert "touch_first();" in added and "!L.free_hands.free" in patch
 
 
 def test_the_hand_given_to_games_is_as_large_as_a_hand(build_native):
@@ -774,6 +1077,65 @@ def test_the_hand_given_to_games_is_as_large_as_a_hand(build_native):
     patch = (GAMES / "patches/35-free-hands.patch").read_text(encoding="utf-8")
     added = "\n".join(l[1:] for l in patch.splitlines() if l.startswith("+"))
     assert "follow_free_hands();" in added and "encore::kKnuckles" in added
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux's mmap")
+def test_a_file_that_a_game_maps_is_not_copied(build_native, tmp_path):
+    """encore/file_pages.h: the file's own pages up to its last one, a write that stays the game's, a range that is empty again after it, and of a library
+    only the pieces that are still the file's."""
+    exe = build_native('#include "encore/file_pages.h"\n#include <cassert>\n#include <cstdio>\n#include <fcntl.h>\n#include <string>\n' + r"""
+        std::size_t copied(void* p, std::size_t n) {  // kB of plain memory in the mapping that begins at p
+          std::FILE* f = std::fopen("/proc/self/smaps", "r");
+          char line[512];
+          unsigned long a, b, kb = 0;
+          bool here = false;
+          while (std::fgets(line, sizeof line, f)) {
+            if (std::sscanf(line, "%lx-%lx ", &a, &b) == 2) here = a >= (unsigned long)p && b <= (unsigned long)p + n;
+            else if (here && std::sscanf(line, "Anonymous: %lu", &a) == 1) kb += a;
+          }
+          std::fclose(f);
+          return kb;
+        }
+        int main(int, char** v) {
+          using namespace encore;
+          const std::uint64_t size = 40 * kPiece, tail = 100;
+          std::string text(size + tail, 0);
+          for (std::size_t i = 0; i < text.size(); ++i) text[i] = char(i * 7 + i / 4096);
+          int fd = open(v[1], O_RDWR | O_CREAT, 0600);
+          assert(write(fd, text.data(), text.size()) == ssize_t(text.size()));
+          const std::uint64_t range = size + 4 * kPage;
+          char* at = static_cast<char*>(mmap(nullptr, range, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
+
+          // up to the end of its last page, zeros after its end; what is past that is not touched
+          assert(place_file(at, range, fd, 0) == size + kPage);
+          assert(!std::memcmp(at, text.data(), text.size()) && at[text.size()] == 0 && copied(at, range) == 0);
+          assert(place_file(at, kPage, fd, size + kPage) == 0 && place_file(at + size + kPage, kPage, fd, 1ull << 30) == 0);
+          // a write is the game's own, and the file's own again after it is given back
+          assert(!mprotect(at, kPage, PROT_READ | PROT_WRITE));
+          at[1] ^= 1;
+          char c;
+          assert(pread(fd, &c, 1, 1) == 1 && c == text[1] && at[1] != text[1] && copied(at, range) == kPage / 1024);
+          assert(!madvise(at, kPage, MADV_DONTNEED) && at[1] == text[1]);
+          // the next mapping there finds zeros
+          assert(unplace(at, range) && !mprotect(at, range, PROT_READ | PROT_WRITE) && at[0] == 0 && at[size] == 0);
+
+          // a library: read in, two of its pieces changed by the relocation
+          std::memcpy(at, text.data(), size);
+          at[3 * kPiece + 5] ^= 1, at[39 * kPiece] ^= 1;
+          const std::string loaded(at, size);
+          std::string runs;
+          same_runs(at, size, fd, 0, [&](std::uint64_t from, std::uint64_t n) {
+            runs += std::to_string(from / kPiece) + "+" + std::to_string(n / kPiece) + " ";
+            assert(place_file(at + from, n, fd, from) == n);
+          });
+          assert(runs == "0+3 4+35 " && !std::memcmp(at, loaded.data(), size) && copied(at, range) <= 2 * kPiece / 1024 + 4 * kPage / 1024);
+          // at another place of the file nothing is the same
+          same_runs(at, size - kPiece, fd, kPiece, [&](std::uint64_t, std::uint64_t) { assert(false); });
+        }""", flags=["-I" + str(GAMES / "files/src")])
+    subprocess.run([exe, str(tmp_path / "file")], check=True, timeout=20)
+    patch = (GAMES / "patches/44-files-in-place.patch").read_text(encoding="utf-8")
+    added = "\n".join(l[1:] for l in patch.splitlines() if l.startswith("+"))
+    assert "encore::same_runs(" in added and "platform::unplace(r.start, r.size)" in added and "!(prot & kProtExec) && (placed" in added
 
 
 def test_a_click_of_the_thumbstick_sets_both_of_vrapis_bits(build_native):
@@ -1214,7 +1576,7 @@ def test_an_uninstalled_game_leaves_no_folder_and_no_log(build_native, tmp_path)
     data = tmp_path / "data"
     for folder in ("games/org.a.b", "games/org.a.b.c/1", "cache/org.a.b", "logs", "accounts/x/org.a.b"):
         (data / folder).mkdir(parents=True)
-    logs = ["org.a.b.log", "org.a.b.prev.log", "org.a.b.out", "org.a.b.prev.out", "org.a.b.c.log", "encore.log"]
+    logs = ["org.a.b.log", "org.a.b.prev.log", "org.a.b.out", "org.a.b.prev.out", "org.a.b.prepare.log", "org.a.b.c.log", "encore.log"]
     for name in logs:
         (data / "logs" / name).write_text("x")
     subprocess.run([exe, data, data / "games", "org.a.b"], check=True)
@@ -1223,6 +1585,117 @@ def test_an_uninstalled_game_leaves_no_folder_and_no_log(build_native, tmp_path)
     assert (data / "accounts/x/org.a.b").is_dir()  # the saves
     subprocess.run([exe, data, data / "games", "org.a.b.c"], check=True)
     assert (data / "games/org.a.b.c/1").is_dir()  # not empty: a version that could not be removed is still listed
+
+
+@pytest.mark.skipif(os.name == "nt", reason="process groups")
+def test_an_installation_does_what_the_first_start_would(build_native, tmp_path):
+    """2026-12-27: YouTube VR's first start converted its Java code for minutes with nothing to see. The engine's own words for that work alone,
+    and not beside another game."""
+    exe = build_native('#include "encore/prepare.h"\n#include <cstdio>\n' + r"""
+    int main(int, char** v) {
+        std::printf("%d%d\n", encore::may_prepare("7", v[1], v[1]), encore::may_prepare("7", nullptr));
+        for (const auto& w : encore::prepare_words("/g/org.a.b/7", "org.a.b", v[2], "/d", 5)) std::puts(w.c_str());
+    }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])
+
+    def run(account=""):
+        return subprocess.run([exe, str(tmp_path), account], check=True, capture_output=True, text=True, timeout=10).stdout.splitlines()
+
+    assert run() == ["11", "--prepare", "--game", "/g/org.a.b/7", "--package", "org.a.b", "--parent-pid", "5", "--log", "/d/logs/org.a.b.prepare.log"]
+    assert run("me")[-2:] == ["--account", "me"]
+    (tmp_path / "encore-game").write_text("42\n")
+    assert run()[0] == "11"  # it was killed, and left its file
+    (tmp_path / "42").mkdir()
+    for words, may in ((["/e/encore-cli", "play", "8"], "0"), (["/e/encore-cli", "play", "8", "--log-level", "2"], "0"),
+                       (["/e/encore-cli", "play", "7"], "1"), (["/usr/bin/other", "play", "8"], "1"), (["x"], "1"), ([], "1")):
+        (tmp_path / "42/cmdline").write_bytes(b"".join(w.encode() + b"\0" for w in words))
+        assert run()[0] == may + "1", words
+    cli = (GAMES / "files/src/encore/cli.cpp").read_text(encoding="utf-8")
+    for done in ("int install(", "int add("):  # the store's games and those the user brought, once told that they are there
+        body = cli[cli.index(done):]
+        assert body.index('say({{"ok", true}') < body.index('spawn_alone(paths::executable().string(), {"prepare", ') < body.index("\n}\n")
+
+
+def test_a_ring_s_slots_share_one_chain_of_steamvr_s(build_native):
+    exe = build_native('#include "encore/places.h"\n#include <cassert>\n#include <cstdio>\n' + r"""
+    int main() {
+        int left, right;
+        for (int slot : {0, 1, 2}) {  // three frames, each with the slot that the game drew last, for both eyes and in two layers
+            encore::Places frame;
+            assert(frame.of(&left, slot) == 0 && frame.of(&left, slot) == 0 && frame.of(&right, slot) == 0);
+        }
+        encore::Places frame;  // two pictures of one ring in one frame: each needs a chain
+        assert(frame.of(&left, 2) == 0 && frame.of(&left, 0) == 1 && frame.of(&left, 2) == 0 && frame.of(&left, 1) == 2 && frame.of(&right, 1) == 0);
+        std::puts("ok");
+    }""", lang="c++", flags=["-std=c++20", "-UNDEBUG", "-I" + str(GAMES / "files/src")])
+    assert subprocess.run([exe], capture_output=True, text=True, timeout=10).stdout == "ok\n"
+    patch = (GAMES / "patches/39-pictures-once.patch").read_text(encoding="utf-8")
+    assert patch.count("+    const auto chain = ring.host_chain(places.of(&ring, slot), ") == 2
+
+
+def test_a_game_s_queue_is_left_before_its_frame_ends():
+    """Gorilla Tag stood still for good at its first slow frame (2026-12-27): End waited for a thread that needed the queue's lock."""
+    patch = (GAMES / "patches/40-queue-before-end.patch").read_text(encoding="utf-8")
+    assert "+  images.leave_queue();\n   r = session().end(&end, " in patch
+    assert "+    if (guest_queue_.owns_lock()) guest_queue_.unlock();" in patch
+
+
+def test_an_app_that_may_not_know_who_plays_gets_user_0():
+    """The Z-Race demo quit on an error where the headset's own system says yes, 0 and no name (2026-12-27). Whether the account owns it is asked apart."""
+    patch = (GAMES / "patches/41-no-user-id.patch").read_text(encoding="utf-8")
+    assert '+        if (id != "0" && !valid_id(id)) {' in patch
+    assert "-  if (!r.error && !r.user.id) r.error = failure(ErrorCode::invalid_response);" in patch
+    assert "entitle" not in "".join(line for line in patch.splitlines() if line[:1] in "+-")
+
+
+def test_a_sky_that_its_matrix_mirrors_is_upright():
+    """V-Speedway's stood upside down, with its "LOADING" (2026-12-27). Venture turned a cylinder back already."""
+    patch = (GAMES / "patches/42-sky-upright.patch").read_text(encoding="utf-8")
+    assert "unmirrored_cylinder(src.tan_angles), head, venture::xr::LayerShape::far_sphere" in patch
+
+
+@pytest.mark.skipif(os.name == "nt", reason="process groups")
+def test_a_preparation_that_gives_way_leaves_nothing_running(build_native):
+    """The converter is a child of the engine's child: it went on alone (2026-12-27)."""
+    exe = build_native('#include "encore/prepare.h"\n#include <sys/wait.h>\n#include <cassert>\n#include <cstdio>\n' + r"""
+    int main() {
+        int pipes[2];
+        assert(!pipe(pipes));
+        encore::end_the_others();  // no group of its own (a shell's): nobody is touched
+        const pid_t cli = fork();
+        if (!cli) {
+            setsid();
+            if (!fork()) {
+                const pid_t converter = fork();
+                if (!converter) { pause(); _exit(0); }
+                assert(write(pipes[1], &converter, sizeof converter) == sizeof converter);
+                pause();
+            }
+            usleep(200000);
+            encore::end_the_others();
+            _exit(7);
+        }
+        pid_t converter = 0;
+        assert(read(pipes[0], &converter, sizeof converter) == sizeof converter);
+        int status = 0;
+        assert(waitpid(cli, &status, 0) == cli && WIFEXITED(status) && WEXITSTATUS(status) == 7);  // itself goes on
+        close(pipes[1]);
+        char c;
+        assert(read(pipes[0], &c, 1) == 0);  // nobody holds the other end any more
+        std::puts("ok");
+    }""", lang="c++", flags=["-std=c++20", "-UNDEBUG", "-I" + str(GAMES / "files/src")])
+    assert subprocess.run([exe], capture_output=True, text=True, timeout=10, start_new_session=True).stdout == "ok\n"
+
+
+def test_the_converter_of_a_games_java_may_take_less_memory(setup, tmp_path):
+    release, linked = tmp_path / "release.class", tmp_path / "linked.class"
+    text = lambda t: b"\x01" + bytes([0, len(t)]) + t  # noqa: E731 (a text in a class file)
+    release.write_bytes(b"\xca\xfe\xba\xbe" + text(b"java") + text(b"-Xmx2g") + text(b"-cp"))
+    os.link(release, linked)
+    setup.lighten(str(linked))
+    assert linked.read_bytes() == b"\xca\xfe\xba\xbe" + text(b"java") + text(b"-Xmx640m") + text(b"-cp")
+    assert b"-Xmx2g" in release.read_bytes()  # the release's own file stays as it came
+    setup.lighten(str(linked))  # nothing to change: as it is
+    assert linked.read_bytes().count(b"-Xmx640m") == 1
 
 
 def test_encore_cli_and_the_setup_give_a_game_the_same_key(build_native, setup):
@@ -1328,9 +1801,16 @@ typedef uint64_t VROverlayHandle_t;
 static const VROverlayHandle_t k_ulOverlayHandleInvalid = 0;
 static const uint32_t k_unVROverlayMaxNameLength = 128;
 inline void said(const std::string &s) { FILE *f = fopen(getenv("LOG"), "a"); fprintf(f, "%s\n", s.c_str()); fclose(f); }
+inline bool pressed(const char *what) {
+    char line[64] = "";
+    if (FILE *f = fopen(getenv("PRESS"), "r")) { (void)!fgets(line, sizeof line, f); fclose(f); }
+    return std::string(line).find(what) != std::string::npos;
+}
+// AWAKE: it is there from the start, else once it is simulated
+inline bool controller() { static bool there = getenv("AWAKE") != nullptr; return there = there || pressed("connected"); }
 struct IVROverlay {
-    // open until the button was pressed (the file of presses is there)
-    bool IsDashboardVisible() { return getenv("OPEN") && access(getenv("PRESS"), F_OK); }
+    // open until the button was pressed, by a controller that SteamVR has
+    bool IsDashboardVisible() { return getenv("OPEN") && !(pressed("system") && controller()); }
     void ShowDashboard(const char *) { said("show"); }
     EVROverlayError FindOverlay(const char *, VROverlayHandle_t *) { return VROverlayError_UnknownOverlay; }
     bool GetOverlayName(VROverlayHandle_t, char *, uint32_t) { return false; }
@@ -1356,7 +1836,14 @@ struct IVRApplications {
 };
 enum EVREventType { VREvent_Quit = 700 };
 struct VREvent_t { uint32_t eventType; };
-struct IVRSystem { bool PollNextEvent(VREvent_t *e, uint32_t) { e->eventType = VREvent_Quit; return getenv("QUIT") != nullptr; } };
+typedef uint32_t TrackedDeviceIndex_t;
+static const TrackedDeviceIndex_t k_unTrackedDeviceIndexInvalid = 0xffffffff;
+enum ETrackedControllerRole { TrackedControllerRole_RightHand = 2 };
+struct IVRSystem {
+    bool PollNextEvent(VREvent_t *e, uint32_t) { e->eventType = VREvent_Quit; return getenv("QUIT") != nullptr; }
+    TrackedDeviceIndex_t GetTrackedDeviceIndexForControllerRole(ETrackedControllerRole) { return controller() ? 1 : k_unTrackedDeviceIndexInvalid; }
+    bool IsTrackedDeviceConnected(TrackedDeviceIndex_t i) { return i == 1 && controller(); }
+};
 inline IVRSystem *VRSystem() { static IVRSystem s; return &s; }
 enum EVRSettingsError { VRSettingsError_None };
 struct IVRSettings {
@@ -1387,7 +1874,9 @@ def test_vrdash_presses_the_button_only_on_an_open_dashboard_and_names_a_game(bu
         return r.returncode, log.read_text().splitlines()
 
     assert run("close")[0] == 0 and not press.exists()  # closed: the button would open it
-    assert run("close", OPEN="1")[0] == 0 and press.read_text() == "right connected 2\nright system 1 0.2\n"
+    assert run("close", OPEN="1", AWAKE="1")[0] == 0 and press.read_text() == "right system 1 0.2\n"
+    press.unlink()  # no controller awake: it comes first, and is heard then (2026-12-27)
+    assert run("close", OPEN="1")[0] == 0 and press.read_text() == "right system 1 0.2\n"
     manifest = tmp_path / "m.vrmanifest"
     manifest.write_text('{"applications": [{"app_key": "steam.app.7"}]}')
     assert run("identify", "42", "steam.app.7", str(manifest)) == (0, ["remove %s" % manifest, "add %s" % manifest, "identify 42 steam.app.7"])
@@ -1451,6 +1940,62 @@ def test_the_files_that_can_be_installed(setup, tmp_path):
     assert [f["name"] for f in found] == ["a.apk", "Downloads/Port/port.ZIP", "Downloads/old.apk", "stick/s.apk"]
     assert found[0] == {"path": str(home / "a.apk"), "name": "a.apk", "size": 3}
     assert len(setup.files([(str(home), 2)], most=2)) == 2
+
+
+@posix
+def test_unity_registers_ovrplugin_without_a_device_on_a_loading_thread(build_native):
+    """encore/unity_plugin.h: Eleven Table Tennis ended there (#284). Everybody else, and every other library, gets what it asks for."""
+    exe = build_native('#include "encore/unity_plugin.h"\n#include <cassert>\n#include <thread>\n' + r"""
+    int main() {
+        const auto skipped = [](std::string_view symbol, std::string_view library, std::string_view asker, const char* thread) {
+            bool out = false;
+            std::thread([&] { prctl(PR_SET_NAME, thread); out = encore::registered_without_a_device(symbol, library, asker, encore::ThreadName()); }).join();
+            return out;
+        };
+        assert(skipped("UnityPluginLoad", "libOVRPlugin.so", "libunity.so", "Loading.Preload"));
+        assert(!skipped("UnityPluginLoad", "libOVRPlugin.so", "libunity.so", "UnityMain"));
+        assert(!skipped("UnityPluginLoad", "libOculusXRPlugin.so", "libunity.so", "Loading.Preload"));
+        assert(!skipped("ovrp_GetVersion", "libOVRPlugin.so", "libunity.so", "Loading.Preload"));
+        assert(!skipped("UnityPluginLoad", "libOVRPlugin.so", "libOculusXRPlugin.so", "Loading.Preload"));
+    }""", flags=("-std=c++20", "-I" + str(GAMES / "files/src"), "-lpthread"))
+    subprocess.run([exe], check=True)
+    patch = (GAMES / "patches/49-unity-plugin-load.patch").read_text(encoding="utf-8")
+    assert "+      asker && encore::registered_without_a_device(name, l->soname(), asker->soname(), encore::ThreadName())) {" in patch
+
+
+@posix
+def test_the_copies_for_steamvr_have_the_ring_before_the_games(build_native):
+    """encore/copy_ring.h: only the contexts made for the copies, only as the driver's library asks for them; a kgsl that says no is asked as before."""
+    exe = build_native('#include "encore/copy_ring.h"\n#include <cassert>\n#include <cstdarg>\n' + r"""
+    static int refuse, asked; static std::uint32_t last;
+    extern "C" int ioctl(int, unsigned long request, ...) noexcept {
+        va_list v; va_start(v, request); auto* c = va_arg(v, encore::copy_ring::KgslContext*); va_end(v);
+        ++asked; last = c->flags;
+        if (refuse && c->flags != 0x45080d2) { errno = EINVAL; return -1; }
+        return 0;
+    }
+    int main() {
+        using namespace encore::copy_ring;
+        const int make = int(_IOWR(kKgsl, kNewContext, KgslContext)), other = int(_IOWR(kKgsl, 0x14, KgslContext));
+        auto* call = reinterpret_cast<int (*)(int, int, void*)>(symbol("ioctl", "/system/vendor/lib64/libgsl.so"));
+        assert(call && !symbol("ioctl", "/system/lib64/libc.so") && !symbol("open", "/system/vendor/lib64/libgsl.so") && !symbol(nullptr, nullptr));
+        KgslContext c{0x45080d2, 0};
+        assert(!call(3, make, &c) && c.flags == 0x45080d2);  // the game's own
+        {
+            const Making copies;
+            assert(!call(3, other, &c) && c.flags == 0x45080d2);
+            assert(!call(3, make, &c) && c.flags == 0x45040d2);
+            c.flags = 0x45080d2; refuse = 1; asked = 0;
+            assert(!call(3, make, &c) && asked == 2 && last == 0x45080d2 && c.flags == 0x45080d2);
+        }
+        refuse = 0;
+        assert(!call(3, make, &c) && c.flags == 0x45080d2);
+    }""", flags=("-std=c++20", "-I" + str(GAMES / "files/src"), "-I" + str(GAMES / "test")))
+    subprocess.run([exe], check=True)
+    code = (GAMES / "files/src/runtime/gfx/native_gles.cpp").read_text(encoding="utf-8")
+    # libgsl is linked once, as the driver comes: later is too late
+    assert code.index("hook(encore::copy_ring::symbol)") < code.index('"libEGL_adreno.so"}, std::pair')
+    assert re.search(r"const encore::copy_ring::Making copies;\s+if \(!create_device_for_native_gles", code)
 
 
 @posix
@@ -1776,3 +2321,10 @@ def test_the_engine_counts_a_games_pictures_for_its_report(build_native):
       assert(perf.input == 2);
     }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])
     subprocess.run([exe], check=True, timeout=30)
+
+
+def test_one_process_at_a_time_unpacks_a_game():
+    """A game started right after its installation ended with "rename: No such file": the engine that prepares it and the one that starts it unpacked
+    the same library to the same file (Mission: ISS, 2026-12-28)."""
+    patch = (Path(ROOT) / "src/questgames/patches/52-one-unpacks.patch").read_text(encoding="utf-8")
+    assert '+  FileLock turn(config.native_lib_dir.parent_path() / (config.abi + ".lock"));' in patch

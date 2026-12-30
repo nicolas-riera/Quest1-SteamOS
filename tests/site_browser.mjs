@@ -51,7 +51,13 @@ try {
         for (const img of document.querySelectorAll('img')) {
           if (img.closest('.wall, .people')) continue;
           img.loading = 'eager';
-          try { await img.decode(); } catch (e) {}
+          // (decode() gives up when the page changes the picture meanwhile, for the language's own; a busy PC takes its time too)
+          // (the size is known from the file's first bytes: only a decode() that ends well says that all of it is there, 2026-12-28)
+          for (let i = 0, whole = false; i < 50 && !whole; i++) {
+            try { await img.decode(); whole = img.naturalWidth > 0; } catch (e) { await new Promise((r) => setTimeout(r, 100)); }
+            // (a browser never asks again for a picture whose answer broke off, once in a while on a busy PC; one that is not there fails again)
+            if (!whole && i % 15 === 14 && img.complete && !img.naturalWidth) img.src = img.src;
+          }
           if (!img.naturalWidth) bad.push('picture ' + img.getAttribute('src'));
         }
         // the app shows its covers behind an installation (and a backup) only: elsewhere the margins are its plain
@@ -62,6 +68,9 @@ try {
           canvas.width = img.naturalWidth;
           canvas.height = img.naturalHeight;
           const draw = canvas.getContext('2d');
+          for (let i = 0; i < 50; i++) {  // the page may have taken another picture for it since
+            try { await img.decode(); break; } catch (e) { await new Promise((r) => setTimeout(r, 100)); }
+          }
           draw.drawImage(img, 0, 0);
           for (const [x, y] of [[0.008, 0.3], [0.008, 0.6], [0.008, 0.97]]) {
             const [r, g, b] = draw.getImageData(x * canvas.width, y * canvas.height, 1, 1).data;

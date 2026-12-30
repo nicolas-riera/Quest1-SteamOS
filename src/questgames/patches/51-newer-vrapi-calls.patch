@@ -1,0 +1,128 @@
+The VrApi calls of 2020's games for 32-bit ones too: Venture has those of 1.21 there, and one that asks for more was ended.
+
+diff --git a/src/runtime/core/a32_a64_only.inc b/src/runtime/core/a32_a64_only.inc
+--- a/src/runtime/core/a32_a64_only.inc
++++ b/src/runtime/core/a32_a64_only.inc
+@@ -178,22 +178,6 @@
+ {"libstdc++.so", "_ZnwmRKSt9nothrow_t", "LP64 size_t mangling (unsigned long); ARM32 exports the unsigned int (j) form."},
+ {"libstdc++.so", "_ZnwmSt11align_val_t", "LP64 size_t mangling (unsigned long); ARM32 exports the unsigned int (j) form."},
+ {"libstdc++.so", "_ZnwmSt11align_val_tRKSt9nothrow_t", "LP64 size_t mangling (unsigned long); ARM32 exports the unsigned int (j) form."},
+-{"libvrapi.so", "_Z17vrapi_GetHandMeshP9ovrMobile14ovrHandedness_P18ovrHandMeshHeader_", "VrApi export is outside the audited 1.21 A32 descriptor inventory."},
+-{"libvrapi.so", "_Z17vrapi_GetHandPoseP9ovrMobilejdP18ovrHandPoseHeader_", "VrApi export is outside the audited 1.21 A32 descriptor inventory."},
+-{"libvrapi.so", "_Z21vrapi_GetHandSkeletonP9ovrMobile14ovrHandedness_P22ovrHandSkeletonHeader_", "VrApi export is outside the audited 1.21 A32 descriptor inventory."},
+-{"libvrapi.so", "vrapi_BeginFrame", "VrApi export is outside the audited 1.21 A32 descriptor inventory."},
+-{"libvrapi.so", "vrapi_CreateTextureSwapChain2", "VrApi export is outside the audited 1.21 A32 descriptor inventory."},
+-{"libvrapi.so", "vrapi_CreateTextureSwapChain3", "VrApi export is outside the audited 1.21 A32 descriptor inventory."},
+-{"libvrapi.so", "vrapi_CreateTextureSwapChain4", "VrApi export is outside the audited 1.21 A32 descriptor inventory."},
+-{"libvrapi.so", "vrapi_GetHandMesh", "VrApi export is outside the audited 1.21 A32 descriptor inventory."},
+-{"libvrapi.so", "vrapi_GetHandPose", "VrApi export is outside the audited 1.21 A32 descriptor inventory."},
+-{"libvrapi.so", "vrapi_GetHandSkeleton", "VrApi export is outside the audited 1.21 A32 descriptor inventory."},
+-{"libvrapi.so", "vrapi_GetHmdColorDesc", "VrApi export is outside the audited 1.21 A32 descriptor inventory."},
+-{"libvrapi.so", "vrapi_GetTextureSwapChainSamplerState", "VrApi export is outside the audited 1.21 A32 descriptor inventory."},
+-{"libvrapi.so", "vrapi_PollEvent", "VrApi export is outside the audited 1.21 A32 descriptor inventory."},
+-{"libvrapi.so", "vrapi_SetClientColorDesc", "VrApi export is outside the audited 1.21 A32 descriptor inventory."},
+-{"libvrapi.so", "vrapi_SetTextureSwapChainSamplerState", "VrApi export is outside the audited 1.21 A32 descriptor inventory."},
+-{"libvrapi.so", "vrapi_WaitFrame", "VrApi export is outside the audited 1.21 A32 descriptor inventory."},
+ {"libvrintegrationloader.so", "vrintegration_GetAppUsableCoreCount", "VR integration export is outside the audited A32 descriptor inventory."},
+ {"libvrintegrationloader.so", "vrintegration_HasInitialized", "VR integration export is outside the audited A32 descriptor inventory."},
+ {"libvulkan.so", "vkAcquireDrmDisplayEXT", "Vulkan dispatch handles and structure translation currently require LP64."},
+diff --git a/src/runtime/core/generated/a32_vendor.cpp b/src/runtime/core/generated/a32_vendor.cpp
+--- a/src/runtime/core/generated/a32_vendor.cpp
++++ b/src/runtime/core/generated/a32_vendor.cpp
+@@ -886,6 +886,16 @@
+ constexpr Type args_963[] = {{Kind::U8, "bool", 0, 4}};
+ constexpr Type args_964[] = {{Kind::U64, "ovrID", 0, 4}};
+ constexpr Type args_965[] = {{Kind::U64, "ovrID", 0, 4}};
++constexpr Type args_newer_frame[] = {{Kind::Handle, "ovrMobile", 0, 4}, {Kind::I64, "", 0, 4}};
++constexpr Type args_newer_event[] = {{Kind::Ptr, "", 0, 4}};
++constexpr Type args_newer_swapchain2[] = {{Kind::I32, "", 0, 4}, {Kind::I32, "", 0, 4}, {Kind::I32, "", 0, 4}, {Kind::I32, "", 0, 4}, {Kind::I32, "", 0, 4}, {Kind::I32, "", 0, 4}};
++constexpr Type args_newer_swapchain3[] = {{Kind::I32, "", 0, 4}, {Kind::I64, "", 0, 4}, {Kind::I32, "", 0, 4}, {Kind::I32, "", 0, 4}, {Kind::I32, "", 0, 4}, {Kind::I32, "", 0, 4}};
++constexpr Type args_newer_swapchain4[] = {{Kind::Ptr, "", 0, 4}};
++constexpr Type args_newer_hand_pose[] = {{Kind::Handle, "ovrMobile", 0, 4}, {Kind::U32, "", 0, 4}, {Kind::F64, "", 0, 4}, {Kind::Ptr, "", 0, 4}};
++constexpr Type args_newer_hand[] = {{Kind::Handle, "ovrMobile", 0, 4}, {Kind::I32, "", 0, 4}, {Kind::Ptr, "", 0, 4}};
++constexpr Type args_newer_mobile[] = {{Kind::Handle, "ovrMobile", 0, 4}};
++constexpr Type args_newer_color[] = {{Kind::Handle, "ovrMobile", 0, 4}, {Kind::Ptr, "", 0, 4}};
++constexpr Type args_newer_sampler[] = {{Kind::Handle, "ovrTextureSwapChain", 0, 4}, {Kind::Ptr, "", 0, 4}};
+ constexpr Type args_966[] = {{Kind::I32, "", 0, 4}, {Kind::I32, "", 0, 4}};
+ constexpr Type args_967[] = {{Kind::Layout, "ovrSystemCreateInfoVulkan", 0, 4}};
+ constexpr Type args_968[] = {{Kind::I32, "", 0, 4}, {Kind::I32, "", 0, 4}, {Kind::I32, "", 0, 4}, {Kind::I32, "", 0, 4}, {Kind::I32, "", 0, 4}, {Kind::U8, "", 0, 4}};
+@@ -1905,9 +1915,13 @@
+   {"libovrplatformloader.so", "ovr_Voip_SetSystemVoipSuppressed", {Kind::U64, "ovrRequest", 0, 4}, args_963, false, "Pinned Oculus Platform SDK OVR_Requests_Voip.h"},
+   {"libovrplatformloader.so", "ovr_Voip_Start", {Kind::Void, "void", 0, 4}, args_964, false, "Pinned Oculus Platform SDK OVR_Functions_Voip.h"},
+   {"libovrplatformloader.so", "ovr_Voip_Stop", {Kind::Void, "void", 0, 4}, args_965, false, "Pinned Oculus Platform SDK OVR_Functions_Voip.h"},
++  {"libvrapi.so", "vrapi_BeginFrame", {Kind::I32, "", 0, 4}, args_newer_frame, false, "VrApi.h of the 1.50 SDK"},
+   {"libvrapi.so", "vrapi_CreateAndroidSurfaceSwapChain", {Kind::Handle, "ovrTextureSwapChain", 0, 4}, args_966, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+   {"libvrapi.so", "vrapi_CreateSystemVulkan", {Kind::I32, "", 0, 4}, args_967, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+   {"libvrapi.so", "vrapi_CreateTextureSwapChain", {Kind::Handle, "ovrTextureSwapChain", 0, 4}, args_968, false, "VrApi 1.21 API / First Contact OVRPlugin"},
++  {"libvrapi.so", "vrapi_CreateTextureSwapChain2", {Kind::Handle, "ovrTextureSwapChain", 0, 4}, args_newer_swapchain2, false, "VrApi.h of the 1.50 SDK"},
++  {"libvrapi.so", "vrapi_CreateTextureSwapChain3", {Kind::Handle, "ovrTextureSwapChain", 0, 4}, args_newer_swapchain3, false, "VrApi.h of the 1.50 SDK"},
++  {"libvrapi.so", "vrapi_CreateTextureSwapChain4", {Kind::Handle, "ovrTextureSwapChain", 0, 4}, args_newer_swapchain4, false, "VrApi.h of the 1.50 SDK"},
+   {"libvrapi.so", "vrapi_DestroyTextureSwapChain", {Kind::Void, "", 0, 4}, args_969, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+   {"libvrapi.so", "vrapi_EnterVrMode", {Kind::Handle, "ovrMobile", 0, 4}, args_970, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+   {"libvrapi.so", "vrapi_EnumerateInputDevices", {Kind::I32, "", 0, 4}, args_971, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+@@ -1917,6 +1931,10 @@
+   {"libvrapi.so", "vrapi_GetBoundaryVisible", {Kind::I32, "", 0, 4}, args_975, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+   {"libvrapi.so", "vrapi_GetCurrentInputState", {Kind::I32, "", 0, 4}, args_976, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+   {"libvrapi.so", "vrapi_GetDeviceExtensionsVulkan", {Kind::I32, "", 0, 4}, args_977, false, "VrApi 1.21 API / First Contact OVRPlugin"},
++  {"libvrapi.so", "vrapi_GetHandMesh", {Kind::I32, "", 0, 4}, args_newer_hand, false, "VrApi.h of the 1.50 SDK"},
++  {"libvrapi.so", "vrapi_GetHandPose", {Kind::I32, "", 0, 4}, args_newer_hand_pose, false, "VrApi.h of the 1.50 SDK"},
++  {"libvrapi.so", "vrapi_GetHandSkeleton", {Kind::I32, "", 0, 4}, args_newer_hand, false, "VrApi.h of the 1.50 SDK"},
++  {"libvrapi.so", "vrapi_GetHmdColorDesc", {Kind::Composite, "ovrHmdColorDesc", 8, 4}, args_newer_mobile, false, "VrApi.h of the 1.50 SDK"},
+   {"libvrapi.so", "vrapi_GetInputDeviceCapabilities", {Kind::I32, "", 0, 4}, args_978, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+   {"libvrapi.so", "vrapi_GetInputTrackingState", {Kind::I32, "", 0, 4}, args_979, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+   {"libvrapi.so", "vrapi_GetInstanceExtensionsVulkan", {Kind::I32, "", 0, 4}, args_980, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+@@ -1933,12 +1951,15 @@
+   {"libvrapi.so", "vrapi_GetTextureSwapChainBufferVulkan", {Kind::I32, "", 0, 4}, args_991, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+   {"libvrapi.so", "vrapi_GetTextureSwapChainHandle", {Kind::U32, "", 0, 4}, args_992, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+   {"libvrapi.so", "vrapi_GetTextureSwapChainLength", {Kind::I32, "", 0, 4}, args_993, false, "VrApi 1.21 API / First Contact OVRPlugin"},
++  {"libvrapi.so", "vrapi_GetTextureSwapChainSamplerState", {Kind::I32, "", 0, 4}, args_newer_sampler, false, "VrApi.h of the 1.50 SDK"},
+   {"libvrapi.so", "vrapi_GetTimeInSeconds", {Kind::F64, "", 0, 4}, {}, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+   {"libvrapi.so", "vrapi_Initialize", {Kind::I32, "", 0, 4}, args_995, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+   {"libvrapi.so", "vrapi_LeaveVrMode", {Kind::Void, "", 0, 4}, args_996, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+   {"libvrapi.so", "vrapi_LocateTrackingSpace", {Kind::Composite, "ovrPosef", 28, 4}, args_997, false, "VrApi 1.21 API / First Contact OVRPlugin"},
++  {"libvrapi.so", "vrapi_PollEvent", {Kind::I32, "", 0, 4}, args_newer_event, false, "VrApi.h of the 1.50 SDK"},
+   {"libvrapi.so", "vrapi_RecenterPose", {Kind::Void, "", 0, 4}, args_998, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+   {"libvrapi.so", "vrapi_RequestBoundaryVisible", {Kind::I32, "", 0, 4}, args_999, false, "VrApi 1.21 API / First Contact OVRPlugin"},
++  {"libvrapi.so", "vrapi_SetClientColorDesc", {Kind::I32, "", 0, 4}, args_newer_color, false, "VrApi.h of the 1.50 SDK"},
+   {"libvrapi.so", "vrapi_SetClockLevels", {Kind::I32, "", 0, 4}, args_1000, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+   {"libvrapi.so", "vrapi_SetDisplayRefreshRate", {Kind::I32, "", 0, 4}, args_1001, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+   {"libvrapi.so", "vrapi_SetExtraLatencyMode", {Kind::I32, "", 0, 4}, args_1002, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+@@ -1949,12 +1970,14 @@
+   {"libvrapi.so", "vrapi_SetPropertyInt", {Kind::Void, "", 0, 4}, args_1007, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+   {"libvrapi.so", "vrapi_SetRemoteEmulation", {Kind::I32, "", 0, 4}, args_1008, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+   {"libvrapi.so", "vrapi_SetTextureSwapChainHandle", {Kind::Void, "", 0, 4}, args_1009, false, "VrApi 1.21 API / First Contact OVRPlugin"},
++  {"libvrapi.so", "vrapi_SetTextureSwapChainSamplerState", {Kind::I32, "", 0, 4}, args_newer_sampler, false, "VrApi.h of the 1.50 SDK"},
+   {"libvrapi.so", "vrapi_SetTrackingSpace", {Kind::I32, "", 0, 4}, args_1010, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+   {"libvrapi.so", "vrapi_ShowSystemUI", {Kind::U8, "", 0, 4}, args_1011, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+   {"libvrapi.so", "vrapi_Shutdown", {Kind::Void, "", 0, 4}, {}, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+   {"libvrapi.so", "vrapi_SubmitFrame", {Kind::Void, "", 0, 4}, args_1013, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+   {"libvrapi.so", "vrapi_SubmitFrame2", {Kind::I32, "", 0, 4}, args_1014, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+   {"libvrapi.so", "vrapi_TestPointIsInBoundary", {Kind::I32, "", 0, 4}, args_1015, false, "VrApi 1.21 API / First Contact OVRPlugin"},
++  {"libvrapi.so", "vrapi_WaitFrame", {Kind::I32, "", 0, 4}, args_newer_frame, false, "VrApi.h of the 1.50 SDK"},
+   {"libvrintegrationloader.so", "vrintegration_AutoThreadScheduling", {Kind::I32, "", 0, 4}, args_1016, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+   {"libvrintegrationloader.so", "vrintegration_ClearState", {Kind::I32, "", 0, 4}, args_1017, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+   {"libvrintegrationloader.so", "vrintegration_Initialize", {Kind::I32, "", 0, 4}, args_1018, false, "VrApi 1.21 API / First Contact OVRPlugin"},
+diff --git a/src/runtime/hle/vrapi/a32.cpp b/src/runtime/hle/vrapi/a32.cpp
+--- a/src/runtime/hle/vrapi/a32.cpp
++++ b/src/runtime/hle/vrapi/a32.cpp
+@@ -534,6 +534,20 @@
+   FORWARD(vrapi_GetBoundaryOrientedBoundingBox);
+   FORWARD(vrapi_GetBoundaryTriggerState);
+   FORWARD(vrapi_CreateTextureSwapChain);
++  // the newer calls, that OVRPlugin 1.50 makes without asking whether they are there (Half + Half, X-Fitness). What they point to is the same in 32 bits
++  FORWARD(vrapi_CreateTextureSwapChain2);
++  FORWARD(vrapi_CreateTextureSwapChain3);
++  FORWARD(vrapi_CreateTextureSwapChain4);
++  FORWARD(vrapi_WaitFrame);
++  FORWARD(vrapi_BeginFrame);
++  FORWARD(vrapi_PollEvent);
++  FORWARD(vrapi_GetHandPose);
++  FORWARD(vrapi_GetHandSkeleton);
++  FORWARD(vrapi_GetHandMesh);
++  FORWARD(vrapi_GetHmdColorDesc);
++  FORWARD(vrapi_SetClientColorDesc);
++  FORWARD(vrapi_GetTextureSwapChainSamplerState);
++  FORWARD(vrapi_SetTextureSwapChainSamplerState);
+   FORWARD(vrapi_GetTextureSwapChainLength);
+   FORWARD(vrapi_GetTextureSwapChainHandle);
+   FORWARD(vrapi_SetTextureSwapChainHandle);

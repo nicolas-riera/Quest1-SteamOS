@@ -1,0 +1,2379 @@
+# What Java loads of its own and of Venture's Java half as a game starts, for the archive that encore-setup.py makes (share_classes). Made of a game's
+# start with JAVA_TOOL_OPTIONS=-XX:DumpLoadedClassList=FILE, 2026-12-28: without the game's own classes ("source:") and the numbers.
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DelegatingMethodHandle$Holder delegate L5_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DelegatingMethodHandle$Holder delegate L6_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DelegatingMethodHandle$Holder reinvoke_L L3_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DelegatingMethodHandle$Holder reinvoke_L LJI_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DelegatingMethodHandle$Holder reinvoke_L LJL3_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DelegatingMethodHandle$Holder reinvoke_L LJLIL_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DelegatingMethodHandle$Holder reinvoke_L LJL_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DelegatingMethodHandle$Holder reinvoke_L LLJ_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DelegatingMethodHandle$Holder reinvoke_L LL_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DelegatingMethodHandle$Holder reinvoke_L L_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder getLong LL_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder getReference LL_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeInterface LL_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial L3IL_V
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial L3I_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial L3I_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial L3J_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial L3_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial L3_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial L3_V
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial L4I_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial L4_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial L4_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial L4_V
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial L5_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial L5_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial L6_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial L7_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial L8_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LLIIL_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LLIIL_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LLII_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LLII_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LLIJ_V
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LLILIL_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LLILIL_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LLI_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LLI_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LLI_V
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LLJIL_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LLJI_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LLJL3_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LLJL4_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LLJL5_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LLJLIIL_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LLJLII_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LLJLILIL_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LLJLIL_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LLJLI_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LLJLLI_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LLJLL_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LLJL_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LLJL_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LLJ_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LLJ_V
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LL_I
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LL_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LL_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial LL_V
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecialIFC L5_I
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic L10_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic L3I_I
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic L3_I
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic L3_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic L3_V
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic L4J_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic L4_I
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic L4_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic L5J_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic L5_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic L6J_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic L6_I
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic L6_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic L7_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic L8_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic L9_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic LI3_I
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic LII_I
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic LILL_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic LI_I
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic LI_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic LJI_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic LJJ_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic LJL3_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic LJLIL_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic LJLL_I
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic LJL_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic LJL_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic LJ_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic LLI_I
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic LLI_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic LLJ_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic LL_I
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic LL_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic LL_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic LL_V
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic L_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic L_V
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStaticInit LJL_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStaticInit LL_I
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStaticInit LL_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStaticInit L_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStaticInit L_V
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeVirtual L3_I
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeVirtual LL_V
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder newInvokeSpecial L3I_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder newInvokeSpecial L3_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder newInvokeSpecial L4_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder newInvokeSpecial L5_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder newInvokeSpecial LII_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder newInvokeSpecial LI_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder newInvokeSpecial LJL_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder newInvokeSpecial LJ_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder newInvokeSpecial LLI_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder newInvokeSpecial LL_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder newInvokeSpecial L_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.Invokers$Holder invokeExact_MT L3_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.Invokers$Holder invokeExact_MT L4_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.Invokers$Holder invokeExact_MT L6_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.Invokers$Holder invokeExact_MT L7_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.Invokers$Holder invokeExact_MT L8_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.Invokers$Holder invokeExact_MT LL_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.Invokers$Holder linkToTargetMethod IILL_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.Invokers$Holder linkToTargetMethod IIL_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.Invokers$Holder linkToTargetMethod ILILL_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.Invokers$Holder linkToTargetMethod IL_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.Invokers$Holder linkToTargetMethod JLL_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.Invokers$Holder linkToTargetMethod JL_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.Invokers$Holder linkToTargetMethod L3_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.Invokers$Holder linkToTargetMethod L4_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.Invokers$Holder linkToTargetMethod L5_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.Invokers$Holder linkToTargetMethod L6_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.Invokers$Holder linkToTargetMethod LIL_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.Invokers$Holder linkToTargetMethod LLIL_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.Invokers$Holder linkToTargetMethod LL_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.Invokers$Holder linkToTargetMethod L_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.LambdaForm$Holder identity_J LJ_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.LambdaForm$Holder identity_L LL_L
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.LambdaForm$Holder zero_J L_J
+@lambda-form-invoker [LF_RESOLVE] java.lang.invoke.LambdaForm$Holder zero_L L_L
+@lambda-form-invoker [SPECIES_RESOLVE] java.lang.invoke.BoundMethodHandle$Species_L
+@lambda-form-invoker [SPECIES_RESOLVE] java.lang.invoke.BoundMethodHandle$Species_LJ
+@lambda-form-invoker [SPECIES_RESOLVE] java.lang.invoke.BoundMethodHandle$Species_LL
+@lambda-form-invoker [SPECIES_RESOLVE] java.lang.invoke.BoundMethodHandle$Species_LLJ
+@lambda-form-invoker [SPECIES_RESOLVE] java.lang.invoke.BoundMethodHandle$Species_LLL
+@lambda-form-invoker [SPECIES_RESOLVE] java.lang.invoke.BoundMethodHandle$Species_LLLJ
+@lambda-form-invoker [SPECIES_RESOLVE] java.lang.invoke.BoundMethodHandle$Species_LLLL
+@lambda-form-invoker [SPECIES_RESOLVE] java.lang.invoke.BoundMethodHandle$Species_LLLLL
+@lambda-form-invoker [SPECIES_RESOLVE] java.lang.invoke.BoundMethodHandle$Species_LLLLLL
+@lambda-form-invoker [SPECIES_RESOLVE] java.lang.invoke.BoundMethodHandle$Species_LLLLLLL
+@lambda-form-invoker [SPECIES_RESOLVE] java.lang.invoke.SimpleMethodHandle
+@lambda-proxy android/animation/AnimationHandler doFrame (Landroid/animation/AnimationHandler;)Landroid/view/Choreographer$FrameCallback; (J)V REF_invokeVirtual android/animation/AnimationHandler lambda$new$0 (J)V (J)V
+@lambda-proxy android/animation/AnimationHandler get ()Ljava/util/function/Supplier; ()Ljava/lang/Object; REF_newInvokeSpecial android/animation/AnimationHandler <init> ()V ()Landroid/animation/AnimationHandler;
+@lambda-proxy android/app/Activity deliver ()Lcom/venture/runtime/Gamepads$Sink; (Landroid/view/InputEvent;)V REF_invokeStatic android/app/Activity deliverGamepad (Landroid/view/InputEvent;)V (Landroid/view/InputEvent;)V
+@lambda-proxy android/app/Activity doFrame (Landroid/app/Activity;I)Landroid/view/Choreographer$FrameCallback; (J)V REF_invokeVirtual android/app/Activity lambda$performResume$2 (IJ)V (J)V
+@lambda-proxy android/app/Activity run (Landroid/app/Activity;I)Ljava/lang/Runnable; ()V REF_invokeVirtual android/app/Activity lambda$performResume$1 (I)V ()V
+@lambda-proxy android/app/AlertDialog onClick (Landroid/app/AlertDialog;Landroid/content/DialogInterface$OnClickListener;I)Landroid/view/View$OnClickListener; (Landroid/view/View;)V REF_invokeVirtual android/app/AlertDialog lambda$setButton$0 (Landroid/content/DialogInterface$OnClickListener;ILandroid/view/View;)V (Landroid/view/View;)V
+@lambda-proxy android/app/QueuedWork newThread ()Ljava/util/concurrent/ThreadFactory; (Ljava/lang/Runnable;)Ljava/lang/Thread; REF_invokeStatic android/app/QueuedWork lambda$static$0 (Ljava/lang/Runnable;)Ljava/lang/Thread; (Ljava/lang/Runnable;)Ljava/lang/Thread;
+@lambda-proxy android/content/Context apply (Landroid/content/Context;)Ljava/util/function/Function; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeVirtual android/content/Context lambda$getSystemService$1 (Ljava/lang/String;)Ljava/lang/Object; (Ljava/lang/String;)Ljava/lang/Object;
+@lambda-proxy android/content/Context$Registration run (Landroid/content/Context$Registration;Landroid/content/Intent;)Ljava/lang/Runnable; ()V REF_invokeVirtual android/content/Context$Registration lambda$post$0 (Landroid/content/Intent;)V ()V
+@lambda-proxy android/content/pm/PackageManager accept (Ljava/util/ArrayList;)Ljava/util/function/Consumer; (Ljava/lang/Object;)V REF_invokeVirtual java/util/ArrayList add (Ljava/lang/Object;)Z (Landroid/content/pm/FeatureInfo;)V
+@lambda-proxy android/content/pm/PackageManager apply ()Ljava/util/function/Function; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic android/content/pm/PackageManager lambda$getSystemAvailableFeatures$9 (Ljava/lang/String;)Landroid/content/pm/FeatureInfo; (Ljava/lang/String;)Landroid/content/pm/FeatureInfo;
+@lambda-proxy android/content/pm/PackageManager apply ()Ljava/util/function/IntFunction; (I)Ljava/lang/Object; REF_invokeStatic android/content/pm/PackageManager lambda$getSystemAvailableFeatures$10 (I)[Landroid/content/pm/FeatureInfo; (I)[Landroid/content/pm/FeatureInfo;
+@lambda-proxy android/content/pm/PackageManager get (Landroid/content/ComponentName;)Ljava/util/function/Supplier; ()Ljava/lang/Object; REF_invokeStatic android/content/pm/PackageManager lambda$getActivityInfo$3 (Landroid/content/ComponentName;)Landroid/content/pm/PackageManager$NameNotFoundException; ()Landroid/content/pm/PackageManager$NameNotFoundException;
+@lambda-proxy android/content/pm/PackageManager test (Landroid/content/ComponentName;)Ljava/util/function/Predicate; (Ljava/lang/Object;)Z REF_invokeStatic android/content/pm/PackageManager lambda$getActivityInfo$2 (Landroid/content/ComponentName;Landroid/content/pm/ActivityInfo;)Z (Landroid/content/pm/ActivityInfo;)Z
+@lambda-proxy android/hardware/display/DisplayManager accept ()Ljava/util/function/BiConsumer; (Ljava/lang/Object;Ljava/lang/Object;)V REF_invokeStatic android/hardware/display/DisplayManager lambda$ventureDisplayChanged$1 (Landroid/hardware/display/DisplayManager$DisplayListener;Landroid/os/Handler;)V (Landroid/hardware/display/DisplayManager$DisplayListener;Landroid/os/Handler;)V
+@lambda-proxy android/media/AudioManager newThread ()Ljava/util/concurrent/ThreadFactory; (Ljava/lang/Runnable;)Ljava/lang/Thread; REF_invokeStatic android/media/AudioManager lambda$static$0 (Ljava/lang/Runnable;)Ljava/lang/Thread; (Ljava/lang/Runnable;)Ljava/lang/Thread;
+@lambda-proxy android/media/AudioTrack run ()Ljava/lang/Runnable; ()V REF_invokeStatic android/media/AudioTrack nativeShutdown ()V ()V
+@lambda-proxy android/os/MessageQueue applyAsLong ()Ljava/util/function/ToLongFunction; (Ljava/lang/Object;)J REF_invokeStatic android/os/MessageQueue lambda$new$0 (Landroid/os/Message;)J (Landroid/os/Message;)J
+@lambda-proxy android/os/MessageQueue applyAsLong ()Ljava/util/function/ToLongFunction; (Ljava/lang/Object;)J REF_invokeStatic android/os/MessageQueue lambda$new$1 (Landroid/os/Message;)J (Landroid/os/Message;)J
+@lambda-proxy android/os/MessageQueue test (Landroid/os/Handler;Ljava/lang/Runnable;Ljava/lang/Object;Ljava/lang/Integer;)Ljava/util/function/Predicate; (Ljava/lang/Object;)Z REF_invokeStatic android/os/MessageQueue lambda$remove$3 (Landroid/os/Handler;Ljava/lang/Runnable;Ljava/lang/Object;Ljava/lang/Integer;Landroid/os/Message;)Z (Landroid/os/Message;)Z
+@lambda-proxy android/os/Process apply ()Ljava/util/function/Function; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic android/os/Process lambda$static$0 (Ljava/time/Instant;)Ljava/lang/Long; (Ljava/time/Instant;)Ljava/lang/Long;
+@lambda-proxy android/text/SpannableStringBuilder test (Ljava/lang/Object;)Ljava/util/function/Predicate; (Ljava/lang/Object;)Z REF_invokeStatic android/text/SpannableStringBuilder lambda$removeSpan$0 (Ljava/lang/Object;Landroid/text/SpannableStringBuilder$Span;)Z (Landroid/text/SpannableStringBuilder$Span;)Z
+@lambda-proxy android/view/Choreographer applyAsLong ()Ljava/util/function/ToLongFunction; (Ljava/lang/Object;)J REF_invokeVirtual android/view/Choreographer$Request deadline ()J (Landroid/view/Choreographer$Request;)J
+@lambda-proxy android/view/Choreographer get ()Ljava/util/function/Supplier; ()Ljava/lang/Object; REF_newInvokeSpecial android/view/Choreographer <init> ()V ()Landroid/view/Choreographer;
+@lambda-proxy android/view/Choreographer run (Landroid/view/Choreographer;)Ljava/lang/Runnable; ()V REF_invokeVirtual android/view/Choreographer lambda$new$0 ()V ()V
+@lambda-proxy android/view/Choreographer run (Landroid/view/Choreographer;)Ljava/lang/Runnable; ()V REF_invokeVirtual android/view/Choreographer schedule ()V ()V
+@lambda-proxy android/view/Choreographer test (JLjava/util/List;)Ljava/util/function/Predicate; (Ljava/lang/Object;)Z REF_invokeStatic android/view/Choreographer lambda$dispatchFrame$2 (JLjava/util/List;Landroid/view/Choreographer$Request;)Z (Landroid/view/Choreographer$Request;)Z
+@lambda-proxy android/view/Choreographer test (Landroid/view/Choreographer$FrameCallback;)Ljava/util/function/Predicate; (Ljava/lang/Object;)Z REF_invokeStatic android/view/Choreographer lambda$removeFrameCallback$1 (Landroid/view/Choreographer$FrameCallback;Landroid/view/Choreographer$Request;)Z (Landroid/view/Choreographer$Request;)Z
+@lambda-proxy android/view/View run (Landroid/view/View;)Ljava/lang/Runnable; ()V REF_invokeVirtual android/view/View lambda$attach$0 ()V ()V
+@lambda-proxy com/venture/runtime/AndroidCAStore compare ()Ljava/util/Comparator; (Ljava/lang/Object;Ljava/lang/Object;)I REF_invokeStatic java/util/Arrays compareUnsigned ([B[B)I ([B[B)I
+@lambda-proxy com/venture/runtime/ApkSignatures apply ()Ljava/util/function/IntFunction; (I)Ljava/lang/Object; REF_invokeStatic com/venture/runtime/ApkSignatures lambda$details$1 (I)[Landroid/content/pm/Signature; (I)[Landroid/content/pm/Signature;
+@lambda-proxy com/venture/runtime/AppMain apply (I)Ljava/util/function/BiFunction; (Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic com/venture/runtime/AppMain lambda$quitStage$0 (ILandroid/app/Activity;Ljava/lang/Integer;)Ljava/lang/Integer; (Landroid/app/Activity;Ljava/lang/Integer;)Ljava/lang/Integer;
+@lambda-proxy com/venture/runtime/AppMain run ()Ljava/lang/Runnable; ()V REF_invokeStatic com/venture/runtime/AppMain removeTask ()V ()V
+@lambda-proxy com/venture/runtime/AppMain uncaughtException ()Ljava/lang/Thread$UncaughtExceptionHandler; (Ljava/lang/Thread;Ljava/lang/Throwable;)V REF_invokeStatic com/venture/runtime/AppMain lambda$installFailureHandler$2 (Ljava/lang/Thread;Ljava/lang/Throwable;)V (Ljava/lang/Thread;Ljava/lang/Throwable;)V
+@lambda-proxy com/venture/runtime/ApplicationIdentity apply (Lcom/venture/runtime/ResourceTable;)Ljava/util/function/IntFunction; (I)Ljava/lang/Object; REF_invokeStatic com/venture/runtime/ApplicationIdentity lambda$apkLabel$0 (Lcom/venture/runtime/ResourceTable;I)Lcom/venture/runtime/BinaryResources$Value; (I)Lcom/venture/runtime/BinaryResources$Value;
+@lambda-proxy com/venture/runtime/BinaryResources$Node test (Ljava/lang/String;)Ljava/util/function/Predicate; (Ljava/lang/Object;)Z REF_invokeStatic com/venture/runtime/BinaryResources$Node lambda$child$0 (Ljava/lang/String;Lcom/venture/runtime/BinaryResources$Node;)Z (Lcom/venture/runtime/BinaryResources$Node;)Z
+@lambda-proxy com/venture/runtime/Gamepads newThread ()Ljava/util/concurrent/ThreadFactory; (Ljava/lang/Runnable;)Ljava/lang/Thread; REF_invokeStatic com/venture/runtime/Gamepads lambda$static$2 (Ljava/lang/Runnable;)Ljava/lang/Thread; (Ljava/lang/Runnable;)Ljava/lang/Thread;
+@lambda-proxy com/venture/runtime/Gamepads run (Landroid/os/Handler;)Ljava/lang/Runnable; ()V REF_invokeStatic com/venture/runtime/Gamepads lambda$start$1 (Landroid/os/Handler;)V ()V
+@lambda-proxy com/venture/runtime/NativeLoader apply ()Ljava/util/function/Function; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeInterface java/lang/StackWalker$StackFrame getDeclaringClass ()Ljava/lang/Class; (Ljava/lang/StackWalker$StackFrame;)Ljava/lang/Class;
+@lambda-proxy com/venture/runtime/NativeLoader apply ()Ljava/util/function/Function; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic com/venture/runtime/NativeLoader lambda$callerLoader$1 (Ljava/util/stream/Stream;)Ljava/lang/ClassLoader; (Ljava/util/stream/Stream;)Ljava/lang/ClassLoader;
+@lambda-proxy com/venture/runtime/NativeLoader test ()Ljava/util/function/Predicate; (Ljava/lang/Object;)Z REF_invokeStatic com/venture/runtime/NativeLoader lambda$callerLoader$0 (Ljava/lang/Class;)Z (Ljava/lang/Class;)Z
+@lambda-proxy com/venture/runtime/NativeMethods apply ()Ljava/util/function/IntFunction; (I)Ljava/lang/Object; REF_invokeStatic com/venture/runtime/NativeMethods lambda$read$0 (I)[Ljava/lang/String; (I)[Ljava/lang/String;
+@lambda-proxy com/venture/runtime/PackageModel apply ()Ljava/util/function/Function; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic com/venture/runtime/PackageModel lambda$static$10 (Landroid/content/pm/ResolveInfo;)Ljava/lang/Boolean; (Landroid/content/pm/ResolveInfo;)Ljava/lang/Boolean;
+@lambda-proxy com/venture/runtime/PackageModel apply ()Ljava/util/function/IntFunction; (I)Ljava/lang/Object; REF_invokeStatic com/venture/runtime/PackageModel lambda$new$1 (I)[Landroid/content/pm/FeatureInfo; (I)[Landroid/content/pm/FeatureInfo;
+@lambda-proxy com/venture/runtime/PackageModel apply ()Ljava/util/function/IntFunction; (I)Ljava/lang/Object; REF_invokeStatic com/venture/runtime/PackageModel lambda$new$3 (I)[Landroid/content/pm/ActivityInfo; (I)[Landroid/content/pm/ActivityInfo;
+@lambda-proxy com/venture/runtime/PackageModel apply ()Ljava/util/function/IntFunction; (I)Ljava/lang/Object; REF_invokeStatic com/venture/runtime/PackageModel lambda$new$4 (I)[Landroid/content/pm/ProviderInfo; (I)[Landroid/content/pm/ProviderInfo;
+@lambda-proxy com/venture/runtime/PackageModel apply ()Ljava/util/function/IntFunction; (I)Ljava/lang/Object; REF_invokeStatic com/venture/runtime/PackageModel lambda$new$5 (I)[Landroid/content/pm/ServiceInfo; (I)[Landroid/content/pm/ServiceInfo;
+@lambda-proxy com/venture/runtime/PackageModel apply ()Ljava/util/function/IntFunction; (I)Ljava/lang/Object; REF_invokeStatic com/venture/runtime/PackageModel lambda$new$6 (I)[Landroid/content/pm/ActivityInfo; (I)[Landroid/content/pm/ActivityInfo;
+@lambda-proxy com/venture/runtime/PackageModel apply ()Ljava/util/function/IntFunction; (I)Ljava/lang/Object; REF_invokeStatic com/venture/runtime/PackageModel lambda$new$7 (I)[Ljava/lang/String; (I)[Ljava/lang/String;
+@lambda-proxy com/venture/runtime/PackageModel applyAsInt ()Ljava/util/function/ToIntFunction; (Ljava/lang/Object;)I REF_invokeStatic com/venture/runtime/PackageModel lambda$new$2 (Landroid/content/pm/ProviderInfo;)I (Landroid/content/pm/ProviderInfo;)I
+@lambda-proxy com/venture/runtime/PackageModel applyAsInt ()Ljava/util/function/ToIntFunction; (Ljava/lang/Object;)I REF_invokeStatic com/venture/runtime/PackageModel lambda$static$11 (Landroid/content/pm/ResolveInfo;)I (Landroid/content/pm/ResolveInfo;)I
+@lambda-proxy com/venture/runtime/PackageModel applyAsInt ()Ljava/util/function/ToIntFunction; (Ljava/lang/Object;)I REF_invokeStatic com/venture/runtime/PackageModel lambda$static$9 (Landroid/content/pm/ResolveInfo;)I (Landroid/content/pm/ResolveInfo;)I
+@lambda-proxy com/venture/runtime/PackageModel test (Ljava/lang/String;)Ljava/util/function/Predicate; (Ljava/lang/Object;)Z REF_invokeStatic com/venture/runtime/PackageModel lambda$new$8 (Ljava/lang/String;Landroid/content/pm/ActivityInfo;)Z (Landroid/content/pm/ActivityInfo;)Z
+@lambda-proxy com/venture/runtime/ResourceTable apply ()Ljava/util/function/Function; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic com/venture/runtime/ResourceTable lambda$readPackage$0 (Ljava/lang/Integer;)Ljava/util/List; (Ljava/lang/Integer;)Ljava/util/List;
+@lambda-proxy com/venture/runtime/SystemKeyboard run ()Ljava/lang/Runnable; ()V REF_invokeStatic com/venture/runtime/SystemKeyboard poll ()V ()V
+@lambda-proxy com/venture/runtime/SystemKeyboard run ()Ljava/lang/Runnable; ()V REF_invokeStatic com/venture/runtime/SystemKeyboard repeatDelete ()V ()V
+@lambda-proxy dalvik/system/BaseDexClassLoader apply ()Ljava/util/function/Function; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic dalvik/system/BaseDexClassLoader url (Ljava/lang/String;)Ljava/net/URL; (Ljava/lang/String;)Ljava/net/URL;
+@lambda-proxy dalvik/system/BaseDexClassLoader apply ()Ljava/util/function/IntFunction; (I)Ljava/lang/Object; REF_invokeStatic dalvik/system/BaseDexClassLoader lambda$urls$2 (I)[Ljava/net/URL; (I)[Ljava/net/URL;
+@lambda-proxy dalvik/system/BaseDexClassLoader test ()Ljava/util/function/Predicate; (Ljava/lang/Object;)Z REF_invokeStatic dalvik/system/BaseDexClassLoader appApk (Ljava/lang/String;)Z (Ljava/lang/String;)Z
+@lambda-proxy dalvik/system/BaseDexClassLoader test ()Ljava/util/function/Predicate; (Ljava/lang/Object;)Z REF_invokeStatic dalvik/system/BaseDexClassLoader lambda$convert$3 (Ljava/util/zip/ZipEntry;)Z (Ljava/util/zip/ZipEntry;)Z
+@lambda-proxy dalvik/system/BaseDexClassLoader test ()Ljava/util/function/Predicate; (Ljava/lang/Object;)Z REF_invokeStatic dalvik/system/BaseDexClassLoader lambda$entries$0 (Ljava/lang/String;)Z (Ljava/lang/String;)Z
+@lambda-proxy dalvik/system/BaseDexClassLoader test ()Ljava/util/function/Predicate; (Ljava/lang/Object;)Z REF_invokeStatic dalvik/system/BaseDexClassLoader lambda$urls$1 (Ljava/lang/String;)Z (Ljava/lang/String;)Z
+@lambda-proxy dalvik/system/BaseDexClassLoader test ()Ljava/util/function/Predicate; (Ljava/lang/Object;)Z REF_invokeStatic java/util/Objects nonNull (Ljava/lang/Object;)Z (Ljava/net/URL;)Z
+@lambda-proxy java/awt/GraphicsEnvironment run ()Ljava/security/PrivilegedAction; ()Ljava/lang/Object; REF_invokeStatic java/awt/GraphicsEnvironment lambda$getHeadlessProperty$0 ()Ljava/lang/Void; ()Ljava/lang/Void;
+@lambda-proxy java/io/FilePermissionCollection apply ()Ljava/util/function/BiFunction; (Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic java/io/FilePermissionCollection lambda$add$0 (Ljava/security/Permission;Ljava/security/Permission;)Ljava/security/Permission; (Ljava/security/Permission;Ljava/security/Permission;)Ljava/security/Permission;
+@lambda-proxy java/lang/ProcessHandleImpl newThread (J)Ljava/util/concurrent/ThreadFactory; (Ljava/lang/Runnable;)Ljava/lang/Thread; REF_invokeStatic java/lang/ProcessHandleImpl lambda$static$0 (JLjava/lang/Runnable;)Ljava/lang/Thread; (Ljava/lang/Runnable;)Ljava/lang/Thread;
+@lambda-proxy java/lang/ProcessHandleImpl run ()Ljava/security/PrivilegedAction; ()Ljava/lang/Object; REF_invokeStatic java/lang/ProcessHandleImpl lambda$static$1 ()Ljava/util/concurrent/Executor; ()Ljava/util/concurrent/Executor;
+@lambda-proxy java/lang/reflect/Executable apply ()Ljava/util/function/Function; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeInterface java/lang/reflect/Type getTypeName ()Ljava/lang/String; (Ljava/lang/Class;)Ljava/lang/String;
+@lambda-proxy java/net/InetAddress apply ()Ljava/util/function/Function; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic java/net/InetAddress lambda$loadResolver$0 (Ljava/net/spi/InetAddressResolverProvider;)Ljava/net/spi/InetAddressResolver; (Ljava/net/spi/InetAddressResolverProvider;)Ljava/net/spi/InetAddressResolver;
+@lambda-proxy java/net/InetAddress apply ()Ljava/util/function/IntFunction; (I)Ljava/lang/Object; REF_invokeStatic java/net/InetAddress lambda$getAddressesFromNameService$2 (I)[Ljava/net/InetAddress; (I)[Ljava/net/InetAddress;
+@lambda-proxy java/security/Provider accept (Ljava/security/Provider;Ljava/util/Set;)Ljava/util/function/Consumer; (Ljava/lang/Object;)V REF_invokeVirtual java/security/Provider lambda$getServices$0 (Ljava/util/Set;Ljava/util/Map$Entry;)V (Ljava/util/Map$Entry;)V
+@lambda-proxy java/security/Security run ()Ljava/security/PrivilegedAction; ()Ljava/lang/Object; REF_invokeStatic java/security/Security lambda$static$0 ()Ljava/lang/Object; ()Ljava/lang/Object;
+@lambda-proxy java/security/spec/EncodedKeySpec clearEncodedKeySpec ()Ljdk/internal/access/JavaSecuritySpecAccess; (Ljava/security/spec/EncodedKeySpec;)V REF_invokeVirtual java/security/spec/EncodedKeySpec clear ()V (Ljava/security/spec/EncodedKeySpec;)V
+@lambda-proxy java/util/ResourceBundle run (Ljava/lang/Module;)Ljava/security/PrivilegedAction; ()Ljava/lang/Object; REF_invokeVirtual java/lang/Module getClassLoader ()Ljava/lang/ClassLoader; ()Ljava/lang/ClassLoader;
+@lambda-proxy java/util/ResourceBundle$ResourceBundleProviderHelper run (Ljava/lang/Module;Ljava/lang/String;)Ljava/security/PrivilegedAction; ()Ljava/lang/Object; REF_invokeStatic java/util/ResourceBundle$ResourceBundleProviderHelper lambda$loadResourceBundle$1 (Ljava/lang/Module;Ljava/lang/String;)Ljava/lang/Class; ()Ljava/lang/Class;
+@lambda-proxy java/util/ResourceBundle$ResourceBundleProviderHelper run (Ljava/lang/String;Ljava/lang/Module;Ljava/lang/Module;)Ljava/security/PrivilegedAction; ()Ljava/lang/Object; REF_invokeStatic java/util/ResourceBundle$ResourceBundleProviderHelper lambda$loadPropertyResourceBundle$2 (Ljava/lang/String;Ljava/lang/Module;Ljava/lang/Module;)Ljava/io/InputStream; ()Ljava/io/InputStream;
+@lambda-proxy java/util/ResourceBundle$ResourceBundleProviderHelper run (Ljava/lang/reflect/Constructor;)Ljava/security/PrivilegedAction; ()Ljava/lang/Object; REF_invokeStatic java/util/ResourceBundle$ResourceBundleProviderHelper lambda$newResourceBundle$0 (Ljava/lang/reflect/Constructor;)Ljava/lang/Void; ()Ljava/lang/Void;
+@lambda-proxy java/util/concurrent/Executors$AutoShutdownDelegatedExecutorService run (Ljava/util/concurrent/ExecutorService;)Ljava/lang/Runnable; ()V REF_invokeStatic java/util/concurrent/Executors$AutoShutdownDelegatedExecutorService lambda$new$1 (Ljava/util/concurrent/ExecutorService;)V ()V
+@lambda-proxy java/util/regex/CharPredicates is ()Ljava/util/regex/Pattern$BmpCharPredicate; (I)Z REF_invokeStatic java/util/regex/CharPredicates lambda$ASCII_DIGIT$18 (I)Z (I)Z
+@lambda-proxy java/util/regex/CharPredicates is ()Ljava/util/regex/Pattern$BmpCharPredicate; (I)Z REF_invokeStatic java/util/regex/CharPredicates lambda$ASCII_SPACE$20 (I)Z (I)Z
+@lambda-proxy java/util/regex/Pattern is (I)Ljava/util/regex/Pattern$BmpCharPredicate; (I)Z REF_invokeStatic java/util/regex/Pattern lambda$Single$14 (II)Z (I)Z
+@lambda-proxy java/util/regex/Pattern is (II)Ljava/util/regex/Pattern$BmpCharPredicate; (I)Z REF_invokeStatic java/util/regex/Pattern lambda$Range$17 (III)Z (I)Z
+@lambda-proxy java/util/regex/Pattern is (Ljava/util/regex/Pattern$CharPredicate;)Ljava/util/regex/Pattern$CharPredicate; (I)Z REF_invokeStatic java/util/regex/Pattern lambda$negate$7 (Ljava/util/regex/Pattern$CharPredicate;I)Z (I)Z
+@lambda-proxy java/util/regex/Pattern is (Ljava/util/regex/Pattern$CharPredicate;Ljava/util/regex/Pattern$CharPredicate;)Ljava/util/regex/Pattern$BmpCharPredicate; (I)Z REF_invokeStatic java/util/regex/Pattern lambda$union$3 (Ljava/util/regex/Pattern$CharPredicate;Ljava/util/regex/Pattern$CharPredicate;I)Z (I)Z
+@lambda-proxy java/util/stream/Collectors accept ()Ljava/util/function/BiConsumer; (Ljava/lang/Object;Ljava/lang/Object;)V REF_invokeVirtual java/util/StringJoiner add (Ljava/lang/CharSequence;)Ljava/util/StringJoiner; (Ljava/util/StringJoiner;Ljava/lang/CharSequence;)V
+@lambda-proxy java/util/stream/Collectors apply ()Ljava/util/function/BinaryOperator; (Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object; REF_invokeVirtual java/util/StringJoiner merge (Ljava/util/StringJoiner;)Ljava/util/StringJoiner; (Ljava/util/StringJoiner;Ljava/util/StringJoiner;)Ljava/util/StringJoiner;
+@lambda-proxy java/util/stream/Collectors apply ()Ljava/util/function/Function; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeVirtual java/util/StringJoiner toString ()Ljava/lang/String; (Ljava/util/StringJoiner;)Ljava/lang/String;
+@lambda-proxy java/util/stream/Collectors get (Ljava/lang/CharSequence;Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/util/function/Supplier; ()Ljava/lang/Object; REF_invokeStatic java/util/stream/Collectors lambda$joining$11 (Ljava/lang/CharSequence;Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/util/StringJoiner; ()Ljava/util/StringJoiner;
+@lambda-proxy java/util/stream/FindOps$FindSink$OfRef get ()Ljava/util/function/Supplier; ()Ljava/lang/Object; REF_newInvokeSpecial java/util/stream/FindOps$FindSink$OfRef <init> ()V ()Ljava/util/stream/TerminalSink;
+@lambda-proxy java/util/stream/FindOps$FindSink$OfRef test ()Ljava/util/function/Predicate; (Ljava/lang/Object;)Z REF_invokeVirtual java/util/Optional isPresent ()Z (Ljava/util/Optional;)Z
+@lambda-proxy java/util/stream/LongPipeline applyAsLong ()Ljava/util/function/LongBinaryOperator; (JJ)J REF_invokeStatic java/lang/Math min (JJ)J (JJ)J
+@lambda-proxy java/util/stream/MatchOps get (Ljava/util/stream/MatchOps$MatchKind;Ljava/util/function/Predicate;)Ljava/util/function/Supplier; ()Ljava/lang/Object; REF_invokeStatic java/util/stream/MatchOps lambda$makeRef$0 (Ljava/util/stream/MatchOps$MatchKind;Ljava/util/function/Predicate;)Ljava/util/stream/MatchOps$BooleanTerminalSink; ()Ljava/util/stream/MatchOps$BooleanTerminalSink;
+@lambda-proxy java/util/zip/ZipFile apply (Ljava/util/zip/ZipFile;)Ljava/util/function/IntFunction; (I)Ljava/lang/Object; REF_invokeVirtual java/util/zip/ZipFile lambda$stream$0 (I)Ljava/util/zip/ZipEntry; (I)Ljava/util/zip/ZipEntry;
+@lambda-proxy javax/crypto/spec/SecretKeySpec clearSecretKeySpec ()Ljdk/internal/access/JavaxCryptoSpecAccess; (Ljavax/crypto/spec/SecretKeySpec;)V REF_invokeVirtual javax/crypto/spec/SecretKeySpec clear ()V (Ljavax/crypto/spec/SecretKeySpec;)V
+@lambda-proxy jdk/internal/module/SystemModuleFinders$SystemModuleReader apply (Ljdk/internal/module/SystemModuleFinders$SystemModuleReader;)Ljava/util/function/Function; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeVirtual jdk/internal/module/SystemModuleFinders$SystemModuleReader toInputStream (Ljava/nio/ByteBuffer;)Ljava/io/InputStream; (Ljava/nio/ByteBuffer;)Ljava/io/InputStream;
+@lambda-proxy sun/java2d/Disposer run ()Ljava/security/PrivilegedAction; ()Ljava/lang/Object; REF_invokeStatic sun/java2d/Disposer lambda$static$0 ()Ljava/lang/Void; ()Ljava/lang/Void;
+@lambda-proxy sun/nio/fs/UnixSecureDirectoryStream apply (Lsun/nio/fs/UnixSecureDirectoryStream;)Ljava/util/function/Function; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeVirtual sun/nio/fs/UnixSecureDirectoryStream lambda$close$0 (Lsun/nio/fs/UnixException;)Ljava/io/IOException; (Lsun/nio/fs/UnixException;)Ljava/io/IOException;
+@lambda-proxy sun/security/ssl/SunJSSE run (Lsun/security/ssl/SunJSSE;)Ljava/security/PrivilegedAction; ()Ljava/lang/Object; REF_invokeVirtual sun/security/ssl/SunJSSE lambda$registerAlgorithms$0 ()Ljava/lang/Void; ()Ljava/lang/Void;
+@lambda-proxy sun/security/util/KeyStoreDelegator run ()Ljava/security/PrivilegedAction; ()Ljava/lang/Object; REF_invokeStatic sun/security/util/KeyStoreDelegator lambda$new$0 ()Ljava/lang/String; ()Ljava/lang/String;
+@lambda-proxy sun/security/x509/X500Name run ()Ljava/security/PrivilegedExceptionAction; ()Ljava/lang/Object; REF_invokeStatic sun/security/x509/X500Name lambda$static$0 ()[Ljava/lang/Object; ()[Ljava/lang/Object;
+@lambda-proxy sun/util/cldr/CLDRLocaleProviderAdapter apply ()Ljava/util/function/Function; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic sun/util/cldr/CLDRLocaleProviderAdapter lambda$applyAliases$5 (Ljava/util/Locale;)Ljava/util/Locale; (Ljava/util/Locale;)Ljava/util/Locale;
+@lambda-proxy sun/util/cldr/CLDRLocaleProviderAdapter run ()Ljava/security/PrivilegedExceptionAction; ()Ljava/lang/Object; REF_invokeStatic sun/util/cldr/CLDRLocaleProviderAdapter lambda$new$0 ()Lsun/util/locale/provider/LocaleDataMetaInfo; ()Lsun/util/locale/provider/LocaleDataMetaInfo;
+@lambda-proxy sun/util/locale/provider/JRELocaleProviderAdapter run (Lsun/util/locale/provider/JRELocaleProviderAdapter;)Ljava/security/PrivilegedAction; ()Ljava/lang/Object; REF_invokeVirtual sun/util/locale/provider/JRELocaleProviderAdapter lambda$getDecimalFormatSymbolsProvider$4 ()Ljava/text/spi/DecimalFormatSymbolsProvider; ()Ljava/text/spi/DecimalFormatSymbolsProvider;
+android/accounts/AccountManager
+android/animation/AnimationHandler
+android/animation/Animator
+android/app/Activity
+android/app/ActivityManager
+android/app/ActivityManager$MemoryInfo
+android/app/ActivityThread
+android/app/AlarmManager
+android/app/AlertDialog
+android/app/AlertDialog$Builder
+android/app/Application
+android/app/Dialog
+android/app/DownloadManager
+android/app/FragmentManager
+android/app/GameManager
+android/app/KeyguardManager
+android/app/LocaleManager
+android/app/NativeActivity
+android/app/NotificationManager
+android/app/QueuedWork
+android/app/SharedElementCallback
+android/app/SharedElementCallback$1
+android/app/UiModeManager
+android/app/admin/DevicePolicyManager
+android/app/job/JobScheduler
+android/app/usage/UsageStatsManager
+android/bluetooth/BluetoothManager
+android/content/ActivityNotFoundException
+android/content/BroadcastReceiver
+android/content/BroadcastReceiver$PendingResult
+android/content/ClipboardManager
+android/content/ComponentCallbacks
+android/content/ComponentCallbacks2
+android/content/ComponentName
+android/content/ContentProvider
+android/content/ContentResolver
+android/content/Context
+android/content/Context$1
+android/content/Context$2
+android/content/Context$3
+android/content/Context$AttributionContext
+android/content/Context$Registration
+android/content/ContextWrapper
+android/content/DialogInterface
+android/content/DialogInterface$OnClickListener
+android/content/Intent
+android/content/IntentFilter
+android/content/IntentFilter$MalformedMimeTypeException
+android/content/SharedPreferences
+android/content/SharedPreferences$Editor
+android/content/pm/ActivityInfo
+android/content/pm/ApplicationInfo
+android/content/pm/ComponentInfo
+android/content/pm/FeatureInfo
+android/content/pm/PackageInfo
+android/content/pm/PackageInstaller
+android/content/pm/PackageItemInfo
+android/content/pm/PackageManager
+android/content/pm/PackageManager$NameNotFoundException
+android/content/pm/PermissionInfo
+android/content/pm/ProviderInfo
+android/content/pm/ResolveInfo
+android/content/pm/ServiceInfo
+android/content/pm/ShortcutManager
+android/content/pm/Signature
+android/content/res/AssetManager
+android/content/res/Configuration
+android/content/res/Resources
+android/content/res/Resources$NotFoundException
+android/content/res/Resources$Resolved
+android/content/res/Resources$Theme
+android/content/res/Resources$Theme$Style
+android/content/res/XmlResourceParser
+android/database/Cursor
+android/database/SQLException
+android/database/sqlite/SQLiteCantOpenDatabaseException
+android/database/sqlite/SQLiteConstraintException
+android/database/sqlite/SQLiteDatabaseCorruptException
+android/database/sqlite/SQLiteDatabaseLockedException
+android/database/sqlite/SQLiteDiskIOException
+android/database/sqlite/SQLiteException
+android/database/sqlite/SQLiteFullException
+android/database/sqlite/SQLiteNative
+android/graphics/ColorFilter
+android/graphics/HardwareRenderer
+android/graphics/Paint
+android/graphics/Paint$Align
+android/graphics/Paint$Cap
+android/graphics/Paint$Join
+android/graphics/Paint$Style
+android/graphics/Point
+android/graphics/PorterDuff$Mode
+android/graphics/PorterDuffColorFilter
+android/graphics/Rect
+android/graphics/Rect$1
+android/graphics/SurfaceTexture
+android/graphics/Typeface
+android/graphics/drawable/BitmapDrawable
+android/graphics/drawable/ColorDrawable
+android/graphics/drawable/Drawable
+android/graphics/drawable/VectorDrawable
+android/graphics/drawable/XmlDrawable
+android/hardware/HardwareBuffer
+android/hardware/SensorEventListener
+android/hardware/SensorManager
+android/hardware/biometrics/BiometricManager
+android/hardware/camera2/CameraManager
+android/hardware/display/DisplayManager
+android/hardware/display/DisplayManager$DisplayListener
+android/hardware/fingerprint/FingerprintManager
+android/hardware/input/InputManager
+android/hardware/usb/UsbManager
+android/location/LocationManager
+android/media/AudioManager
+android/media/AudioRecord
+android/media/AudioRouting
+android/media/AudioSystem
+android/media/AudioTrack
+android/media/Image
+android/media/ImageReader
+android/media/ImageReader$SurfaceImage
+android/media/MediaCodec
+android/media/MediaCodec$CodecImage
+android/media/MediaCodec$CryptoException
+android/media/MediaExtractor
+android/media/MediaPlayer
+android/media/MediaPlayer$OnCompletionListener
+android/media/MediaPlayer$OnErrorListener
+android/media/MediaPlayer$OnPreparedListener
+android/media/MediaPlayer$OnVideoSizeChangedListener
+android/media/MediaRouter
+android/media/PlaybackParams
+android/media/midi/MidiManager
+android/net/ConnectivityManager
+android/net/Uri
+android/net/Uri$1
+android/net/nsd/NsdManager
+android/net/wifi/WifiManager
+android/opengl/EGL14
+android/opengl/EGLConfig
+android/opengl/EGLContext
+android/opengl/EGLDisplay
+android/opengl/EGLObjectHandle
+android/opengl/EGLSurface
+android/opengl/GLES20
+android/opengl/GLES30
+android/os/BaseBundle
+android/os/BatteryManager
+android/os/Binder
+android/os/Build
+android/os/Build$VERSION
+android/os/Bundle
+android/os/Bundle$1
+android/os/Debug
+android/os/Debug$MemoryInfo
+android/os/Environment
+android/os/Handler
+android/os/IBinder
+android/os/IInterface
+android/os/IMessenger
+android/os/Looper
+android/os/Message
+android/os/Message$1
+android/os/MessageQueue
+android/os/ParcelFileDescriptor$AutoCloseInputStream
+android/os/ParcelFileDescriptor$AutoCloseOutputStream
+android/os/Parcelable
+android/os/Parcelable$Creator
+android/os/PowerManager
+android/os/Process
+android/os/SystemClock
+android/os/SystemProperties
+android/os/UserManager
+android/os/Vibrator
+android/os/VibratorManager
+android/os/storage/StorageManager
+android/provider/Settings$Global
+android/provider/Settings$Secure
+android/provider/Settings$SettingNotFoundException
+android/system/ErrnoException
+android/system/Os
+android/telephony/TelephonyManager
+android/text/ClipboardManager
+android/text/Editable
+android/text/Editable$Factory
+android/text/InputFilter
+android/text/Spannable
+android/text/SpannableStringBuilder
+android/text/SpannableStringBuilder$Span
+android/text/Spanned
+android/text/TextUtils
+android/text/TextWatcher
+android/text/method/TransformationMethod
+android/transition/Fade
+android/transition/PathMotion
+android/transition/Transition
+android/transition/Transition$1
+android/transition/Visibility
+android/util/AndroidException
+android/util/AttributeSet
+android/util/DisplayMetrics
+android/util/Log
+android/util/TypedValue
+android/view/Choreographer
+android/view/Choreographer$FrameCallback
+android/view/Choreographer$Pulse
+android/view/Choreographer$Request
+android/view/Display
+android/view/InputEvent
+android/view/KeyEvent
+android/view/KeyEvent$Callback
+android/view/LayoutInflater
+android/view/MotionEvent
+android/view/QuestWindowInsetsController
+android/view/Surface
+android/view/SurfaceHolder
+android/view/SurfaceHolder$Callback
+android/view/SurfaceHolder$Callback2
+android/view/SurfaceView
+android/view/SurfaceView$Holder
+android/view/View
+android/view/View$OnClickListener
+android/view/View$OnFocusChangeListener
+android/view/View$OnSystemUiVisibilityChangeListener
+android/view/View$OnTouchListener
+android/view/ViewConfiguration
+android/view/ViewGroup
+android/view/ViewGroup$LayoutParams
+android/view/ViewGroup$MarginLayoutParams
+android/view/ViewManager
+android/view/ViewOutlineProvider
+android/view/ViewOutlineProvider$1
+android/view/ViewOutlineProvider$2
+android/view/ViewParent
+android/view/ViewTreeObserver
+android/view/ViewTreeObserver$OnGlobalLayoutListener
+android/view/Window
+android/view/Window$Callback
+android/view/WindowInsetsController
+android/view/WindowManager
+android/view/WindowManager$LayoutParams
+android/view/WindowManagerImpl
+android/view/accessibility/AccessibilityManager
+android/view/accessibility/CaptioningManager
+android/view/inputmethod/InputConnection
+android/view/inputmethod/InputMethodManager
+android/webkit/WebComponent
+android/webkit/WebComponent$1
+android/webkit/WebComponent$Artifact
+android/webkit/WebComponent$Native
+android/widget/Adapter
+android/widget/AdapterView
+android/widget/AdapterView$OnItemSelectedListener
+android/widget/ArrayAdapter
+android/widget/ArrayAdapter$1
+android/widget/BaseAdapter
+android/widget/Button
+android/widget/EditText
+android/widget/Filter
+android/widget/Filterable
+android/widget/FrameLayout
+android/widget/ImageView
+android/widget/LinearLayout
+android/widget/ListAdapter
+android/widget/RelativeLayout$LayoutParams
+android/widget/Spinner
+android/widget/SpinnerAdapter
+android/widget/TextView
+android/widget/TextView$OnEditorActionListener
+android/window/BackDispatcher
+android/window/OnBackInvokedDispatcher
+android/window/SplashScreen
+com/sun/crypto/provider/HmacCore
+com/sun/crypto/provider/HmacCore$HmacSHA256
+com/sun/crypto/provider/JceKeyStore
+com/sun/crypto/provider/SunJCE
+com/venture/runtime/AndroidCAStore
+com/venture/runtime/AndroidCAStore$1
+com/venture/runtime/AndroidCAStore$DerValue
+com/venture/runtime/AndroidKeyStore
+com/venture/runtime/AndroidKeyStore$1
+com/venture/runtime/AndroidKeyStore$Aes
+com/venture/runtime/AndroidKeyStore$AesCbcPkcs7
+com/venture/runtime/AndroidKeyStore$AesEcbPkcs7
+com/venture/runtime/AndroidKeyStore$Ec
+com/venture/runtime/AndroidKeyStore$HmacSha1
+com/venture/runtime/AndroidKeyStore$HmacSha224
+com/venture/runtime/AndroidKeyStore$HmacSha256
+com/venture/runtime/AndroidKeyStore$HmacSha384
+com/venture/runtime/AndroidKeyStore$HmacSha512
+com/venture/runtime/AndroidKeyStore$KeyPairs
+com/venture/runtime/AndroidKeyStore$Pkcs7
+com/venture/runtime/AndroidKeyStore$Rsa
+com/venture/runtime/AndroidKeyStore$SecretKeys
+com/venture/runtime/AndroidTrustManagers
+com/venture/runtime/AndroidTrustManagers$1
+com/venture/runtime/ApkSignatures
+com/venture/runtime/ApkSignatures$Details
+com/venture/runtime/AppMain
+com/venture/runtime/ApplicationIdentity
+com/venture/runtime/AssetReadTrace
+com/venture/runtime/AssetReadTrace$1
+com/venture/runtime/BinaryResources
+com/venture/runtime/BinaryResources$Attribute
+com/venture/runtime/BinaryResources$Node
+com/venture/runtime/BinaryResources$Value
+com/venture/runtime/ComponentContext
+com/venture/runtime/Components
+com/venture/runtime/DirectBuffers
+com/venture/runtime/Gamepads
+com/venture/runtime/Gamepads$Sink
+com/venture/runtime/GuestFileInputStream
+com/venture/runtime/GuestFileReader
+com/venture/runtime/GuestFiles
+com/venture/runtime/GuestFiles$Snapshot
+com/venture/runtime/GuestReflection
+com/venture/runtime/Host
+com/venture/runtime/HostDocuments
+com/venture/runtime/HostEnvironment
+com/venture/runtime/HostMedia
+com/venture/runtime/MethodHooks
+com/venture/runtime/NativeHost
+com/venture/runtime/NativeHost$PackageInputStream
+com/venture/runtime/NativeHost$PackageInputStream$State
+com/venture/runtime/NativeLoader
+com/venture/runtime/NativeMethods
+com/venture/runtime/PackageModel
+com/venture/runtime/PackageModel$1
+com/venture/runtime/PackageModel$ActivityFilter
+com/venture/runtime/ProcessCommands
+com/venture/runtime/ProcessCommands$Entry
+com/venture/runtime/ProcessCommands$LogProcess
+com/venture/runtime/ResourceTable
+com/venture/runtime/ResourceTable$Entry
+com/venture/runtime/RuntimeEnvironment
+com/venture/runtime/Ssaid
+com/venture/runtime/SystemAssets
+com/venture/runtime/SystemAssets$Table
+com/venture/runtime/SystemKeyboard
+com/venture/runtime/SystemKeyboard$Key
+com/venture/runtime/SystemKeyboard$Owner
+com/venture/runtime/TlsPolicy
+com/venture/runtime/XmlPreferences
+dalvik/system/BaseDexClassLoader
+dalvik/system/BaseDexClassLoader$1
+dalvik/system/BaseDexClassLoader$1$1
+dalvik/system/PathClassLoader
+java/awt/Color
+java/awt/Font
+java/awt/Font$FontAccessImpl
+java/awt/FontFormatException
+java/awt/GraphicsEnvironment
+java/awt/Paint
+java/awt/RenderingHints
+java/awt/RenderingHints$Key
+java/awt/Shape
+java/awt/Stroke
+java/awt/Toolkit
+java/awt/Toolkit$1
+java/awt/Toolkit$2
+java/awt/Toolkit$3
+java/awt/Toolkit$4
+java/awt/Transparency
+java/awt/font/FontRenderContext
+java/awt/font/JavaAWTFontAccessImpl
+java/awt/font/LineMetrics
+java/awt/font/TextAttribute
+java/awt/geom/AffineTransform
+java/awt/geom/GeneralPath
+java/awt/geom/Path2D
+java/awt/geom/Path2D$Float
+java/awt/geom/Point2D
+java/awt/geom/Point2D$Float
+java/awt/geom/Rectangle2D
+java/awt/geom/Rectangle2D$Float
+java/awt/geom/RectangularShape
+java/io/BufferedInputStream
+java/io/BufferedOutputStream
+java/io/BufferedReader
+java/io/BufferedWriter
+java/io/ByteArrayInputStream
+java/io/ByteArrayOutputStream
+java/io/Closeable
+java/io/DataInput
+java/io/DataInputStream
+java/io/DataOutput
+java/io/DefaultFileSystem
+java/io/DeleteOnExitHook
+java/io/DeleteOnExitHook$1
+java/io/File
+java/io/File$PathStatus
+java/io/FileCleanable
+java/io/FileDescriptor
+java/io/FileDescriptor$1
+java/io/FileInputStream
+java/io/FileInputStream$1
+java/io/FileNotFoundException
+java/io/FileOutputStream
+java/io/FilePermission
+java/io/FilePermission$1
+java/io/FilePermissionCollection
+java/io/FileReader
+java/io/FileSystem
+java/io/FilenameFilter
+java/io/FilterInputStream
+java/io/FilterOutputStream
+java/io/Flushable
+java/io/IOException
+java/io/InputStream
+java/io/InputStreamReader
+java/io/InvalidObjectException
+java/io/ObjectStreamException
+java/io/ObjectStreamField
+java/io/OutputStream
+java/io/OutputStreamWriter
+java/io/PrintStream
+java/io/PrintStream$1
+java/io/RandomAccessFile
+java/io/RandomAccessFile$1
+java/io/RandomAccessFile$2
+java/io/Reader
+java/io/Serializable
+java/io/StreamTokenizer
+java/io/StringWriter
+java/io/UnixFileSystem
+java/io/Writer
+java/lang/AbstractStringBuilder
+java/lang/Appendable
+java/lang/ApplicationShutdownHooks
+java/lang/ApplicationShutdownHooks$1
+java/lang/ArithmeticException
+java/lang/ArrayStoreException
+java/lang/AssertionError
+java/lang/AssertionStatusDirectives
+java/lang/AutoCloseable
+java/lang/BaseVirtualThread
+java/lang/Boolean
+java/lang/BootstrapMethodError
+java/lang/Byte
+java/lang/Byte$ByteCache
+java/lang/CharSequence
+java/lang/Character
+java/lang/Character$CharacterCache
+java/lang/CharacterData
+java/lang/CharacterData00
+java/lang/CharacterDataLatin1
+java/lang/Class
+java/lang/Class$1
+java/lang/Class$3
+java/lang/Class$Atomic
+java/lang/Class$Holder
+java/lang/Class$ReflectionData
+java/lang/ClassCastException
+java/lang/ClassLoader
+java/lang/ClassLoader$ParallelLoaders
+java/lang/ClassNotFoundException
+java/lang/CloneNotSupportedException
+java/lang/Cloneable
+java/lang/Comparable
+java/lang/CompoundEnumeration
+java/lang/Double
+java/lang/Enum
+java/lang/Error
+java/lang/Exception
+java/lang/Float
+java/lang/IllegalAccessException
+java/lang/IllegalArgumentException
+java/lang/IllegalMonitorStateException
+java/lang/IllegalStateException
+java/lang/IncompatibleClassChangeError
+java/lang/IndexOutOfBoundsException
+java/lang/Integer
+java/lang/Integer$IntegerCache
+java/lang/InternalError
+java/lang/InterruptedException
+java/lang/Iterable
+java/lang/LinkageError
+java/lang/LiveStackFrame
+java/lang/LiveStackFrameInfo
+java/lang/Long
+java/lang/Long$LongCache
+java/lang/Math
+java/lang/Module
+java/lang/Module$ArchivedData
+java/lang/Module$EnableNativeAccess
+java/lang/ModuleLayer
+java/lang/ModuleLayer$Controller
+java/lang/NamedPackage
+java/lang/NoClassDefFoundError
+java/lang/NoSuchFieldException
+java/lang/NoSuchMethodError
+java/lang/NoSuchMethodException
+java/lang/NullPointerException
+java/lang/Number
+java/lang/NumberFormatException
+java/lang/Object
+java/lang/OutOfMemoryError
+java/lang/Package
+java/lang/Package$VersionInfo
+java/lang/Process
+java/lang/ProcessEnvironment
+java/lang/ProcessEnvironment$ExternalData
+java/lang/ProcessEnvironment$StringEnvironment
+java/lang/ProcessEnvironment$Value
+java/lang/ProcessEnvironment$Variable
+java/lang/ProcessHandle
+java/lang/ProcessHandle$Info
+java/lang/ProcessHandleImpl
+java/lang/ProcessHandleImpl$Info
+java/lang/ProcessImpl
+java/lang/ProcessImpl$LaunchMechanism
+java/lang/PublicMethods$Key
+java/lang/PublicMethods$MethodList
+java/lang/Readable
+java/lang/Record
+java/lang/ReflectiveOperationException
+java/lang/Runnable
+java/lang/Runtime
+java/lang/Runtime$Version
+java/lang/RuntimeException
+java/lang/RuntimePermission
+java/lang/SecurityException
+java/lang/SecurityManager
+java/lang/Short
+java/lang/Shutdown
+java/lang/Shutdown$Lock
+java/lang/StackFrameInfo
+java/lang/StackOverflowError
+java/lang/StackStreamFactory
+java/lang/StackStreamFactory$AbstractStackWalker
+java/lang/StackStreamFactory$FrameBuffer
+java/lang/StackStreamFactory$StackFrameTraverser
+java/lang/StackStreamFactory$StackFrameTraverser$StackFrameBuffer
+java/lang/StackStreamFactory$WalkerState
+java/lang/StackTraceElement
+java/lang/StackWalker
+java/lang/StackWalker$ExtendedOption
+java/lang/StackWalker$Option
+java/lang/StackWalker$StackFrame
+java/lang/StrictMath
+java/lang/String
+java/lang/String$CaseInsensitiveComparator
+java/lang/StringBuffer
+java/lang/StringBuilder
+java/lang/StringCoding
+java/lang/StringConcatHelper
+java/lang/StringLatin1
+java/lang/StringUTF16
+java/lang/System
+java/lang/System$2
+java/lang/System$Logger
+java/lang/System$Logger$Level
+java/lang/System$LoggerFinder
+java/lang/Terminator
+java/lang/Terminator$1
+java/lang/Thread
+java/lang/Thread$Constants
+java/lang/Thread$FieldHolder
+java/lang/Thread$State
+java/lang/Thread$ThreadIdentifiers
+java/lang/Thread$ThreadNumbering
+java/lang/Thread$UncaughtExceptionHandler
+java/lang/ThreadBuilders$BoundVirtualThread
+java/lang/ThreadDeath
+java/lang/ThreadGroup
+java/lang/ThreadLocal
+java/lang/ThreadLocal$SuppliedThreadLocal
+java/lang/ThreadLocal$ThreadLocalMap
+java/lang/ThreadLocal$ThreadLocalMap$Entry
+java/lang/Throwable
+java/lang/UnsatisfiedLinkError
+java/lang/UnsupportedOperationException
+java/lang/VersionProps
+java/lang/VirtualMachineError
+java/lang/VirtualThread
+java/lang/Void
+java/lang/annotation/Annotation
+java/lang/constant/Constable
+java/lang/constant/ConstantDesc
+java/lang/foreign/MemorySegment$Scope
+java/lang/invoke/AbstractValidatingLambdaMetafactory
+java/lang/invoke/BootstrapMethodInvoker
+java/lang/invoke/BoundMethodHandle
+java/lang/invoke/BoundMethodHandle$Specializer
+java/lang/invoke/BoundMethodHandle$Specializer$Factory
+java/lang/invoke/BoundMethodHandle$SpeciesData
+java/lang/invoke/BoundMethodHandle$Species_L
+java/lang/invoke/BoundMethodHandle$Species_LJ
+java/lang/invoke/BoundMethodHandle$Species_LL
+java/lang/invoke/BoundMethodHandle$Species_LLJ
+java/lang/invoke/BoundMethodHandle$Species_LLL
+java/lang/invoke/BoundMethodHandle$Species_LLLJ
+java/lang/invoke/BoundMethodHandle$Species_LLLL
+java/lang/invoke/BoundMethodHandle$Species_LLLLL
+java/lang/invoke/BoundMethodHandle$Species_LLLLLL
+java/lang/invoke/BoundMethodHandle$Species_LLLLLLL
+java/lang/invoke/CallSite
+java/lang/invoke/ClassSpecializer
+java/lang/invoke/ClassSpecializer$1
+java/lang/invoke/ClassSpecializer$Factory
+java/lang/invoke/ClassSpecializer$SpeciesData
+java/lang/invoke/ConstantCallSite
+java/lang/invoke/DelegatingMethodHandle
+java/lang/invoke/DelegatingMethodHandle$Holder
+java/lang/invoke/DirectMethodHandle
+java/lang/invoke/DirectMethodHandle$2
+java/lang/invoke/DirectMethodHandle$Accessor
+java/lang/invoke/DirectMethodHandle$Constructor
+java/lang/invoke/DirectMethodHandle$Holder
+java/lang/invoke/DirectMethodHandle$Interface
+java/lang/invoke/InfoFromMemberName
+java/lang/invoke/InnerClassLambdaMetafactory
+java/lang/invoke/InnerClassLambdaMetafactory$ForwardingMethodGenerator
+java/lang/invoke/InvokerBytecodeGenerator
+java/lang/invoke/InvokerBytecodeGenerator$1
+java/lang/invoke/InvokerBytecodeGenerator$ClassData
+java/lang/invoke/Invokers
+java/lang/invoke/Invokers$Holder
+java/lang/invoke/LambdaForm
+java/lang/invoke/LambdaForm$BasicType
+java/lang/invoke/LambdaForm$Holder
+java/lang/invoke/LambdaForm$Kind
+java/lang/invoke/LambdaForm$Name
+java/lang/invoke/LambdaForm$NamedFunction
+java/lang/invoke/LambdaFormBuffer
+java/lang/invoke/LambdaFormEditor
+java/lang/invoke/LambdaFormEditor$1
+java/lang/invoke/LambdaFormEditor$Transform
+java/lang/invoke/LambdaFormEditor$TransformKey
+java/lang/invoke/LambdaMetafactory
+java/lang/invoke/LambdaProxyClassArchive
+java/lang/invoke/MemberName
+java/lang/invoke/MemberName$Factory
+java/lang/invoke/MethodHandle
+java/lang/invoke/MethodHandle$1
+java/lang/invoke/MethodHandleImpl
+java/lang/invoke/MethodHandleImpl$1
+java/lang/invoke/MethodHandleImpl$AsVarargsCollector
+java/lang/invoke/MethodHandleImpl$Intrinsic
+java/lang/invoke/MethodHandleImpl$IntrinsicMethodHandle
+java/lang/invoke/MethodHandleInfo
+java/lang/invoke/MethodHandleNatives
+java/lang/invoke/MethodHandleStatics
+java/lang/invoke/MethodHandles
+java/lang/invoke/MethodHandles$1
+java/lang/invoke/MethodHandles$Lookup
+java/lang/invoke/MethodHandles$Lookup$ClassDefiner
+java/lang/invoke/MethodHandles$Lookup$ClassFile
+java/lang/invoke/MethodHandles$Lookup$ClassOption
+java/lang/invoke/MethodType
+java/lang/invoke/MethodType$1
+java/lang/invoke/MethodTypeForm
+java/lang/invoke/MutableCallSite
+java/lang/invoke/ResolvedMethodName
+java/lang/invoke/SimpleMethodHandle
+java/lang/invoke/StringConcatFactory
+java/lang/invoke/TypeConvertingMethodAdapter
+java/lang/invoke/TypeDescriptor
+java/lang/invoke/TypeDescriptor$OfField
+java/lang/invoke/TypeDescriptor$OfMethod
+java/lang/invoke/VarForm
+java/lang/invoke/VarHandle
+java/lang/invoke/VarHandle$AccessDescriptor
+java/lang/invoke/VarHandle$AccessMode
+java/lang/invoke/VarHandle$AccessType
+java/lang/invoke/VarHandleBooleans$FieldInstanceReadOnly
+java/lang/invoke/VarHandleBooleans$FieldInstanceReadWrite
+java/lang/invoke/VarHandleByteArrayAsChars$ArrayHandle
+java/lang/invoke/VarHandleByteArrayAsChars$ByteArrayViewVarHandle
+java/lang/invoke/VarHandleByteArrayAsDoubles$ArrayHandle
+java/lang/invoke/VarHandleByteArrayAsDoubles$ByteArrayViewVarHandle
+java/lang/invoke/VarHandleByteArrayAsFloats$ArrayHandle
+java/lang/invoke/VarHandleByteArrayAsFloats$ByteArrayViewVarHandle
+java/lang/invoke/VarHandleByteArrayAsInts$ArrayHandle
+java/lang/invoke/VarHandleByteArrayAsInts$ByteArrayViewVarHandle
+java/lang/invoke/VarHandleByteArrayAsLongs$ArrayHandle
+java/lang/invoke/VarHandleByteArrayAsLongs$ByteArrayViewVarHandle
+java/lang/invoke/VarHandleByteArrayAsShorts$ArrayHandle
+java/lang/invoke/VarHandleByteArrayAsShorts$ByteArrayViewVarHandle
+java/lang/invoke/VarHandleGuards
+java/lang/invoke/VarHandleInts$FieldInstanceReadOnly
+java/lang/invoke/VarHandleInts$FieldInstanceReadWrite
+java/lang/invoke/VarHandleLongs$FieldInstanceReadOnly
+java/lang/invoke/VarHandleLongs$FieldInstanceReadWrite
+java/lang/invoke/VarHandleReferences$FieldInstanceReadOnly
+java/lang/invoke/VarHandleReferences$FieldInstanceReadWrite
+java/lang/invoke/VarHandleReferences$FieldStaticReadOnly
+java/lang/invoke/VarHandleReferences$FieldStaticReadWrite
+java/lang/invoke/VarHandles
+java/lang/invoke/VolatileCallSite
+java/lang/module/Configuration
+java/lang/module/ModuleDescriptor
+java/lang/module/ModuleDescriptor$1
+java/lang/module/ModuleDescriptor$Exports
+java/lang/module/ModuleDescriptor$Modifier
+java/lang/module/ModuleDescriptor$Opens
+java/lang/module/ModuleDescriptor$Provides
+java/lang/module/ModuleDescriptor$Requires
+java/lang/module/ModuleDescriptor$Requires$Modifier
+java/lang/module/ModuleDescriptor$Version
+java/lang/module/ModuleFinder
+java/lang/module/ModuleReader
+java/lang/module/ModuleReference
+java/lang/module/ResolvedModule
+java/lang/ref/Cleaner
+java/lang/ref/Cleaner$1
+java/lang/ref/Cleaner$Cleanable
+java/lang/ref/FinalReference
+java/lang/ref/Finalizer
+java/lang/ref/Finalizer$FinalizerThread
+java/lang/ref/NativeReferenceQueue
+java/lang/ref/NativeReferenceQueue$Lock
+java/lang/ref/PhantomReference
+java/lang/ref/Reference
+java/lang/ref/Reference$1
+java/lang/ref/Reference$ReferenceHandler
+java/lang/ref/ReferenceQueue
+java/lang/ref/ReferenceQueue$Null
+java/lang/ref/SoftReference
+java/lang/ref/WeakReference
+java/lang/reflect/AccessFlag
+java/lang/reflect/AccessFlag$1
+java/lang/reflect/AccessFlag$10
+java/lang/reflect/AccessFlag$11
+java/lang/reflect/AccessFlag$12
+java/lang/reflect/AccessFlag$13
+java/lang/reflect/AccessFlag$14
+java/lang/reflect/AccessFlag$15
+java/lang/reflect/AccessFlag$16
+java/lang/reflect/AccessFlag$17
+java/lang/reflect/AccessFlag$18
+java/lang/reflect/AccessFlag$2
+java/lang/reflect/AccessFlag$3
+java/lang/reflect/AccessFlag$4
+java/lang/reflect/AccessFlag$5
+java/lang/reflect/AccessFlag$6
+java/lang/reflect/AccessFlag$7
+java/lang/reflect/AccessFlag$8
+java/lang/reflect/AccessFlag$9
+java/lang/reflect/AccessFlag$Location
+java/lang/reflect/AccessibleObject
+java/lang/reflect/AnnotatedElement
+java/lang/reflect/Array
+java/lang/reflect/ClassFileFormatVersion
+java/lang/reflect/Constructor
+java/lang/reflect/Executable
+java/lang/reflect/Field
+java/lang/reflect/GenericDeclaration
+java/lang/reflect/InvocationTargetException
+java/lang/reflect/Member
+java/lang/reflect/Method
+java/lang/reflect/Modifier
+java/lang/reflect/Parameter
+java/lang/reflect/RecordComponent
+java/lang/reflect/ReflectAccess
+java/lang/reflect/ReflectPermission
+java/lang/reflect/Type
+java/math/BigInteger
+java/math/RoundingMode
+java/net/Inet4Address
+java/net/Inet4AddressImpl
+java/net/Inet6Address
+java/net/Inet6Address$Inet6AddressHolder
+java/net/Inet6AddressImpl
+java/net/InetAddress
+java/net/InetAddress$1
+java/net/InetAddress$Addresses
+java/net/InetAddress$CachedLocalHost
+java/net/InetAddress$CachedLookup
+java/net/InetAddress$InetAddressHolder
+java/net/InetAddress$NameServiceAddresses
+java/net/InetAddress$PlatformResolver
+java/net/InetAddressImpl
+java/net/JarURLConnection
+java/net/MalformedURLException
+java/net/NetPermission
+java/net/SocketPermission
+java/net/URI
+java/net/URI$1
+java/net/URI$Parser
+java/net/URL
+java/net/URL$1
+java/net/URL$2
+java/net/URL$3
+java/net/URL$DefaultFactory
+java/net/URL$ThreadTrackHolder
+java/net/URLClassLoader
+java/net/URLClassLoader$1
+java/net/URLClassLoader$2
+java/net/URLClassLoader$3
+java/net/URLClassLoader$3$1
+java/net/URLConnection
+java/net/URLStreamHandler
+java/net/URLStreamHandlerFactory
+java/net/spi/InetAddressResolver
+java/net/spi/InetAddressResolver$LookupPolicy
+java/net/spi/InetAddressResolverProvider
+java/net/spi/URLStreamHandlerProvider
+java/nio/Bits
+java/nio/Bits$1
+java/nio/Buffer
+java/nio/Buffer$1
+java/nio/Buffer$2
+java/nio/BufferUnderflowException
+java/nio/ByteBuffer
+java/nio/ByteBufferAsCharBufferL
+java/nio/ByteBufferAsIntBufferB
+java/nio/ByteBufferAsShortBufferB
+java/nio/ByteOrder
+java/nio/CharBuffer
+java/nio/DirectByteBuffer
+java/nio/DirectByteBuffer$Deallocator
+java/nio/DirectByteBufferR
+java/nio/DirectIntBufferRU
+java/nio/DirectIntBufferU
+java/nio/DirectLongBufferU
+java/nio/HeapByteBuffer
+java/nio/HeapCharBuffer
+java/nio/IntBuffer
+java/nio/LongBuffer
+java/nio/MappedByteBuffer
+java/nio/ReadOnlyBufferException
+java/nio/ShortBuffer
+java/nio/channels/ByteChannel
+java/nio/channels/Channel
+java/nio/channels/Channels
+java/nio/channels/FileChannel
+java/nio/channels/GatheringByteChannel
+java/nio/channels/InterruptibleChannel
+java/nio/channels/NetworkChannel
+java/nio/channels/ReadableByteChannel
+java/nio/channels/ScatteringByteChannel
+java/nio/channels/SeekableByteChannel
+java/nio/channels/SelectableChannel
+java/nio/channels/SocketChannel
+java/nio/channels/WritableByteChannel
+java/nio/channels/spi/AbstractInterruptibleChannel
+java/nio/channels/spi/AbstractInterruptibleChannel$1
+java/nio/channels/spi/AbstractSelectableChannel
+java/nio/charset/CharacterCodingException
+java/nio/charset/Charset
+java/nio/charset/CharsetDecoder
+java/nio/charset/CharsetEncoder
+java/nio/charset/CoderResult
+java/nio/charset/CodingErrorAction
+java/nio/charset/StandardCharsets
+java/nio/charset/spi/CharsetProvider
+java/nio/file/AccessDeniedException
+java/nio/file/AtomicMoveNotSupportedException
+java/nio/file/CopyOption
+java/nio/file/DirectoryNotEmptyException
+java/nio/file/DirectoryStream
+java/nio/file/DirectoryStream$Filter
+java/nio/file/FileAlreadyExistsException
+java/nio/file/FileSystem
+java/nio/file/FileSystemException
+java/nio/file/FileSystems
+java/nio/file/FileSystems$DefaultFileSystemHolder
+java/nio/file/FileSystems$DefaultFileSystemHolder$1
+java/nio/file/FileVisitor
+java/nio/file/Files
+java/nio/file/Files$1
+java/nio/file/Files$AcceptAllFilter
+java/nio/file/LinkOption
+java/nio/file/NoSuchFileException
+java/nio/file/OpenOption
+java/nio/file/Path
+java/nio/file/PathMatcher
+java/nio/file/Paths
+java/nio/file/SecureDirectoryStream
+java/nio/file/StandardCopyOption
+java/nio/file/StandardOpenOption
+java/nio/file/TempFileHelper
+java/nio/file/TempFileHelper$PosixPermissions
+java/nio/file/Watchable
+java/nio/file/attribute/AttributeView
+java/nio/file/attribute/BasicFileAttributeView
+java/nio/file/attribute/BasicFileAttributes
+java/nio/file/attribute/DosFileAttributeView
+java/nio/file/attribute/DosFileAttributes
+java/nio/file/attribute/FileAttribute
+java/nio/file/attribute/FileAttributeView
+java/nio/file/attribute/FileTime
+java/nio/file/attribute/PosixFileAttributes
+java/nio/file/attribute/PosixFilePermission
+java/nio/file/attribute/PosixFilePermissions
+java/nio/file/attribute/PosixFilePermissions$1
+java/nio/file/attribute/UserDefinedFileAttributeView
+java/nio/file/spi/FileSystemProvider
+java/security/AccessControlContext
+java/security/AccessController
+java/security/AlgorithmConstraints
+java/security/AlgorithmParameters
+java/security/AlgorithmParametersSpi
+java/security/AllPermission
+java/security/AllPermissionCollection
+java/security/BasicPermission
+java/security/BasicPermissionCollection
+java/security/CodeSource
+java/security/GeneralSecurityException
+java/security/Guard
+java/security/InvalidKeyException
+java/security/InvalidParameterException
+java/security/Key
+java/security/KeyException
+java/security/KeyFactory
+java/security/KeyFactorySpi
+java/security/KeyPairGeneratorSpi
+java/security/KeyStore
+java/security/KeyStore$Entry
+java/security/KeyStore$Entry$Attribute
+java/security/KeyStore$ProtectionParameter
+java/security/KeyStoreException
+java/security/KeyStoreSpi
+java/security/MessageDigest
+java/security/MessageDigest$Delegate
+java/security/MessageDigest$Delegate$CloneableDelegate
+java/security/MessageDigestSpi
+java/security/NoSuchAlgorithmException
+java/security/NoSuchProviderException
+java/security/PKCS12Attribute
+java/security/Permission
+java/security/PermissionCollection
+java/security/Permissions
+java/security/Policy$Parameters
+java/security/Principal
+java/security/PrivateKey
+java/security/PrivilegedAction
+java/security/PrivilegedExceptionAction
+java/security/ProtectionDomain
+java/security/ProtectionDomain$JavaSecurityAccessImpl
+java/security/ProtectionDomain$Key
+java/security/Provider
+java/security/Provider$EngineDescription
+java/security/Provider$OPType
+java/security/Provider$Service
+java/security/Provider$ServiceKey
+java/security/Provider$UString
+java/security/ProviderException
+java/security/PublicKey
+java/security/SecureClassLoader
+java/security/SecureClassLoader$1
+java/security/SecureClassLoader$CodeSourceKey
+java/security/SecureClassLoader$DebugHolder
+java/security/SecureRandom
+java/security/SecureRandomParameters
+java/security/SecureRandomSpi
+java/security/Security
+java/security/Security$1
+java/security/SecurityPermission
+java/security/UnresolvedPermission
+java/security/cert/CertStoreParameters
+java/security/cert/Certificate
+java/security/cert/CertificateException
+java/security/cert/CertificateFactory
+java/security/cert/CertificateFactorySpi
+java/security/cert/Extension
+java/security/cert/PolicyQualifierInfo
+java/security/cert/X509Certificate
+java/security/cert/X509Extension
+java/security/interfaces/ECKey
+java/security/interfaces/ECPublicKey
+java/security/interfaces/RSAKey
+java/security/interfaces/RSAPublicKey
+java/security/spec/AlgorithmParameterSpec
+java/security/spec/ECField
+java/security/spec/ECFieldF2m
+java/security/spec/ECFieldFp
+java/security/spec/ECParameterSpec
+java/security/spec/ECPoint
+java/security/spec/EllipticCurve
+java/security/spec/EncodedKeySpec
+java/security/spec/InvalidKeySpecException
+java/security/spec/InvalidParameterSpecException
+java/security/spec/KeySpec
+java/security/spec/PKCS8EncodedKeySpec
+java/security/spec/PSSParameterSpec
+java/security/spec/RSAPrivateCrtKeySpec
+java/security/spec/RSAPrivateKeySpec
+java/security/spec/RSAPublicKeySpec
+java/security/spec/X509EncodedKeySpec
+java/text/AttributedCharacterIterator$Attribute
+java/text/DateFormat
+java/text/DecimalFormat
+java/text/DecimalFormatSymbols
+java/text/DigitList
+java/text/DontCareFieldPosition
+java/text/DontCareFieldPosition$1
+java/text/FieldPosition
+java/text/Format
+java/text/Format$Field
+java/text/Format$FieldDelegate
+java/text/Normalizer
+java/text/Normalizer$Form
+java/text/NumberFormat
+java/text/NumberFormat$Field
+java/text/ParseException
+java/text/SimpleDateFormat
+java/text/spi/DecimalFormatSymbolsProvider
+java/time/Clock
+java/time/Duration
+java/time/Instant
+java/time/Instant$1
+java/time/InstantSource
+java/time/temporal/ChronoField
+java/time/temporal/ChronoUnit
+java/time/temporal/Temporal
+java/time/temporal/TemporalAccessor
+java/time/temporal/TemporalAdjuster
+java/time/temporal/TemporalAmount
+java/time/temporal/TemporalField
+java/time/temporal/TemporalUnit
+java/time/temporal/ValueRange
+java/util/AbstractCollection
+java/util/AbstractList
+java/util/AbstractList$Itr
+java/util/AbstractMap
+java/util/AbstractMap$1
+java/util/AbstractMap$1$1
+java/util/AbstractQueue
+java/util/AbstractSet
+java/util/ArrayDeque
+java/util/ArrayDeque$DeqIterator
+java/util/ArrayList
+java/util/ArrayList$ArrayListSpliterator
+java/util/ArrayList$Itr
+java/util/ArrayList$SubList
+java/util/Arrays
+java/util/Arrays$ArrayItr
+java/util/Arrays$ArrayList
+java/util/Arrays$LegacyMergeSort
+java/util/Base64
+java/util/Base64$Decoder
+java/util/Base64$Encoder
+java/util/Collection
+java/util/Collections
+java/util/Collections$3
+java/util/Collections$EmptyEnumeration
+java/util/Collections$EmptyIterator
+java/util/Collections$EmptyList
+java/util/Collections$EmptyMap
+java/util/Collections$EmptySet
+java/util/Collections$ReverseComparator
+java/util/Collections$ReverseComparator2
+java/util/Collections$SetFromMap
+java/util/Collections$SynchronizedCollection
+java/util/Collections$SynchronizedMap
+java/util/Collections$SynchronizedSet
+java/util/Collections$UnmodifiableCollection
+java/util/Collections$UnmodifiableCollection$1
+java/util/Collections$UnmodifiableList
+java/util/Collections$UnmodifiableMap
+java/util/Collections$UnmodifiableRandomAccessList
+java/util/Collections$UnmodifiableSet
+java/util/Comparator
+java/util/Comparators$NaturalOrderComparator
+java/util/Date
+java/util/Deque
+java/util/Dictionary
+java/util/EnumMap
+java/util/EnumMap$1
+java/util/EnumSet
+java/util/Enumeration
+java/util/Formatter
+java/util/Formatter$Conversion
+java/util/Formatter$Flags
+java/util/Formatter$FormatSpecifier
+java/util/Formatter$FormatString
+java/util/HashMap
+java/util/HashMap$EntryIterator
+java/util/HashMap$EntrySet
+java/util/HashMap$HashIterator
+java/util/HashMap$KeyIterator
+java/util/HashMap$KeySet
+java/util/HashMap$Node
+java/util/HashMap$TreeNode
+java/util/HashSet
+java/util/Hashtable
+java/util/Hashtable$Entry
+java/util/HexFormat
+java/util/IdentityHashMap
+java/util/IdentityHashMap$IdentityHashMapIterator
+java/util/IdentityHashMap$KeyIterator
+java/util/IdentityHashMap$KeySet
+java/util/ImmutableCollections
+java/util/ImmutableCollections$AbstractImmutableCollection
+java/util/ImmutableCollections$AbstractImmutableList
+java/util/ImmutableCollections$AbstractImmutableMap
+java/util/ImmutableCollections$AbstractImmutableSet
+java/util/ImmutableCollections$List12
+java/util/ImmutableCollections$ListItr
+java/util/ImmutableCollections$ListN
+java/util/ImmutableCollections$Map1
+java/util/ImmutableCollections$MapN
+java/util/ImmutableCollections$MapN$1
+java/util/ImmutableCollections$MapN$MapNIterator
+java/util/ImmutableCollections$Set12
+java/util/ImmutableCollections$Set12$1
+java/util/ImmutableCollections$SetN
+java/util/ImmutableCollections$SetN$SetNIterator
+java/util/Iterator
+java/util/KeyValueHolder
+java/util/LinkedHashMap
+java/util/LinkedHashMap$Entry
+java/util/LinkedHashMap$LinkedEntryIterator
+java/util/LinkedHashMap$LinkedEntrySet
+java/util/LinkedHashMap$LinkedHashIterator
+java/util/LinkedHashMap$LinkedKeyIterator
+java/util/LinkedHashMap$LinkedKeySet
+java/util/LinkedHashMap$LinkedValues
+java/util/LinkedHashSet
+java/util/List
+java/util/ListIterator
+java/util/ListResourceBundle
+java/util/Locale
+java/util/Locale$Builder
+java/util/Locale$Cache
+java/util/Locale$Category
+java/util/Map
+java/util/Map$Entry
+java/util/NavigableMap
+java/util/NavigableSet
+java/util/Objects
+java/util/Optional
+java/util/OptionalLong
+java/util/PriorityQueue
+java/util/Properties
+java/util/Properties$LineReader
+java/util/Queue
+java/util/Random
+java/util/RandomAccess
+java/util/RegularEnumSet
+java/util/RegularEnumSet$EnumSetIterator
+java/util/ResourceBundle
+java/util/ResourceBundle$1
+java/util/ResourceBundle$2
+java/util/ResourceBundle$3
+java/util/ResourceBundle$BundleReference
+java/util/ResourceBundle$CacheKey
+java/util/ResourceBundle$CacheKeyReference
+java/util/ResourceBundle$Control
+java/util/ResourceBundle$Control$CandidateListCache
+java/util/ResourceBundle$KeyElementReference
+java/util/ResourceBundle$NoFallbackControl
+java/util/ResourceBundle$ResourceBundleProviderHelper
+java/util/ResourceBundle$SingleFormatControl
+java/util/SequencedCollection
+java/util/SequencedMap
+java/util/SequencedSet
+java/util/ServiceLoader
+java/util/ServiceLoader$1
+java/util/ServiceLoader$2
+java/util/ServiceLoader$3
+java/util/ServiceLoader$LazyClassPathLookupIterator
+java/util/ServiceLoader$ModuleServicesLookupIterator
+java/util/ServiceLoader$Provider
+java/util/ServiceLoader$ProviderImpl
+java/util/Set
+java/util/SortedMap
+java/util/SortedSet
+java/util/Spliterator
+java/util/Spliterator$OfDouble
+java/util/Spliterator$OfInt
+java/util/Spliterator$OfLong
+java/util/Spliterator$OfPrimitive
+java/util/Spliterators
+java/util/Spliterators$1Adapter
+java/util/Spliterators$AbstractSpliterator
+java/util/Spliterators$ArraySpliterator
+java/util/Spliterators$EmptySpliterator
+java/util/Spliterators$EmptySpliterator$OfDouble
+java/util/Spliterators$EmptySpliterator$OfInt
+java/util/Spliterators$EmptySpliterator$OfLong
+java/util/Spliterators$EmptySpliterator$OfRef
+java/util/Spliterators$IteratorSpliterator
+java/util/StringJoiner
+java/util/TaskQueue
+java/util/TimSort
+java/util/Timer
+java/util/Timer$ThreadReaper
+java/util/TimerTask
+java/util/TimerThread
+java/util/TreeMap
+java/util/TreeMap$Entry
+java/util/TreeMap$EntryIterator
+java/util/TreeMap$EntrySet
+java/util/TreeMap$PrivateEntryIterator
+java/util/Vector
+java/util/Vector$Itr
+java/util/WeakHashMap
+java/util/WeakHashMap$Entry
+java/util/WeakHashMap$KeySet
+java/util/concurrent/AbstractExecutorService
+java/util/concurrent/BlockingQueue
+java/util/concurrent/ConcurrentHashMap
+java/util/concurrent/ConcurrentHashMap$BaseIterator
+java/util/concurrent/ConcurrentHashMap$CollectionView
+java/util/concurrent/ConcurrentHashMap$CounterCell
+java/util/concurrent/ConcurrentHashMap$EntryIterator
+java/util/concurrent/ConcurrentHashMap$EntrySetView
+java/util/concurrent/ConcurrentHashMap$ForwardingNode
+java/util/concurrent/ConcurrentHashMap$KeySetView
+java/util/concurrent/ConcurrentHashMap$MapEntry
+java/util/concurrent/ConcurrentHashMap$Node
+java/util/concurrent/ConcurrentHashMap$ReservationNode
+java/util/concurrent/ConcurrentHashMap$Segment
+java/util/concurrent/ConcurrentHashMap$Traverser
+java/util/concurrent/ConcurrentHashMap$ValueIterator
+java/util/concurrent/ConcurrentHashMap$ValuesView
+java/util/concurrent/ConcurrentLinkedDeque
+java/util/concurrent/ConcurrentLinkedDeque$Node
+java/util/concurrent/ConcurrentLinkedQueue
+java/util/concurrent/ConcurrentLinkedQueue$Node
+java/util/concurrent/ConcurrentMap
+java/util/concurrent/ConcurrentNavigableMap
+java/util/concurrent/ConcurrentSkipListMap
+java/util/concurrent/ConcurrentSkipListMap$Index
+java/util/concurrent/ConcurrentSkipListMap$Iter
+java/util/concurrent/ConcurrentSkipListMap$KeyIterator
+java/util/concurrent/ConcurrentSkipListMap$KeySet
+java/util/concurrent/ConcurrentSkipListMap$Node
+java/util/concurrent/ConcurrentSkipListSet
+java/util/concurrent/CopyOnWriteArrayList
+java/util/concurrent/CopyOnWriteArrayList$COWIterator
+java/util/concurrent/Delayed
+java/util/concurrent/Executor
+java/util/concurrent/ExecutorService
+java/util/concurrent/Executors
+java/util/concurrent/Executors$AutoShutdownDelegatedExecutorService
+java/util/concurrent/Executors$DelegatedExecutorService
+java/util/concurrent/Executors$DelegatedScheduledExecutorService
+java/util/concurrent/ForkJoinPool
+java/util/concurrent/ForkJoinPool$2
+java/util/concurrent/ForkJoinPool$DefaultForkJoinWorkerThreadFactory
+java/util/concurrent/ForkJoinPool$ForkJoinWorkerThreadFactory
+java/util/concurrent/ForkJoinPool$ManagedBlocker
+java/util/concurrent/ForkJoinPool$WorkQueue
+java/util/concurrent/ForkJoinWorkerThread
+java/util/concurrent/Future
+java/util/concurrent/LinkedBlockingQueue
+java/util/concurrent/LinkedBlockingQueue$Node
+java/util/concurrent/LinkedTransferQueue
+java/util/concurrent/LinkedTransferQueue$DualNode
+java/util/concurrent/RejectedExecutionException
+java/util/concurrent/RejectedExecutionHandler
+java/util/concurrent/RunnableFuture
+java/util/concurrent/RunnableScheduledFuture
+java/util/concurrent/ScheduledExecutorService
+java/util/concurrent/ScheduledFuture
+java/util/concurrent/ScheduledThreadPoolExecutor
+java/util/concurrent/ScheduledThreadPoolExecutor$DelayedWorkQueue
+java/util/concurrent/SynchronousQueue
+java/util/concurrent/SynchronousQueue$Transferer
+java/util/concurrent/ThreadFactory
+java/util/concurrent/ThreadLocalRandom
+java/util/concurrent/ThreadPoolExecutor
+java/util/concurrent/ThreadPoolExecutor$AbortPolicy
+java/util/concurrent/TimeUnit
+java/util/concurrent/TransferQueue
+java/util/concurrent/atomic/AtomicBoolean
+java/util/concurrent/atomic/AtomicInteger
+java/util/concurrent/atomic/AtomicLong
+java/util/concurrent/atomic/AtomicReference
+java/util/concurrent/atomic/LongAdder
+java/util/concurrent/atomic/Striped64
+java/util/concurrent/atomic/Striped64$1
+java/util/concurrent/locks/AbstractOwnableSynchronizer
+java/util/concurrent/locks/AbstractQueuedSynchronizer
+java/util/concurrent/locks/AbstractQueuedSynchronizer$ConditionNode
+java/util/concurrent/locks/AbstractQueuedSynchronizer$ConditionObject
+java/util/concurrent/locks/AbstractQueuedSynchronizer$ExclusiveNode
+java/util/concurrent/locks/AbstractQueuedSynchronizer$Node
+java/util/concurrent/locks/Condition
+java/util/concurrent/locks/Lock
+java/util/concurrent/locks/LockSupport
+java/util/concurrent/locks/ReadWriteLock
+java/util/concurrent/locks/ReentrantLock
+java/util/concurrent/locks/ReentrantLock$NonfairSync
+java/util/concurrent/locks/ReentrantLock$Sync
+java/util/concurrent/locks/ReentrantReadWriteLock
+java/util/concurrent/locks/ReentrantReadWriteLock$FairSync
+java/util/concurrent/locks/ReentrantReadWriteLock$ReadLock
+java/util/concurrent/locks/ReentrantReadWriteLock$Sync
+java/util/concurrent/locks/ReentrantReadWriteLock$Sync$ThreadLocalHoldCounter
+java/util/concurrent/locks/ReentrantReadWriteLock$WriteLock
+java/util/function/BiConsumer
+java/util/function/BiFunction
+java/util/function/BinaryOperator
+java/util/function/Consumer
+java/util/function/Function
+java/util/function/IntFunction
+java/util/function/LongBinaryOperator
+java/util/function/LongConsumer
+java/util/function/Predicate
+java/util/function/Supplier
+java/util/function/ToIntFunction
+java/util/function/ToLongFunction
+java/util/jar/Attributes
+java/util/jar/Attributes$Name
+java/util/jar/JarEntry
+java/util/jar/JarFile
+java/util/jar/JarFile$JarFileEntry
+java/util/jar/JarFile$ThreadTrackHolder
+java/util/jar/JavaUtilJarAccessImpl
+java/util/jar/Manifest
+java/util/jar/Manifest$FastInputStream
+java/util/random/RandomGenerator
+java/util/regex/ASCII
+java/util/regex/CharPredicates
+java/util/regex/IntHashSet
+java/util/regex/MatchResult
+java/util/regex/Matcher
+java/util/regex/Pattern
+java/util/regex/Pattern$Begin
+java/util/regex/Pattern$BitClass
+java/util/regex/Pattern$BmpCharPredicate
+java/util/regex/Pattern$BmpCharProperty
+java/util/regex/Pattern$BmpCharPropertyGreedy
+java/util/regex/Pattern$BnM
+java/util/regex/Pattern$Branch
+java/util/regex/Pattern$BranchConn
+java/util/regex/Pattern$CharPredicate
+java/util/regex/Pattern$CharProperty
+java/util/regex/Pattern$CharPropertyGreedy
+java/util/regex/Pattern$Curly
+java/util/regex/Pattern$Dollar
+java/util/regex/Pattern$First
+java/util/regex/Pattern$GroupCurly
+java/util/regex/Pattern$GroupHead
+java/util/regex/Pattern$GroupTail
+java/util/regex/Pattern$LastNode
+java/util/regex/Pattern$Node
+java/util/regex/Pattern$Qtype
+java/util/regex/Pattern$Ques
+java/util/regex/Pattern$Slice
+java/util/regex/Pattern$SliceNode
+java/util/regex/Pattern$SliceS
+java/util/regex/Pattern$Start
+java/util/regex/Pattern$TreeInfo
+java/util/spi/LocaleServiceProvider
+java/util/stream/AbstractPipeline
+java/util/stream/AbstractSpinedBuffer
+java/util/stream/BaseStream
+java/util/stream/Collector
+java/util/stream/Collector$Characteristics
+java/util/stream/Collectors
+java/util/stream/Collectors$CollectorImpl
+java/util/stream/FindOps
+java/util/stream/FindOps$FindOp
+java/util/stream/FindOps$FindSink
+java/util/stream/FindOps$FindSink$OfRef
+java/util/stream/ForEachOps
+java/util/stream/ForEachOps$ForEachOp
+java/util/stream/ForEachOps$ForEachOp$OfRef
+java/util/stream/LongPipeline
+java/util/stream/LongPipeline$StatelessOp
+java/util/stream/LongStream
+java/util/stream/MatchOps
+java/util/stream/MatchOps$1MatchSink
+java/util/stream/MatchOps$BooleanTerminalSink
+java/util/stream/MatchOps$MatchKind
+java/util/stream/MatchOps$MatchOp
+java/util/stream/Node
+java/util/stream/Node$Builder
+java/util/stream/Node$OfDouble
+java/util/stream/Node$OfInt
+java/util/stream/Node$OfLong
+java/util/stream/Node$OfPrimitive
+java/util/stream/Nodes
+java/util/stream/Nodes$ArrayNode
+java/util/stream/Nodes$EmptyNode
+java/util/stream/Nodes$EmptyNode$OfDouble
+java/util/stream/Nodes$EmptyNode$OfInt
+java/util/stream/Nodes$EmptyNode$OfLong
+java/util/stream/Nodes$EmptyNode$OfRef
+java/util/stream/Nodes$FixedNodeBuilder
+java/util/stream/Nodes$SpinedNodeBuilder
+java/util/stream/PipelineHelper
+java/util/stream/ReduceOps
+java/util/stream/ReduceOps$11
+java/util/stream/ReduceOps$3
+java/util/stream/ReduceOps$3ReducingSink
+java/util/stream/ReduceOps$9ReducingSink
+java/util/stream/ReduceOps$AccumulatingSink
+java/util/stream/ReduceOps$Box
+java/util/stream/ReduceOps$ReduceOp
+java/util/stream/ReferencePipeline
+java/util/stream/ReferencePipeline$2
+java/util/stream/ReferencePipeline$2$1
+java/util/stream/ReferencePipeline$3
+java/util/stream/ReferencePipeline$3$1
+java/util/stream/ReferencePipeline$5
+java/util/stream/ReferencePipeline$5$1
+java/util/stream/ReferencePipeline$Head
+java/util/stream/ReferencePipeline$StatefulOp
+java/util/stream/ReferencePipeline$StatelessOp
+java/util/stream/Sink
+java/util/stream/Sink$ChainedReference
+java/util/stream/Sink$OfLong
+java/util/stream/SortedOps
+java/util/stream/SortedOps$AbstractRefSortingSink
+java/util/stream/SortedOps$OfRef
+java/util/stream/SortedOps$SizedRefSortingSink
+java/util/stream/SpinedBuffer
+java/util/stream/Stream
+java/util/stream/StreamOpFlag
+java/util/stream/StreamOpFlag$MaskBuilder
+java/util/stream/StreamOpFlag$Type
+java/util/stream/StreamShape
+java/util/stream/StreamSupport
+java/util/stream/TerminalOp
+java/util/stream/TerminalSink
+java/util/zip/CRC32
+java/util/zip/Checksum
+java/util/zip/Checksum$1
+java/util/zip/DeflaterOutputStream
+java/util/zip/GZIPInputStream
+java/util/zip/Inflater
+java/util/zip/Inflater$InflaterZStreamRef
+java/util/zip/InflaterInputStream
+java/util/zip/ZipCoder
+java/util/zip/ZipCoder$Comparison
+java/util/zip/ZipCoder$UTF8ZipCoder
+java/util/zip/ZipConstants
+java/util/zip/ZipEntry
+java/util/zip/ZipException
+java/util/zip/ZipFile
+java/util/zip/ZipFile$1
+java/util/zip/ZipFile$2
+java/util/zip/ZipFile$CleanableResource
+java/util/zip/ZipFile$EntrySpliterator
+java/util/zip/ZipFile$InflaterCleanupAction
+java/util/zip/ZipFile$Source
+java/util/zip/ZipFile$Source$End
+java/util/zip/ZipFile$Source$Key
+java/util/zip/ZipFile$ZipFileInflaterInputStream
+java/util/zip/ZipFile$ZipFileInputStream
+java/util/zip/ZipOutputStream
+java/util/zip/ZipUtils
+javax/crypto/CipherSpi
+javax/crypto/CryptoAllPermission
+javax/crypto/CryptoAllPermissionCollection
+javax/crypto/CryptoPermission
+javax/crypto/CryptoPermissions
+javax/crypto/CryptoPolicyParser
+javax/crypto/CryptoPolicyParser$CryptoPermissionEntry
+javax/crypto/CryptoPolicyParser$GrantEntry
+javax/crypto/JceSecurity
+javax/crypto/JceSecurity$1
+javax/crypto/JceSecurity$2
+javax/crypto/JceSecurity$3
+javax/crypto/JceSecurity$WeakIdentityWrapper
+javax/crypto/KeyGeneratorSpi
+javax/crypto/Mac
+javax/crypto/MacSpi
+javax/crypto/ProviderVerifier
+javax/crypto/SecretKey
+javax/crypto/spec/SecretKeySpec
+javax/net/ssl/TrustManagerFactorySpi
+javax/security/auth/Destroyable
+javax/security/auth/login/Configuration$Parameters
+javax/security/auth/x500/X500Principal
+javax/xml/transform/Result
+javax/xml/transform/Source
+jdk/internal/access/JavaAWTFontAccess
+jdk/internal/access/JavaIOFileDescriptorAccess
+jdk/internal/access/JavaIOFilePermissionAccess
+jdk/internal/access/JavaIOPrintStreamAccess
+jdk/internal/access/JavaIORandomAccessFileAccess
+jdk/internal/access/JavaLangAccess
+jdk/internal/access/JavaLangInvokeAccess
+jdk/internal/access/JavaLangModuleAccess
+jdk/internal/access/JavaLangRefAccess
+jdk/internal/access/JavaLangReflectAccess
+jdk/internal/access/JavaNetInetAddressAccess
+jdk/internal/access/JavaNetURLAccess
+jdk/internal/access/JavaNetUriAccess
+jdk/internal/access/JavaNioAccess
+jdk/internal/access/JavaSecurityAccess
+jdk/internal/access/JavaSecurityPropertiesAccess
+jdk/internal/access/JavaSecuritySpecAccess
+jdk/internal/access/JavaUtilConcurrentFJPAccess
+jdk/internal/access/JavaUtilJarAccess
+jdk/internal/access/JavaUtilResourceBundleAccess
+jdk/internal/access/JavaUtilZipFileAccess
+jdk/internal/access/JavaxCryptoSpecAccess
+jdk/internal/access/SharedSecrets
+jdk/internal/event/Event
+jdk/internal/event/EventHelper
+jdk/internal/event/EventHelper$ThreadTrackHolder
+jdk/internal/foreign/MemorySessionImpl
+jdk/internal/foreign/abi/ABIDescriptor
+jdk/internal/foreign/abi/NativeEntryPoint
+jdk/internal/foreign/abi/UpcallLinker$CallRegs
+jdk/internal/foreign/abi/VMStorage
+jdk/internal/icu/impl/ICUBinary
+jdk/internal/icu/impl/ICUBinary$1
+jdk/internal/icu/impl/ICUBinary$Authenticate
+jdk/internal/icu/impl/Norm2AllModes
+jdk/internal/icu/impl/Norm2AllModes$ComposeNormalizer2
+jdk/internal/icu/impl/Norm2AllModes$DecomposeNormalizer2
+jdk/internal/icu/impl/Norm2AllModes$NFKCSingleton
+jdk/internal/icu/impl/Norm2AllModes$NoopNormalizer2
+jdk/internal/icu/impl/Norm2AllModes$Norm2AllModesSingleton
+jdk/internal/icu/impl/Norm2AllModes$Normalizer2WithImpl
+jdk/internal/icu/impl/NormalizerImpl
+jdk/internal/icu/impl/NormalizerImpl$IsAcceptable
+jdk/internal/icu/impl/NormalizerImpl$ReorderingBuffer
+jdk/internal/icu/impl/NormalizerImpl$UTF16Plus
+jdk/internal/icu/text/Normalizer2
+jdk/internal/icu/text/NormalizerBase
+jdk/internal/icu/text/NormalizerBase$1
+jdk/internal/icu/text/NormalizerBase$Mode
+jdk/internal/icu/text/NormalizerBase$ModeImpl
+jdk/internal/icu/text/NormalizerBase$NFCMode
+jdk/internal/icu/text/NormalizerBase$NFDMode
+jdk/internal/icu/text/NormalizerBase$NFKCMode
+jdk/internal/icu/text/NormalizerBase$NFKDMode
+jdk/internal/icu/text/NormalizerBase$NFKDModeImpl
+jdk/internal/icu/text/NormalizerBase$NONEMode
+jdk/internal/icu/util/CodePointMap
+jdk/internal/icu/util/CodePointTrie
+jdk/internal/icu/util/CodePointTrie$Data
+jdk/internal/icu/util/CodePointTrie$Data16
+jdk/internal/icu/util/CodePointTrie$Fast
+jdk/internal/icu/util/CodePointTrie$Fast16
+jdk/internal/icu/util/CodePointTrie$Type
+jdk/internal/icu/util/CodePointTrie$ValueWidth
+jdk/internal/icu/util/VersionInfo
+jdk/internal/jimage/BasicImageReader
+jdk/internal/jimage/BasicImageReader$1
+jdk/internal/jimage/ImageHeader
+jdk/internal/jimage/ImageLocation
+jdk/internal/jimage/ImageReader
+jdk/internal/jimage/ImageReader$SharedImageReader
+jdk/internal/jimage/ImageReaderFactory
+jdk/internal/jimage/ImageReaderFactory$1
+jdk/internal/jimage/ImageStrings
+jdk/internal/jimage/ImageStringsReader
+jdk/internal/jimage/NativeImageBuffer
+jdk/internal/jimage/NativeImageBuffer$1
+jdk/internal/jimage/decompressor/Decompressor
+jdk/internal/loader/AbstractClassLoaderValue
+jdk/internal/loader/AbstractClassLoaderValue$Memoizer
+jdk/internal/loader/ArchivedClassLoaders
+jdk/internal/loader/BootLoader
+jdk/internal/loader/BuiltinClassLoader
+jdk/internal/loader/BuiltinClassLoader$1
+jdk/internal/loader/BuiltinClassLoader$2
+jdk/internal/loader/BuiltinClassLoader$5
+jdk/internal/loader/BuiltinClassLoader$LoadedModule
+jdk/internal/loader/ClassLoaderHelper
+jdk/internal/loader/ClassLoaderValue
+jdk/internal/loader/ClassLoaders
+jdk/internal/loader/ClassLoaders$AppClassLoader
+jdk/internal/loader/ClassLoaders$BootClassLoader
+jdk/internal/loader/ClassLoaders$PlatformClassLoader
+jdk/internal/loader/FileURLMapper
+jdk/internal/loader/NativeLibraries
+jdk/internal/loader/NativeLibraries$1
+jdk/internal/loader/NativeLibraries$2
+jdk/internal/loader/NativeLibraries$3
+jdk/internal/loader/NativeLibraries$CountedLock
+jdk/internal/loader/NativeLibraries$LibraryPaths
+jdk/internal/loader/NativeLibraries$NativeLibraryContext
+jdk/internal/loader/NativeLibraries$NativeLibraryContext$1
+jdk/internal/loader/NativeLibraries$NativeLibraryImpl
+jdk/internal/loader/NativeLibrary
+jdk/internal/loader/Resource
+jdk/internal/loader/URLClassPath
+jdk/internal/loader/URLClassPath$1
+jdk/internal/loader/URLClassPath$3
+jdk/internal/loader/URLClassPath$JarLoader
+jdk/internal/loader/URLClassPath$JarLoader$1
+jdk/internal/loader/URLClassPath$JarLoader$2
+jdk/internal/loader/URLClassPath$Loader
+jdk/internal/logger/AbstractLoggerWrapper
+jdk/internal/logger/BootstrapLogger
+jdk/internal/logger/BootstrapLogger$DetectBackend
+jdk/internal/logger/BootstrapLogger$DetectBackend$1
+jdk/internal/logger/BootstrapLogger$LoggingBackend
+jdk/internal/logger/BootstrapLogger$RedirectedLoggers
+jdk/internal/logger/DefaultLoggerFinder
+jdk/internal/logger/DefaultLoggerFinder$1
+jdk/internal/logger/LazyLoggers
+jdk/internal/logger/LazyLoggers$1
+jdk/internal/logger/LazyLoggers$JdkLazyLogger
+jdk/internal/logger/LazyLoggers$LazyLoggerAccessor
+jdk/internal/logger/LazyLoggers$LazyLoggerFactories
+jdk/internal/logger/LazyLoggers$LazyLoggerWrapper
+jdk/internal/logger/LazyLoggers$LoggerAccessor
+jdk/internal/logger/SimpleConsoleLogger
+jdk/internal/logger/SurrogateLogger
+jdk/internal/math/FDBigInteger
+jdk/internal/math/FloatingDecimal
+jdk/internal/math/FloatingDecimal$1
+jdk/internal/math/FloatingDecimal$ASCIIToBinaryBuffer
+jdk/internal/math/FloatingDecimal$ASCIIToBinaryConverter
+jdk/internal/math/FloatingDecimal$BinaryToASCIIBuffer
+jdk/internal/math/FloatingDecimal$BinaryToASCIIConverter
+jdk/internal/math/FloatingDecimal$ExceptionalBinaryToASCIIBuffer
+jdk/internal/math/FloatingDecimal$PreparedASCIIToBinaryBuffer
+jdk/internal/misc/Blocker
+jdk/internal/misc/CDS
+jdk/internal/misc/CarrierThread
+jdk/internal/misc/CarrierThreadLocal
+jdk/internal/misc/InnocuousThread
+jdk/internal/misc/InternalLock
+jdk/internal/misc/OSEnvironment
+jdk/internal/misc/PreviewFeatures
+jdk/internal/misc/ScopedMemoryAccess
+jdk/internal/misc/Signal
+jdk/internal/misc/Signal$Handler
+jdk/internal/misc/Signal$NativeHandler
+jdk/internal/misc/TerminatingThreadLocal
+jdk/internal/misc/TerminatingThreadLocal$1
+jdk/internal/misc/ThreadTracker
+jdk/internal/misc/ThreadTracker$ThreadRef
+jdk/internal/misc/Unsafe
+jdk/internal/misc/UnsafeConstants
+jdk/internal/misc/VM
+jdk/internal/misc/VM$BufferPool
+jdk/internal/module/ArchivedBootLayer
+jdk/internal/module/ArchivedModuleGraph
+jdk/internal/module/Builder
+jdk/internal/module/Checks
+jdk/internal/module/ModuleBootstrap
+jdk/internal/module/ModuleBootstrap$Counters
+jdk/internal/module/ModuleHashes
+jdk/internal/module/ModuleHashes$Builder
+jdk/internal/module/ModuleHashes$HashSupplier
+jdk/internal/module/ModuleLoaderMap
+jdk/internal/module/ModuleLoaderMap$Mapper
+jdk/internal/module/ModuleLoaderMap$Modules
+jdk/internal/module/ModulePatcher
+jdk/internal/module/ModulePatcher$PatchedModuleReader
+jdk/internal/module/ModuleReferenceImpl
+jdk/internal/module/ModuleResolution
+jdk/internal/module/ModuleTarget
+jdk/internal/module/Modules
+jdk/internal/module/Resources
+jdk/internal/module/ServicesCatalog
+jdk/internal/module/ServicesCatalog$ServiceProvider
+jdk/internal/module/SystemModuleFinders
+jdk/internal/module/SystemModuleFinders$2
+jdk/internal/module/SystemModuleFinders$3
+jdk/internal/module/SystemModuleFinders$SystemImage
+jdk/internal/module/SystemModuleFinders$SystemModuleFinder
+jdk/internal/module/SystemModuleFinders$SystemModuleReader
+jdk/internal/module/SystemModules
+jdk/internal/module/SystemModules$all
+jdk/internal/module/SystemModulesMap
+jdk/internal/org/objectweb/asm/AnnotationVisitor
+jdk/internal/org/objectweb/asm/AnnotationWriter
+jdk/internal/org/objectweb/asm/Attribute
+jdk/internal/org/objectweb/asm/ByteVector
+jdk/internal/org/objectweb/asm/ClassVisitor
+jdk/internal/org/objectweb/asm/ClassWriter
+jdk/internal/org/objectweb/asm/ConstantDynamic
+jdk/internal/org/objectweb/asm/FieldVisitor
+jdk/internal/org/objectweb/asm/FieldWriter
+jdk/internal/org/objectweb/asm/Frame
+jdk/internal/org/objectweb/asm/Handle
+jdk/internal/org/objectweb/asm/Handler
+jdk/internal/org/objectweb/asm/Label
+jdk/internal/org/objectweb/asm/MethodVisitor
+jdk/internal/org/objectweb/asm/MethodWriter
+jdk/internal/org/objectweb/asm/Symbol
+jdk/internal/org/objectweb/asm/SymbolTable
+jdk/internal/org/objectweb/asm/SymbolTable$Entry
+jdk/internal/org/objectweb/asm/Type
+jdk/internal/perf/Perf
+jdk/internal/perf/Perf$GetPerfAction
+jdk/internal/perf/PerfCounter
+jdk/internal/perf/PerfCounter$CoreCounters
+jdk/internal/ref/Cleaner
+jdk/internal/ref/CleanerFactory
+jdk/internal/ref/CleanerFactory$1
+jdk/internal/ref/CleanerImpl
+jdk/internal/ref/CleanerImpl$CleanerCleanable
+jdk/internal/ref/CleanerImpl$InnocuousThreadFactory
+jdk/internal/ref/CleanerImpl$PhantomCleanableRef
+jdk/internal/ref/PhantomCleanable
+jdk/internal/reflect/CallerSensitive
+jdk/internal/reflect/ConstantPool
+jdk/internal/reflect/ConstructorAccessor
+jdk/internal/reflect/ConstructorAccessorImpl
+jdk/internal/reflect/DelegatingClassLoader
+jdk/internal/reflect/DirectConstructorHandleAccessor
+jdk/internal/reflect/DirectMethodHandleAccessor
+jdk/internal/reflect/FieldAccessor
+jdk/internal/reflect/FieldAccessorImpl
+jdk/internal/reflect/MagicAccessorImpl
+jdk/internal/reflect/MethodAccessor
+jdk/internal/reflect/MethodAccessorImpl
+jdk/internal/reflect/MethodHandleAccessorFactory
+jdk/internal/reflect/MethodHandleAccessorFactory$LazyStaticHolder
+jdk/internal/reflect/NativeConstructorAccessorImpl
+jdk/internal/reflect/Reflection
+jdk/internal/reflect/ReflectionFactory
+jdk/internal/reflect/ReflectionFactory$Config
+jdk/internal/reflect/ReflectionFactory$GetReflectionFactoryAction
+jdk/internal/reflect/UnsafeFieldAccessorImpl
+jdk/internal/reflect/UnsafeStaticFieldAccessorImpl
+jdk/internal/util/ArraysSupport
+jdk/internal/util/ByteArray
+jdk/internal/util/ClassFileDumper
+jdk/internal/util/OperatingSystem
+jdk/internal/util/Preconditions
+jdk/internal/util/Preconditions$1
+jdk/internal/util/Preconditions$2
+jdk/internal/util/Preconditions$3
+jdk/internal/util/Preconditions$4
+jdk/internal/util/ReferenceKey
+jdk/internal/util/ReferencedKeyMap
+jdk/internal/util/ReferencedKeySet
+jdk/internal/util/StaticProperty
+jdk/internal/util/StrongReferenceKey
+jdk/internal/util/SystemProps
+jdk/internal/util/SystemProps$Raw
+jdk/internal/util/WeakReferenceKey
+jdk/internal/util/random/RandomSupport
+jdk/internal/vm/Continuation
+jdk/internal/vm/ContinuationScope
+jdk/internal/vm/FillerObject
+jdk/internal/vm/SharedThreadContainer
+jdk/internal/vm/StackChunk
+jdk/internal/vm/StackableScope
+jdk/internal/vm/ThreadContainer
+jdk/internal/vm/ThreadContainers
+jdk/internal/vm/ThreadContainers$RootContainer
+jdk/internal/vm/ThreadContainers$RootContainer$TrackingRootContainer
+jdk/internal/vm/vector/VectorSupport
+jdk/internal/vm/vector/VectorSupport$Vector
+jdk/internal/vm/vector/VectorSupport$VectorMask
+jdk/internal/vm/vector/VectorSupport$VectorPayload
+jdk/internal/vm/vector/VectorSupport$VectorShuffle
+org/w3c/dom/Node
+org/xmlpull/v1/XmlPullParser
+sun/awt/AWTAccessor
+sun/awt/AWTAccessor$ToolkitAccessor
+sun/awt/ComponentFactory
+sun/awt/FcFontManager
+sun/awt/FontConfiguration
+sun/awt/FontDescriptor
+sun/awt/InputMethodSupport
+sun/awt/KeyboardFocusManagerPeerProvider
+sun/awt/OSInfo
+sun/awt/OSInfo$1
+sun/awt/OSInfo$OSType
+sun/awt/OSInfo$WindowsVersion
+sun/awt/SoftCache
+sun/awt/SunHints
+sun/awt/SunHints$Key
+sun/awt/SunHints$LCDContrastKey
+sun/awt/SunHints$Value
+sun/awt/SunToolkit
+sun/awt/WeakIdentityHashMap
+sun/awt/X11FontManager
+sun/awt/resources/awt
+sun/awt/util/ThreadGroupUtils
+sun/font/AttributeValues
+sun/font/CMap
+sun/font/CMap$CMapFormat12
+sun/font/CMap$NullCMapClass
+sun/font/CharToGlyphMapper
+sun/font/CompositeFont
+sun/font/CompositeFontDescriptor
+sun/font/CompositeStrike
+sun/font/CoreMetrics
+sun/font/EAttribute
+sun/font/FcFontConfiguration
+sun/font/FileFont
+sun/font/FileFontStrike
+sun/font/Font2D
+sun/font/Font2DHandle
+sun/font/FontAccess
+sun/font/FontConfigManager
+sun/font/FontConfigManager$FcCompFont
+sun/font/FontConfigManager$FontConfigFont
+sun/font/FontConfigManager$FontConfigInfo
+sun/font/FontFamily
+sun/font/FontLineMetrics
+sun/font/FontManager
+sun/font/FontManagerFactory
+sun/font/FontManagerForSGE
+sun/font/FontManagerNativeLibrary
+sun/font/FontManagerNativeLibrary$1
+sun/font/FontScaler
+sun/font/FontStrike
+sun/font/FontStrikeDesc
+sun/font/FontStrikeDisposer
+sun/font/FontUtilities
+sun/font/FontUtilities$1
+sun/font/FreetypeFontScaler
+sun/font/GlyphList
+sun/font/MFontConfiguration
+sun/font/PhysicalFont
+sun/font/PhysicalStrike
+sun/font/PlatformFontInfo
+sun/font/StrikeCache
+sun/font/StrikeCache$1
+sun/font/StrikeCache$DisposableStrike
+sun/font/StrikeCache$SoftDisposerRef
+sun/font/StrikeMetrics
+sun/font/SunFontManager
+sun/font/SunFontManager$1
+sun/font/SunFontManager$2
+sun/font/SunFontManager$FontRegistrationInfo
+sun/font/SunFontManager$T1Filter
+sun/font/SunFontManager$TTFilter
+sun/font/TrueTypeFont
+sun/font/TrueTypeFont$1
+sun/font/TrueTypeFont$DirectoryEntry
+sun/font/TrueTypeFont$TTDisposerRecord
+sun/font/TrueTypeGlyphMapper
+sun/font/Type1Font
+sun/invoke/empty/Empty
+sun/invoke/util/BytecodeDescriptor
+sun/invoke/util/ValueConversions
+sun/invoke/util/VerifyAccess
+sun/invoke/util/VerifyType
+sun/invoke/util/Wrapper
+sun/invoke/util/Wrapper$Format
+sun/java2d/Disposer
+sun/java2d/Disposer$1
+sun/java2d/Disposer$PollDisposable
+sun/java2d/DisposerRecord
+sun/java2d/FontSupport
+sun/net/InetAddressCachePolicy
+sun/net/InetAddressCachePolicy$1
+sun/net/util/IPAddressUtil
+sun/net/util/IPAddressUtil$MASKS
+sun/net/util/URLUtil
+sun/net/www/MessageHeader
+sun/net/www/ParseUtil
+sun/net/www/URLConnection
+sun/net/www/protocol/file/FileURLConnection
+sun/net/www/protocol/file/Handler
+sun/net/www/protocol/http/Handler
+sun/net/www/protocol/jar/Handler
+sun/net/www/protocol/jar/JarFileFactory
+sun/net/www/protocol/jar/JarURLConnection
+sun/net/www/protocol/jar/JarURLConnection$JarURLInputStream
+sun/net/www/protocol/jar/URLJarFile
+sun/net/www/protocol/jar/URLJarFile$URLJarFileCloseController
+sun/net/www/protocol/jar/URLJarFile$URLJarFileEntry
+sun/net/www/protocol/jrt/Handler
+sun/nio/ByteBuffered
+sun/nio/ch/ChannelInputStream
+sun/nio/ch/ChannelOutputStream
+sun/nio/ch/DirectBuffer
+sun/nio/ch/FileChannelImpl
+sun/nio/ch/FileChannelImpl$Closer
+sun/nio/ch/FileDispatcher
+sun/nio/ch/FileDispatcherImpl
+sun/nio/ch/IOStatus
+sun/nio/ch/IOUtil
+sun/nio/ch/Interruptible
+sun/nio/ch/NativeDispatcher
+sun/nio/ch/NativeThread
+sun/nio/ch/NativeThreadSet
+sun/nio/ch/SelChImpl
+sun/nio/ch/SocketChannelImpl
+sun/nio/ch/Streams
+sun/nio/ch/UnixFileDispatcherImpl
+sun/nio/ch/Util
+sun/nio/ch/Util$1
+sun/nio/ch/Util$BufferCache
+sun/nio/cs/ArrayDecoder
+sun/nio/cs/HistoricallyNamedCharset
+sun/nio/cs/ISO_8859_1
+sun/nio/cs/StandardCharsets
+sun/nio/cs/StandardCharsets$Aliases
+sun/nio/cs/StandardCharsets$Cache
+sun/nio/cs/StreamDecoder
+sun/nio/cs/StreamEncoder
+sun/nio/cs/US_ASCII
+sun/nio/cs/US_ASCII$Decoder
+sun/nio/cs/UTF_16
+sun/nio/cs/UTF_16$Decoder
+sun/nio/cs/UTF_16BE
+sun/nio/cs/UTF_16BE$Decoder
+sun/nio/cs/UTF_16LE
+sun/nio/cs/UTF_16LE$Decoder
+sun/nio/cs/UTF_8
+sun/nio/cs/UTF_8$Decoder
+sun/nio/cs/UTF_8$Encoder
+sun/nio/cs/Unicode
+sun/nio/cs/UnicodeDecoder
+sun/nio/fs/AbstractBasicFileAttributeView
+sun/nio/fs/AbstractFileSystemProvider
+sun/nio/fs/DefaultFileSystemProvider
+sun/nio/fs/DynamicFileAttributeView
+sun/nio/fs/Globs
+sun/nio/fs/LinuxFileSystem
+sun/nio/fs/LinuxFileSystem$SupportedFileFileAttributeViewsHolder
+sun/nio/fs/LinuxFileSystemProvider
+sun/nio/fs/NativeBuffer
+sun/nio/fs/NativeBuffer$Deallocator
+sun/nio/fs/NativeBuffers
+sun/nio/fs/NativeBuffers$1
+sun/nio/fs/UnixChannelFactory
+sun/nio/fs/UnixChannelFactory$1
+sun/nio/fs/UnixChannelFactory$Flags
+sun/nio/fs/UnixDirectoryStream
+sun/nio/fs/UnixDirectoryStream$UnixDirectoryIterator
+sun/nio/fs/UnixException
+sun/nio/fs/UnixFileAttributeViews
+sun/nio/fs/UnixFileAttributeViews$Basic
+sun/nio/fs/UnixFileAttributes
+sun/nio/fs/UnixFileAttributes$UnixAsBasicFileAttributes
+sun/nio/fs/UnixFileKey
+sun/nio/fs/UnixFileModeAttribute
+sun/nio/fs/UnixFileModeAttribute$1
+sun/nio/fs/UnixFileStoreAttributes
+sun/nio/fs/UnixFileSystem
+sun/nio/fs/UnixFileSystem$3
+sun/nio/fs/UnixFileSystem$Flags
+sun/nio/fs/UnixFileSystemProvider
+sun/nio/fs/UnixMountEntry
+sun/nio/fs/UnixNativeDispatcher
+sun/nio/fs/UnixPath
+sun/nio/fs/UnixSecureDirectoryStream
+sun/nio/fs/Util
+sun/reflect/annotation/AnnotationParser
+sun/security/action/GetBooleanAction
+sun/security/action/GetIntegerAction
+sun/security/action/GetPropertyAction
+sun/security/ec/ECKeyFactory
+sun/security/ec/ECPublicKeyImpl
+sun/security/ec/SunEC
+sun/security/ec/SunEC$1
+sun/security/ec/SunEC$ProviderService
+sun/security/ec/SunEC$ProviderServiceA
+sun/security/jca/GetInstance
+sun/security/jca/GetInstance$Instance
+sun/security/jca/JCAUtil
+sun/security/jca/ProviderConfig
+sun/security/jca/ProviderConfig$3
+sun/security/jca/ProviderConfig$ProviderLoader
+sun/security/jca/ProviderList
+sun/security/jca/ProviderList$1
+sun/security/jca/ProviderList$2
+sun/security/jca/ProviderList$3
+sun/security/jca/ProviderList$ServiceList
+sun/security/jca/ProviderList$ServiceList$1
+sun/security/jca/Providers
+sun/security/pkcs/ContentInfo
+sun/security/pkcs/PKCS9Attribute
+sun/security/pkcs/SignerInfo
+sun/security/pkcs12/PKCS12KeyStore
+sun/security/pkcs12/PKCS12KeyStore$CertEntry
+sun/security/pkcs12/PKCS12KeyStore$DualFormatPKCS12
+sun/security/pkcs12/PKCS12KeyStore$Entry
+sun/security/pkcs12/PKCS12KeyStore$KeyEntry
+sun/security/pkcs12/PKCS12KeyStore$PrivateKeyEntry
+sun/security/provider/ByteArrayAccess
+sun/security/provider/ByteArrayAccess$BE
+sun/security/provider/ByteArrayAccess$LE
+sun/security/provider/DigestBase
+sun/security/provider/FileInputStreamPool
+sun/security/provider/FileInputStreamPool$StreamRef
+sun/security/provider/FileInputStreamPool$UnclosableInputStream
+sun/security/provider/JavaKeyStore
+sun/security/provider/JavaKeyStore$CaseExactJKS
+sun/security/provider/JavaKeyStore$DualFormatJKS
+sun/security/provider/JavaKeyStore$JKS
+sun/security/provider/MD5
+sun/security/provider/NativePRNG
+sun/security/provider/NativePRNG$1
+sun/security/provider/NativePRNG$Blocking
+sun/security/provider/NativePRNG$NonBlocking
+sun/security/provider/NativePRNG$RandomIO
+sun/security/provider/NativePRNG$Variant
+sun/security/provider/SHA
+sun/security/provider/SHA2
+sun/security/provider/SHA2$SHA256
+sun/security/provider/SecureRandom
+sun/security/provider/Sun
+sun/security/provider/SunEntries
+sun/security/provider/SunEntries$1
+sun/security/provider/X509Factory
+sun/security/rsa/RSAKeyFactory
+sun/security/rsa/RSAKeyFactory$Legacy
+sun/security/rsa/RSAPublicKeyImpl
+sun/security/rsa/RSAUtil
+sun/security/rsa/RSAUtil$KeyType
+sun/security/rsa/SunRsaSign
+sun/security/rsa/SunRsaSignEntries
+sun/security/ssl/SunJSSE
+sun/security/util/AbstractAlgorithmConstraints
+sun/security/util/BitArray
+sun/security/util/ByteArrayLexOrder
+sun/security/util/ByteArrayTagOrder
+sun/security/util/Cache
+sun/security/util/Cache$EqualByteArray
+sun/security/util/CryptoAlgorithmConstraints
+sun/security/util/CryptoAlgorithmConstraints$CryptoHolder
+sun/security/util/CurveDB
+sun/security/util/Debug
+sun/security/util/DerEncoder
+sun/security/util/DerInputStream
+sun/security/util/DerOutputStream
+sun/security/util/DerValue
+sun/security/util/ECParameters
+sun/security/util/ECUtil
+sun/security/util/FilePermCompat
+sun/security/util/HostnameChecker
+sun/security/util/IOUtils
+sun/security/util/KeyStoreDelegator
+sun/security/util/KnownOIDs
+sun/security/util/KnownOIDs$1
+sun/security/util/KnownOIDs$10
+sun/security/util/KnownOIDs$2
+sun/security/util/KnownOIDs$3
+sun/security/util/KnownOIDs$4
+sun/security/util/KnownOIDs$5
+sun/security/util/KnownOIDs$6
+sun/security/util/KnownOIDs$7
+sun/security/util/KnownOIDs$8
+sun/security/util/KnownOIDs$9
+sun/security/util/LazyCodeSourcePermissionCollection
+sun/security/util/MemoryCache
+sun/security/util/MemoryCache$CacheEntry
+sun/security/util/MemoryCache$QueueCacheEntry
+sun/security/util/MemoryCache$SoftCacheEntry
+sun/security/util/MessageDigestSpi2
+sun/security/util/NamedCurve
+sun/security/util/ObjectIdentifier
+sun/security/util/SecurityConstants
+sun/security/util/SecurityProperties
+sun/security/util/SecurityProviderConstants
+sun/security/util/SignatureFileVerifier
+sun/security/x509/AVA
+sun/security/x509/AVAKeyword
+sun/security/x509/AccessDescription
+sun/security/x509/AlgorithmId
+sun/security/x509/AuthorityInfoAccessExtension
+sun/security/x509/AuthorityKeyIdentifierExtension
+sun/security/x509/BasicConstraintsExtension
+sun/security/x509/CRLDistributionPointsExtension
+sun/security/x509/CertificateAlgorithmId
+sun/security/x509/CertificateExtensions
+sun/security/x509/CertificatePoliciesExtension
+sun/security/x509/CertificatePolicyId
+sun/security/x509/CertificateSerialNumber
+sun/security/x509/CertificateValidity
+sun/security/x509/CertificateVersion
+sun/security/x509/CertificateX509Key
+sun/security/x509/DNSName
+sun/security/x509/DistributionPoint
+sun/security/x509/Extension
+sun/security/x509/GeneralName
+sun/security/x509/GeneralNameInterface
+sun/security/x509/GeneralNames
+sun/security/x509/KeyIdentifier
+sun/security/x509/KeyUsageExtension
+sun/security/x509/OIDMap
+sun/security/x509/OIDMap$OIDInfo
+sun/security/x509/PKIXExtensions
+sun/security/x509/PolicyInformation
+sun/security/x509/RDN
+sun/security/x509/RFC822Name
+sun/security/x509/SerialNumber
+sun/security/x509/SubjectAlternativeNameExtension
+sun/security/x509/SubjectKeyIdentifierExtension
+sun/security/x509/URIName
+sun/security/x509/X500Name
+sun/security/x509/X509CertImpl
+sun/security/x509/X509CertInfo
+sun/security/x509/X509Key
+sun/text/resources/cldr/FormatData
+sun/text/resources/cldr/FormatData_en
+sun/util/PreHashedMap
+sun/util/calendar/AbstractCalendar
+sun/util/calendar/BaseCalendar
+sun/util/calendar/BaseCalendar$Date
+sun/util/calendar/CalendarDate
+sun/util/calendar/CalendarSystem
+sun/util/calendar/CalendarSystem$GregorianHolder
+sun/util/calendar/CalendarUtils
+sun/util/calendar/Gregorian
+sun/util/calendar/Gregorian$Date
+sun/util/cldr/CLDRBaseLocaleDataMetaInfo
+sun/util/cldr/CLDRLocaleProviderAdapter
+sun/util/locale/BaseLocale
+sun/util/locale/BaseLocale$Cache
+sun/util/locale/BaseLocale$Key
+sun/util/locale/InternalLocaleBuilder
+sun/util/locale/InternalLocaleBuilder$CaseInsensitiveChar
+sun/util/locale/LanguageTag
+sun/util/locale/LocaleObjectCache
+sun/util/locale/LocaleObjectCache$CacheEntry
+sun/util/locale/LocaleUtils
+sun/util/locale/ParseStatus
+sun/util/locale/StringTokenIterator
+sun/util/locale/provider/AvailableLanguageTags
+sun/util/locale/provider/CalendarDataUtility
+sun/util/locale/provider/DecimalFormatSymbolsProviderImpl
+sun/util/locale/provider/JRELocaleProviderAdapter
+sun/util/locale/provider/LocaleDataMetaInfo
+sun/util/locale/provider/LocaleProviderAdapter
+sun/util/locale/provider/LocaleProviderAdapter$Type
+sun/util/locale/provider/LocaleResources
+sun/util/locale/provider/LocaleResources$ResourceReference
+sun/util/locale/provider/ResourceBundleBasedAdapter
+sun/util/logging/PlatformLogger
+sun/util/logging/PlatformLogger$Bridge
+sun/util/logging/PlatformLogger$ConfigurableBridge
+sun/util/logging/PlatformLogger$ConfigurableBridge$LoggerConfiguration
+sun/util/logging/PlatformLogger$Level
+sun/util/logging/internal/LoggingProviderImpl
+sun/util/logging/internal/LoggingProviderImpl$LogManagerAccess
+sun/util/resources/Bundles
+sun/util/resources/Bundles$1
+sun/util/resources/Bundles$BundleReference
+sun/util/resources/Bundles$CacheKey
+sun/util/resources/Bundles$CacheKeyReference
+sun/util/resources/Bundles$Strategy
+sun/util/resources/LocaleData
+sun/util/resources/LocaleData$1
+sun/util/resources/LocaleData$LocaleDataStrategy

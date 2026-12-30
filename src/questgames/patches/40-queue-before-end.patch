@@ -1,0 +1,37 @@
+The lock of a Vulkan game's queue is left before its frame's End, which may wait for a thread that needs it (docs/quest-games.md,
+"Gorilla Tag stood still").
+
+diff --git a/src/runtime/hle/vrapi/submit.h b/src/runtime/hle/vrapi/submit.h
+--- a/src/runtime/hle/vrapi/submit.h
++++ b/src/runtime/hle/vrapi/submit.h
+@@ -9,6 +9,7 @@
+ //   // Before a layer is translated; returns the eye whose image goes first.
+ //   int begin_layer(const LayerHeader &, const XrView *eyes);
+ //   XrResult image(TextureSwapChain *, int slot, Rect, int eye, bool bottom_up, XrSwapchainSubImage &);
++//   void leave_queue();        // Encore: before the frame's End, which may wait for another thread's use of the queue
+ //   DrawnLayers *drawn();      // nullptr: layers no runtime layer shows exactly are left out
+ //   XrResult gather(std::vector<const XrCompositionLayerBaseHeader *> &);  // drawn layers' sources
+ //   XrResult finish(std::vector<const XrCompositionLayerBaseHeader *> &);  // images handed over
+@@ -186,6 +187,7 @@
+     };
+     owned = std::make_shared<const Owned>(Owned{std::move(storage), std::move(layers), images.retained()});
+   }
++  images.leave_queue();
+   r = session().end(&end, std::move(owned), std::move(completed));
+   if (XR_SUCCEEDED(r)) {
+     state().final_frame = (frame->flags & 4) != 0;
+diff --git a/src/runtime/hle/vrapi/swapchains.cpp b/src/runtime/hle/vrapi/swapchains.cpp
+--- a/src/runtime/hle/vrapi/swapchains.cpp
++++ b/src/runtime/hle/vrapi/swapchains.cpp
+@@ -491,6 +491,11 @@
+     submission_->fences = fences;
+   }
+   XrResult ready() const { return prepared_; }
++  // Encore: the host's next frame is begun on a thread of its own (session.cpp, ask_next_frame), under the queue's lock, and End waits for it:
++  // Gorilla Tag stood still for good at its first slow frame (2026-12-27). End takes the lock itself for the host's own.
++  void leave_queue() {
++    if (guest_queue_.owns_lock()) guest_queue_.unlock();
++  }
+   int begin_layer(const LayerHeader &header, const XrView *eyes) {
+     submission_->mirror_layer = header.type == 1;
+     submission_->projection = header.type == 1;

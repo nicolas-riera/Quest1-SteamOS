@@ -228,7 +228,8 @@ export component Checks-page inherits Body {
                         alignment: center;
                         horizontal-stretch: 0;
                         if c.busy : Busy { }
-                        if !c.busy : Icon { source: c.ok ? @image-url("icons/check.svg") : @image-url("icons/cross.svg"); tint: c.ok ? Theme.good : Theme.bad; }
+                        // (one that is right and has something to say all the same: orange)
+                        if !c.busy : Icon { source: c.ok ? @image-url("icons/check.svg") : @image-url("icons/cross.svg"); tint: !c.ok ? Theme.bad : c.help != "" ? Theme.warn : Theme.good; }
                     }
                     VerticalLayout {
                         alignment: center;

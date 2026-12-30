@@ -30,6 +30,7 @@
 // Q1A_WIDTH (overlay width in m, 2.67), Q1A_DEBUG=1. Exits when SteamVR quits (systemd starts it again).
 #include "q1frames.h"
 #include "q1overlay.h"
+#include "../memguard/q1_menuhold.h"
 
 #include <X11/Xatom.h>
 #include <X11/Xlib-xcb.h>
@@ -755,6 +756,7 @@ static void app_create(Window group, XID client, Window w)
 	a.dirty = {0, 0, W, H};
 	fprintf(stderr, "q1apps: \"%s\" (client 0x%lx, window 0x%lx) shown as %s\n", a.name.c_str(), client, group,
 	        a.key.c_str());
+	menuhold_wake(); // (the dashboard's pages may stand still beside a PC game)
 	VROverlay()->ShowDashboard(a.key.c_str());
 }
 
@@ -1227,6 +1229,7 @@ int main()
 				if (VROverlay()->IsActiveDashboardOverlay(a.ov) || t > a.show_until)
 					a.show_until = 0;
 				else {
+					menuhold_wake();
 					VROverlay()->ShowDashboard(a.key.c_str());
 					a.show_next = t + 0.5;
 				}

@@ -19,11 +19,12 @@ diff --git a/arch/arm64/include/uapi/asm/hwcap.h b/arch/arm64/include/uapi/asm/h
 diff --git a/arch/arm64/kernel/Makefile b/arch/arm64/kernel/Makefile
 --- a/arch/arm64/kernel/Makefile
 +++ b/arch/arm64/kernel/Makefile
-@@ -46,6 +46,7 @@
+@@ -46,7 +46,8 @@
  arm64-obj-$(CONFIG_PCI)			+= pci.o
  arm64-obj-$(CONFIG_ARMV8_DEPRECATED)	+= armv8_deprecated.o
  arm64-obj-y				+= lse_emul.o
 +arm64-obj-y				+= cpuid_emul.o
+ arm64-obj-$(CONFIG_COMPAT)		+= a32_run.o
  arm64-obj-$(CONFIG_ACPI)		+= acpi.o
  arm64-obj-$(CONFIG_RANDOMIZE_BASE)	+= kaslr.o
  arm64-obj-$(CONFIG_MSM_APP_API)		+= app_api.o

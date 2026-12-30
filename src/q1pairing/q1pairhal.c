@@ -5,7 +5,8 @@
 //   q1-pair-hal unpair <hex id>
 //   q1-pair-hal paired         the paired controllers, read only (with --raw: the HAL's records in hex; with
 //                              --serial: each id, then its serial number, "-" when the HAL has none: it knows it
-//                              only while the controller is connected. Personal data: never log it)
+//                              only while the controller is connected (personal data: never log it); its firmware's
+//                              version; and the version that Meta's library asks for, "-" when it has that one)
 //   q1-pair-hal watch <s>      a burst for Steam's page: for at most s seconds (or until SIGTERM) look for a
 //                              controller in pairing mode every 0.5 s, pair the first one found, and stop; one line
 //                              per attempt ("pair: result N").
@@ -63,6 +64,11 @@ _Static_assert(Q1_BUF_HAS_PARENT == BINDER_BUFFER_FLAG_HAS_PARENT, "HAS_PARENT")
 #define PAIRED_SIZE 448
 // PairedControllerInfo: +8 address, +0x18 serial number (char[16], libsyncboss's assembly_sn; seen 2026-12-23)
 #define PAIRED_SERIAL 0x18
+// +0x11 its firmware is not the one Meta's library asks for, +0x28 its version, +0xe8 the one asked for (char[64] each; read in the HAL, which copies
+// them from syncboss_input_device_info, 2026-12-28)
+#define PAIRED_FW_OTHER 0x11
+#define PAIRED_FW 0x28
+#define PAIRED_FW_EXPECTED 0xe8
 enum { LIST_IDS, LIST_RAW, LIST_SERIAL };
 
 static int bfd = -1;
@@ -266,11 +272,18 @@ static int list(uint32_t handle, const char *desc, uint32_t code, size_t elem, i
 		} else {
 			uint64_t addr;
 			memcpy(&addr, x + ADV_ADDR, 8);
-			char serial[17] = "";
-			if (what == LIST_SERIAL && elem == PAIRED_SIZE)
-				memcpy(serial, x + PAIRED_SERIAL, 16);
-			printf("%016llx%s%s\n", (unsigned long long)addr, what == LIST_SERIAL ? " " : "",
-			       what != LIST_SERIAL ? "" : *serial ? serial : "-");
+			printf("%016llx", (unsigned long long)addr);
+			if (what == LIST_SERIAL) {
+				char serial[17] = "", fw[16] = "", expected[16] = "";
+				if (elem == PAIRED_SIZE) {
+					memcpy(serial, x + PAIRED_SERIAL, 16);
+					memcpy(fw, x + PAIRED_FW, 15);
+					memcpy(expected, x + PAIRED_FW_EXPECTED, 15);
+				}
+				printf(" %s %s %s", *serial && !strchr(serial, ' ') ? serial : "-", *fw ? fw : "-",
+				       elem == PAIRED_SIZE && x[PAIRED_FW_OTHER] && *expected ? expected : "-");
+			}
+			printf("\n");
 		}
 	}
 	free_buffer(buf);

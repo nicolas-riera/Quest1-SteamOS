@@ -45,7 +45,7 @@
  "enc-installed": "Zainstalowano",
  "enc-installing": "Instalowanie",
  "enc-k1": "Gry ze sklepu Mety wymagają konta Meta i muszą być twoje. Encore nie omija żadnego zabezpieczenia: pyta Metę przy każdym uruchomieniu, a gra, której twoje konto nie posiada, nie ruszy. Tych gier nie można więc grać offline.",
- "enc-k2": "Gry 32-bitowe, należące do najstarszych, nie działają. W grach z setkami dodatków, takich jak utwory, kupione nie są jeszcze pobierane.",
+ "enc-k2": "W grach z setkami dodatków, takich jak utwory, kupione nie są jeszcze pobierane.",
  "enc-lib": "Z biblioteki pierwszego Questa, dla tych, którzy je mają",
  "enc-mb1": "38 MB",
  "enc-mb2": "412 MB",

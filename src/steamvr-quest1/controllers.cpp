@@ -35,6 +35,7 @@
 #include "hands.h"
 #include "quest_game.h"
 #include "handviz_shm.h"
+#include "../memguard/q1_menuhold.h"
 #include "../q1track/q1hands_wake.h"
 #include "../q1track/q1track_shm.h"
 #include "../q1wmr/q1vtouch_hal_shm.h"
@@ -373,6 +374,8 @@ const q1vthal_shm *HalSaid(double now)
 
 // --- the SteamVR device ---------------------------------------------------------------------------------
 
+static bool MetaTracking(); // controllers_xr.cpp
+
 class TouchController : public ITrackedDeviceServerDriver
 {
 public:
@@ -399,7 +402,9 @@ public:
 		                    left ? TrackedControllerRole_LeftHand : TrackedControllerRole_RightHand);
 		p->SetBoolProperty(container, Prop_DeviceProvidesBatteryStatus_Bool, false);
 		p->SetBoolProperty(container, Prop_DeviceCanPowerOff_Bool, false);
-		p->SetBoolProperty(container, Prop_WillDriftInYaw_Bool, true);
+		// Said of every controller until 2026-12-27, from the time of the IMU alone: SteamVR's OpenXR then gives a game the orientation as tracked and
+		// the position as not valid, and the games that look at it drew no controllers (Pistol Whip, Gorilla Tag, Phantom: docs/quest-games.md)
+		p->SetBoolProperty(container, Prop_WillDriftInYaw_Bool, !MetaTracking());
 		// legacy (pre-SteamVR Input) API
 		p->SetInt32Property(container, Prop_Axis0Type_Int32, k_eControllerAxis_Joystick);
 		p->SetInt32Property(container, Prop_Axis1Type_Int32, k_eControllerAxis_Trigger);
@@ -502,11 +507,15 @@ public:
 		if (!activated || last[c] == v)
 			return;
 		last[c] = v;
+		if (c == C_SYSTEM_CLICK && v != 0)
+			menuhold_wake(); // it opens the dashboard as it is let go
 		if (c == C_TRIGGER_VALUE || c == C_GRIP_VALUE || c == C_STICK_X || c == C_STICK_Y)
 			VRDriverInput()->UpdateScalarComponent(comp[c], v, 0);
 		else
 			VRDriverInput()->UpdateBooleanComponent(comp[c], v != 0, 0);
 	}
+	//! What SteamVR has of a control, a simulated press included
+	float Sent(Comp c) const { return std::max(0.f, last[c]); }
 
 	//! Update thread: the hand skeleton (31 bones, parent space), for both motion ranges
 	void UpdateSkeleton(const vr::VRBoneTransform_t *bones)

@@ -1,6 +1,10 @@
 # What of Venture's source is not in our engine: deleted by build.sh before it applies patches/ and files/. One path or
 # pattern a line. The reasons are in docs/quest-games.md, "What was cut".
-src/jit
+src/jit/tests
+src/jit/xbyak
+src/jit/dynarmic/backend/x64
+src/jit/dynarmic/backend/riscv64
+src/jit/dynarmic/backend/loongarch64
 src/launcher
 src/quest_layer
 src/android_app
@@ -9,11 +13,9 @@ src/runtime/layoutlib
 src/runtime/hle/steam
 src/runtime/platform/win32
 src/runtime/cpu/dynarmic_backend.cpp
-src/runtime/cpu/dynarmic_a32_backend.cpp
 src/runtime/cpu/block_list.cpp
 src/runtime/cpu/portable_cache.cpp
 src/runtime/cpu/pretranslate.cpp
-src/runtime/cpu/jit_backend.h
 src/runtime/platform/posix/mirror_process.cpp
 src/runtime/platform/posix/steam_client.cpp
 src/runtime/platform/posix/low_memory_startup.cpp

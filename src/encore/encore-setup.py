@@ -11,6 +11,8 @@
                                    was copied from a PC: docs/pc-access.md) and USB storage
   encore-setup.py front            the dashboard on Encore's window, once it is there (a game did not run: it says why)
   encore-setup.py vrkey GAME       (encore-run) a game's application key in SteamVR, by itself on a line
+  encore-setup.py ready            (once the engine is put together) what makes the games start faster
+  encore-setup.py renew            (each start of the headset) an engine that is there becomes this version's, before a game is started with the last one's
   encore-setup.py remove           delete the engine (the games and the account stay)
 
 The engine is two programs of ours (src/questgames, GPL-3.0-or-later, installed with the system) beside files that
@@ -44,9 +46,26 @@ SIZE = 67479868
 NEEDED = re.compile(r"(java/.+|licenses/.+|LICENSE|venture-(framework|java-bridge)\.jar|lib(EGL|GLESv2)\.so|"
                     r"lib(avcodec|avformat|avutil|swresample|swscale)\.so\.\d+|libsqlite3\.so\.0)\Z")
 OURS = ("encore-engine", "encore-cli")
-# methods of Android's that Venture's Java half lacks and that have nothing to do here: a game that calls one is ended (#212)
+# After a start of the headset with a new engine: by then Steam is open, and what makes the games ready (640 MB of memory) no longer stands in its way
+READY_AFTER_S = 150
+# What Venture's Java half lacks of Android: a game that asks for it is ended (#212). It is added, empty (tools/encore_api.py)
 FRAMEWORK = "venture-framework.jar"
-EMPTY_METHODS = (("android/view/Window.class", "setSustainedPerformanceMode", "(Z)V", 2),)  # 2: the slots of `this` and its argument
+API = "android-api.txt"
+# Java's own archive of classes read and checked before (share_classes), where it looks for it by itself, and what is in it
+CLASSES = "java-classes.txt"
+SHARED = "java/jdk/lib/server/classes.jsa"
+# The object that a game's OpenGL context gives in Java, and the kinds of it that a game may take it for (with_gl)
+GL_CONTEXT = "javax/microedition/khronos/egl/EGLContext"
+GL_KINDS = ["javax/microedition/khronos/opengles/" + k for k in ("GL10", "GL10Ext", "GL11", "GL11Ext", "GL11ExtensionPack")]
+GL_OBJECT = "encore/GlObject"
+# What writes the certificates that a game trusts, at each start: the engine does it, and asks for this one when it has to be done (encore/trust_roots.h)
+RUNTIME = "com/venture/runtime/RuntimeEnvironment"
+TRUST = ("installNativeOpenSslCaBundle", "(Lcom/venture/runtime/RuntimeEnvironment;)V")
+ONCE = "encoreWriteTrust"
+# The program that converts a game's Java code may take 2 GB, and takes them: 1.8 for YouTube VR's 16 MB of code, on a headset that has 4. With 640 MB
+# it held 553 and needed 66 s instead of 63 (2026-12-27)
+CONVERTER = "java/dex/classes/com/venture/dex/ApkCache.class"
+CONVERTER_HEAP = (b"-Xmx2g", b"-Xmx640m")
 
 LIB = os.environ.get("ENCORE_LIB", "/usr/local/lib/encore")
 DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "encore")
@@ -70,8 +89,8 @@ def say(**line):
 
 def identity(lib=LIB):
     """This version of the engine: the release it is made from, what we add to it and our two programs."""
-    h = hashlib.sha256((SHA256 + repr(EMPTY_METHODS)).encode())
-    for name in OURS:
+    h = hashlib.sha256((SHA256 + repr(CONVERTER_HEAP) + ONCE).encode())
+    for name in (*OURS, API):
         try:
             with open(os.path.join(lib, name), "rb") as f:
                 for block in iter(lambda: f.read(1 << 20), b""):
@@ -89,8 +108,9 @@ def stamp(folder):
         return []
 
 
-def ready():
-    """True when the engine is there; put together again, without a download, when a new SteamOS brought other programs."""
+def ready(then=None):
+    """True when the engine is there; put together again, without a download, when a new SteamOS brought other programs. Then what makes the games
+    start faster, by a program of its own (`then` in its place)."""
     now = stamp(ENGINE)
     if len(now) == 2 and now[1] == identity():
         return True
@@ -98,56 +118,274 @@ def ready():
     if not os.path.isdir(source):
         return False
     assemble(source, ENGINE)
+    (then or games_ready)()
     return True
 
 
-def with_method(data, name, kind, slots):
-    """The class file `data` with one more public method, which returns nothing and does nothing; as it was if it has it."""
+def read_class(data):
+    """What a class file says: (its name, what it comes from, {(name, descriptor)} of its fields and methods, where its pool ends, its fields and
+    its methods begin and those end)."""
     def u2(at):
         return struct.unpack_from(">H", data, at)[0]
 
-    texts, at, i, count = {}, 10, 1, u2(8)
+    texts, classes, at, i, count = {}, {}, 10, 1, u2(8)
     while i < count:
         tag = data[at]
         if tag == 1:
-            texts[i] = data[at + 3:at + 3 + u2(at + 1)]
+            texts[i] = data[at + 3:at + 3 + u2(at + 1)].decode("utf-8", "replace")
             at += 3 + u2(at + 1)
         else:
+            if tag == 7:
+                classes[i] = u2(at + 1)
             at += {5: 9, 6: 9, 7: 3, 8: 3, 15: 4, 16: 3, 19: 3, 20: 3}.get(tag, 5)
         i += 2 if tag in (5, 6) else 1  # a long or a double takes two numbers
-    pool = at
+    marks, members = [at], set()
+    above = [texts[classes[u2(a)]] for a in [at + 4, *range(at + 8, at + 8 + 2 * u2(at + 6), 2)] if u2(a)]
+    name = texts[classes[u2(at + 2)]]
     at += 8 + 2 * u2(at + 6)
-    for members in ("fields", "methods"):
-        many, start = u2(at), at
+    for _ in range(2):  # its fields, then its methods
+        marks.append(at)
         at += 2
-        for _ in range(many):
-            if members == "methods" and (texts[u2(at + 2)], texts[u2(at + 4)]) == (name.encode(), kind.encode()):
-                return data
+        for _ in range(u2(marks[-1])):
+            members.add((texts[u2(at + 2)], texts[u2(at + 4)]))
             attributes = u2(at + 6)
             at += 8
             for _ in range(attributes):
                 at += 6 + struct.unpack_from(">I", data, at + 2)[0]
-    added = b"".join(b"\x01" + struct.pack(">H", len(t)) + t for t in (name.encode(), kind.encode(), b"Code"))
-    code = struct.pack(">HHIBHH", 0, slots, 1, 0xB1, 0, 0)  # 0xB1: return
-    method = struct.pack(">HHHHHI", 1, count, count + 1, 1, count + 2, len(code)) + code
-    return (data[:8] + struct.pack(">H", count + 3) + data[10:pool] + added + data[pool:start] + struct.pack(">H", many + 1)
-            + data[start + 2:at] + method + data[at:])
+    return name, above, members, *marks, at
+
+
+class Pool:
+    """Constants for a class file, numbered from `first`."""
+    def __init__(self, first):
+        self.first, self.made = first, []
+
+    def add(self, constant):
+        if constant not in self.made:
+            self.made.append(constant)
+        return self.first + self.made.index(constant)
+
+    def text(self, t):
+        return self.add(b"\x01" + struct.pack(">H", len(t)) + t.encode())
+
+    def named(self, name):
+        return self.add(b"\x07" + struct.pack(">H", self.text(name)))
+
+    def constructor(self, name, kind):
+        both = self.add(b"\x0c" + struct.pack(">HH", self.text("<init>"), self.text(kind)))
+        return self.add(b"\x0a" + struct.pack(">HH", self.named(name), both))
+
+
+def given(kind):
+    return re.findall(r"\[*(?:L[^;]+;|.)", kind[1:kind.index(")")])
+
+
+def written(pool, members, above=None):
+    """([its fields], [its methods]) for a class file: methods that do nothing and answer 0, false or null. above: (the class above it, the
+    descriptor of a constructor of that one), for its own constructors."""
+    none = {"J": b"\x09", "F": b"\x0b", "D": b"\x0e", "L": b"\x01", "[": b"\x01"}  # the constant of a type; the others are an int's
+    back = {"V": b"\xb1", "J": b"\xad", "F": b"\xae", "D": b"\xaf", "L": b"\xb0", "[": b"\xb0"}
+    fields, methods = [], []
+    for name, kind, mark in members:
+        static = mark == "+"
+        head = struct.pack(">HHH", 9 if static else 0x401 if mark == "-" else 1, pool.text(name), pool.text(kind))
+        if "(" not in kind:
+            fields.append(head + b"\0\0")
+            continue
+        if mark == "-":
+            methods.append(head + b"\0\0")
+            continue
+        slots, deep = (not static) + sum(2 if t in ("J", "D") else 1 for t in given(kind)), 2
+        what = kind[kind.index(")") + 1]
+        body = (b"" if what == "V" else none.get(what, b"\x03")) + back.get(what, b"\xac")
+        if name == "<init>":
+            asked = given(above[1])
+            body = b"\x2a" + b"".join(none.get(t[0], b"\x03") for t in asked) + b"\xb7" + struct.pack(">H", pool.constructor(*above)) + body
+            deep = 1 + 2 * len(asked)
+        code = struct.pack(">HHI", deep, slots, len(body)) + body + bytes(4)
+        methods.append(head + struct.pack(">HHI", 1, pool.text("Code"), len(code)) + code)
+    return fields, methods
+
+
+def with_members(data, members):
+    """The class file `data` with more public members, [(name, descriptor, "+" for a static one)]."""
+    end, fields_at, methods_at, over = read_class(data)[3:]
+    count = struct.unpack_from(">H", data, 8)[0]
+    pool = Pool(count)
+    fields, methods = written(pool, members)
+
+    def more(at, made):
+        return struct.pack(">H", struct.unpack_from(">H", data, at)[0] + len(made))
+
+    return b"".join([data[:8], struct.pack(">H", count + len(pool.made)), data[10:end], *pool.made, data[end:fields_at], more(fields_at, fields),
+                     data[fields_at + 2:methods_at], *fields, more(methods_at, methods), data[methods_at + 2:over], *methods, data[over:]])
+
+
+def giving_new(data, method, name):
+    """The class file `data`, whose `method` (name, descriptor) answers a new object of class `name`."""
+    end, _, methods_at = read_class(data)[3:6]
+    pool = Pool(struct.unpack_from(">H", data, 8)[0])
+    static = struct.pack(">HH", pool.text(method[0]), pool.text(method[1]))
+    body = b"\xbb" + struct.pack(">H", pool.named(name)) + b"\x59\xb7" + struct.pack(">H", pool.constructor(name, "()V")) + b"\xb0"
+    code = struct.pack(">HHI", 2, 1 + sum(2 if t in ("J", "D") else 1 for t in given(method[1])), len(body)) + body + bytes(4)
+    code = struct.pack(">HHI", 1, pool.text("Code"), len(code)) + code
+    at = methods_at + 2
+    for _ in range(struct.unpack_from(">H", data, methods_at)[0]):
+        flags, *named, attributes = struct.unpack_from(">HHHH", data, at)
+        begin, at = at, at + 8
+        for _ in range(attributes):
+            at += 6 + struct.unpack_from(">I", data, at + 2)[0]
+        if tuple(text_of(data, i) for i in named) == method:
+            return b"".join([data[:8], struct.pack(">H", pool.first + len(pool.made)), data[10:end], *pool.made, data[end:begin],
+                             struct.pack(">H", flags), static, code, data[at:]])
+    return data  # another Venture has it no more
+
+
+def handed_over(data, method, name):
+    """The class file `data`, whose `method` (name, descriptor) has the name `name` now, and a native one in its place."""
+    end, _, methods_at = read_class(data)[3:6]
+    first, count, at = struct.unpack_from(">H", data, 8)[0], struct.unpack_from(">H", data, methods_at)[0], methods_at + 2
+    for _ in range(count):
+        flags, *named, attributes = struct.unpack_from(">HHHH", data, at)
+        if tuple(text_of(data, i) for i in named) == method:
+            native = struct.pack(">HHHH", flags | 0x100, *named, 0)
+            return b"".join([data[:8], struct.pack(">H", first + 1), data[10:end], b"\x01" + struct.pack(">H", len(name)) + name.encode(), data[end:methods_at],
+                             struct.pack(">H", count + 1), native, data[methods_at + 2:at + 2], struct.pack(">H", first), data[at + 4:]])
+        at += 8
+        for _ in range(attributes):
+            at += 6 + struct.unpack_from(">I", data, at + 2)[0]
+    return data  # another Venture has it no more
+
+
+def text_of(data, number):
+    """A text of the class file's pool by its number."""
+    at, i = 10, 1
+    while i < number:
+        tag = data[at]
+        at += 3 + struct.unpack_from(">H", data, at + 1)[0] if tag == 1 else {5: 9, 6: 9, 7: 3, 8: 3, 15: 4, 16: 3, 19: 3, 20: 3}.get(tag, 5)
+        i += 2 if tag in (5, 6) else 1
+    return data[at + 3:at + 3 + struct.unpack_from(">H", data, at + 1)[0]].decode("utf-8", "replace") if data[at] == 1 else None
+
+
+def new_class(name, kind, above, members, constructor):
+    """A class file of its own. above: the class above it, but for an interface, then the interfaces. constructor: the descriptor of one above."""
+    flags = {"interface": 0x601, "@interface": 0x2601}.get(kind, 0x21)
+    parents = above if flags == 0x21 else ["java/lang/Object", *above]
+    pool = Pool(1)
+    fields, methods = written(pool, members, (parents[0], constructor))
+    head = struct.pack(">HHHH", flags, pool.named(name), pool.named(parents[0]), len(parents) - 1) + b"".join(
+        struct.pack(">H", pool.named(i)) for i in parents[1:])
+    return b"".join([b"\xca\xfe\xba\xbe", struct.pack(">HHH", 0, 65, len(pool.made) + 1), *pool.made, head, struct.pack(">H", len(fields)), *fields,
+                     struct.pack(">H", len(methods)), *methods, b"\0\0"])
+
+
+def missing():
+    """{class: ([its kind and what it comes from], for one that is not there at all, [(name, descriptor, mark)])} of API."""
+    out = {}
+    with open(os.path.join(LIB, API), encoding="ascii") as f:
+        for line in f:
+            if line.startswith(" "):
+                m = re.match(r" ([^ (]+) ?(\(.*\))?([^+-]+)([+-]?)$", line.rstrip("\n"))
+                members.append((m[1], (m[2] or "") + m[3], m[4]))
+            elif not line.startswith("#"):
+                name, *more = line.split()
+                members = []
+                out[name] = (more, members)
+    return out
+
+
+def forebears(jar):
+    """{class: (what it comes from, its fields and methods)} of a jar."""
+    with zipfile.ZipFile(jar) as z:
+        read = (read_class(z.read(n)) for n in z.namelist() if n.endswith(".class"))
+        return {c[0]: (c[1], c[2]) for c in read}
 
 
 def complete(jar):
-    """Venture's Java half with EMPTY_METHODS. Only the classes concerned are written again, at the end: a zip is read by its index."""
+    """Venture's Java half with API. Only the classes concerned are written again, at the end: a zip is read by its index."""
+    known = forebears(jar)
+    api = missing()
+
+    def has(name, member):  # another Venture may have it, there or in what the class comes from: an empty one must not hide it
+        above, members = known.get(name, ((), ()))
+        return member in members or any(has(a, member) for a in above)
+
+    def constructor(name):  # the shortest one
+        own = known[name][1] if name in known else [m[:2] for m in api[name][1]] if name in api else []
+        if name == "java/lang/Enum":
+            return "(Ljava/lang/String;I)V"
+        return min((k for n, k in own if n == "<init>"), key=lambda k: len(given(k)), default="()V")
+
     new = jar + ".new"
     shutil.copyfile(jar, new)  # `jar` is a link to the release's own file, which stays as it came
     with zipfile.ZipFile(new, "a", zipfile.ZIP_DEFLATED) as z:
-        for entry, name, kind, slots in EMPTY_METHODS:
-            info = z.getinfo(entry)
-            data = z.read(info)
-            more = with_method(data, name, kind, slots)
-            if more != data:
+        for name, (more, members) in api.items():
+            if name in known:
+                wanted = [m for m in members if m[0] != "<init>" and not has(name, m[:2])]
+                if not wanted:
+                    continue
+                info = z.getinfo(name + ".class")
+                data = with_members(z.read(info), wanted)
                 z.filelist.remove(info)
-                del z.NameToInfo[entry]
-                z.writestr(entry, more)
+                del z.NameToInfo[info.filename]
+            elif more:
+                kind, *above = more
+                if kind == "class" and not any(m[0] == "<init>" for m in members):
+                    members = [*members, ("<init>", "()V", "")]
+                data = new_class(name, kind, above, members, constructor(above[0]) if above else "()V")
+            else:
+                continue  # another Venture has it no more
+            z.writestr(name + ".class", data)
     os.replace(new, jar)
+
+
+def with_gl(jar):
+    """What a game gets that asks its OpenGL context for the object of OpenGL ES 1 (EGLContext.getGL). Venture says null, and what Android's own
+    GLSurfaceView does with it, which engines have a copy of (Godot), ends there. None of them calls it: they draw by GLES20 or in C. Its
+    methods do nothing, as for a picture that is not drawn."""
+    known = forebears(jar)
+    if not all(c in known for c in (GL_CONTEXT, GL_KINDS[0])) or GL_OBJECT in known:
+        return
+    kinds = [k for k in GL_KINDS if k in known]
+    members = sorted({m for k in kinds for m in known[k][1] if "(" in m[1] and m[0] != "<clinit>"})
+    new = jar + ".new"
+    shutil.copyfile(jar, new)
+    with zipfile.ZipFile(new, "a", zipfile.ZIP_DEFLATED) as z:
+        info = z.getinfo(GL_CONTEXT + ".class")
+        data = giving_new(z.read(info), ("getGL", "()Ljavax/microedition/khronos/opengles/GL;"), GL_OBJECT)
+        z.filelist.remove(info)
+        del z.NameToInfo[info.filename]
+        z.writestr(GL_CONTEXT + ".class", data)
+        z.writestr(GL_OBJECT + ".class", new_class(GL_OBJECT, "class", ["java/lang/Object", *kinds], [("<init>", "()V", "")] + [(*m, "") for m in members], "()V"))
+    os.replace(new, jar)
+
+
+def with_trust(jar):
+    """Venture's Java half, whose certificates the engine has written once (ONCE)."""
+    with zipfile.ZipFile(jar) as z:
+        if RUNTIME + ".class" not in z.namelist() or (ONCE, TRUST[1]) in read_class(z.read(RUNTIME + ".class"))[2]:
+            return
+    new = jar + ".new"
+    shutil.copyfile(jar, new)
+    with zipfile.ZipFile(new, "a", zipfile.ZIP_DEFLATED) as z:
+        info = z.getinfo(RUNTIME + ".class")
+        data = z.read(info)
+        z.filelist.remove(info)
+        del z.NameToInfo[info.filename]
+        z.writestr(RUNTIME + ".class", handed_over(data, TRUST, ONCE))
+    os.replace(new, jar)
+
+
+def lighten(path):
+    """The converter with CONVERTER_HEAP: a text of a class file has its length before it, and nothing in the file counts from its start."""
+    with open(path, "rb") as f:
+        data = f.read()
+    old, new = (b"\x01" + struct.pack(">H", len(t)) + t for t in CONVERTER_HEAP)
+    if data.count(old) != 1:
+        return  # another Venture: it converts as it does there
+    with open(path + ".new", "wb") as f:  # `path` is a link to the release's own file
+        f.write(data.replace(old, new))
+    os.replace(path + ".new", path)
 
 
 def assemble(source, target):
@@ -156,6 +394,10 @@ def assemble(source, target):
     shutil.rmtree(new, ignore_errors=True)
     shutil.copytree(source, new, copy_function=os.link)
     complete(os.path.join(new, FRAMEWORK))
+    with_gl(os.path.join(new, FRAMEWORK))
+    with_trust(os.path.join(new, FRAMEWORK))
+    if os.path.exists(os.path.join(new, CONVERTER)):
+        lighten(os.path.join(new, CONVERTER))
     for name in OURS:
         shutil.copy2(os.path.join(LIB, name), os.path.join(new, name))
         os.chmod(os.path.join(new, name), 0o755)
@@ -163,6 +405,47 @@ def assemble(source, target):
         f.write("%s %s\n" % (VERSION, identity()))
     shutil.rmtree(target, ignore_errors=True)
     os.rename(new, target)
+
+
+def games_ready():
+    """What the games' first starts had made ready was for the Java half of before."""
+    try:
+        subprocess.Popen([sys.executable, os.path.abspath(__file__), "ready"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except OSError:
+        pass
+
+
+def share_classes():
+    """Java's archive of the 2300 classes that each game's start reads, unpacks and verifies. Java takes it only for the very files that it was made from,
+    and starts as before without it."""
+    jars = os.pathsep.join(os.path.join(ENGINE, name) for name in (FRAMEWORK, "venture-java-bridge.jar"))  # as the engine names them
+    shared = os.path.join(ENGINE, SHARED)
+    try:
+        r = subprocess.run(["nice", os.path.join(ENGINE, "java/jdk/bin/java"), "-Xshare:dump", "-XX:+UseSerialGC", "-XX:SharedClassListFile=" + os.path.join(LIB, CLASSES),
+                            "-XX:SharedArchiveFile=" + shared + ".new", "-cp", jars], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=120)
+        if r.returncode == 0:
+            os.replace(shared + ".new", shared)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def renew():
+    """At each start of the headset. Only Encore's window looked whether the engine is this system's, so who starts the games from Steam's library kept
+    the engine of before an update, with all that had been fixed since (2026-12-29)."""
+    def later():
+        time.sleep(READY_AFTER_S)
+        make_ready()
+
+    if stamp(ENGINE):
+        ready(later)
+
+
+def make_ready():
+    """What makes the games start faster, by a program that nothing waits for."""
+    share_classes()
+    os.execv(os.path.join(LIB, "encore-run"), [os.path.join(LIB, "encore-run"), "prepare"])
 
 
 def download(part, stop):
@@ -237,6 +520,7 @@ def get():
         unpack(part, source)
         os.unlink(part)
     assemble(source, ENGINE)
+    games_ready()
     for name in os.listdir(base):  # an older release's files
         if name.startswith("venture-") and name != os.path.basename(source):
             shutil.rmtree(os.path.join(base, name), ignore_errors=True)
@@ -395,19 +679,24 @@ JS = """(async (op) => {
     if (A.SetShortcutIcon) await A.SetShortcutIcon(op.id, op.icon);
     return {ok: true};
   }
+  const S = window.appStore, known = S && S.GetAppOverviewByAppID, has = (id) => S.GetAppOverviewByAppID(id);
+  if (op.strays) {  // ours by the name that Steam makes of our program's path before the entry is given its own
+    const all = (known && S.allApps) || [], out = all.filter((a) => a.display_name === 'encore"' && !op.strays.includes(a.appid));
+    for (const a of out) await A.RemoveShortcut(a.appid);
+    return {ok: true, removed: out.length};
+  }
   const id = await A.AddShortcut(op.name, op.exe, op.dir, op.args);
   if (typeof id !== "number") return {missing: true};
   await wait(500);
+  if (known) {  // a number is no proof: with nobody signed in Steam gives one too, and keeps nothing. A busy Steam takes its time
+    for (let i = 0; i < 40 && !has(id); i++) await wait(500);
+    if (!has(id)) { await A.RemoveShortcut(id); return {lost: true}; }
+  }
   const set = async (f, v) => { if (A[f]) await A[f](id, v); };
   await set("SetShortcutName", op.name);
   await set("SetShortcutExe", op.exe);
   await set("SetShortcutStartDir", op.dir);
   await set(A.SetAppLaunchOptions ? "SetAppLaunchOptions" : "SetShortcutLaunchOptions", op.args);
-  const S = window.appStore, has = () => S.GetAppOverviewByAppID(id);
-  if (S && S.GetAppOverviewByAppID) {  // a number is no proof: with nobody signed in Steam gives one too, and keeps nothing
-    for (let i = 0; i < 20 && !has(); i++) await wait(500);
-    if (!has()) return {lost: true};
-  }
   return {id};
 })(%s)"""
 
@@ -680,6 +969,8 @@ def entries(end):
         if never_kept():
             state = {}
         want = {APP: {"name": "Encore"}, **installed()}
+        # an entry that Steam made only after it was given up stayed beside the next one, as `encore"` (worn, 2026-12-27)
+        ask(strays=[n for n in state.values() if n is not None])
         for _ in follow(want, state, ask, by_link):  # written at each step: an entry is never added twice
             with open(STATE + ".new", "w", encoding="utf-8") as f:
                 json.dump(state, f)
@@ -741,6 +1032,10 @@ def main(argv):
             say(ok=True)
         elif command == "get":
             get()
+        elif command == "ready" and not args:
+            make_ready()
+        elif command == "renew" and not args:
+            renew()
         elif command == "browse" and len(args) == 1:
             browse(args[0])
         elif command == "callback" and len(args) == 1:

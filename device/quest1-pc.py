@@ -191,6 +191,13 @@ def versions(top="/sysroot", running="/run/quest1-root"):
     }
 
 
+def old_pads(folder="/run/q1track"):
+    """The connected Touch controllers that do nothing because their firmware is too old (issue #267, fakelogd's lists): [hand, version]."""
+    old = dict(line.split() for line in read(folder + "/ctlfirmware").splitlines() if len(line.split()) == 2)
+    pads = (line.split() for line in read(folder + "/controllers").splitlines())
+    return [["left" if p[1] == "1" else "right", old[p[0][:8]]] for p in pads if len(p) >= 3 and p[2] == "1" and p[0][:8] in old]
+
+
 def state(psy="/sys/class/power_supply"):
     level = read(psy + "/battery/capacity").strip()
     s = os.statvfs(next((p for p in ("/sysroot", "/userdata") if os.path.ismount(p)), "/"))
@@ -200,6 +207,7 @@ def state(psy="/sys/class/power_supply"):
         or read(psy + "/battery/status").strip() in ("Charging", "Full"),
         "used": (s.f_blocks - s.f_bfree) * s.f_frsize, "size": s.f_blocks * s.f_frsize,
         "asleep": os.path.exists("/run/quest1-standby"),
+        "old_pads": old_pads(),
     }, **versions())
 
 

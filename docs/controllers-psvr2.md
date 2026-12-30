@@ -188,7 +188,8 @@ for 80 s in front of the headset. What was recorded: the light spots of the four
   is not the grip's value. Their serials are not the WMR ones': Steam Link VR's shim moves those by 10 cm into the Touch's frame, where
   these are already.
 - **Render models**: the installation and each update download Sony's two, put together and hosted by the contributor of the tracking
-  (`installer/sources.json`, `sense_models`, by its sha256), into `/usr/lib/quest1/rendermodels`; none is in this repository or a release. Without them
+  (`installer/sources.json`, `sense_models`, by its sha256), into `/usr/lib/quest1/rendermodels`; none is in this repository or a release. An installation that could not
+  get them downloads them later by itself ([updates.md](updates.md), "What an install goes on without"). Without them
   (the server gone), the user's own two folders `playstation_vr2_sense_left` and `_right` in `/home/steamos/rendermodels`, which
   `src/steamvr-quest1/sensemodel.py` makes from their PS VR2 app; without those either, the Touch's.
 - **The parser holds on a pair** [M]: every button, touch and axis, no report refused in several minutes, 100 to 125 a second, gaps up to 65 ms.

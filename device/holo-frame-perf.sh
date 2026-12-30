@@ -5,8 +5,9 @@
 #    daemon not present" in its log otherwise): Manual GPU Clock (KGSL devfreq) and the performance profiles
 #    (CPU/GPU ceilings). device/q1-steamos-manager.py; runs as steamos on Steam's session bus.
 #  - q1-perfhud.service: the Performance Overlay Level (Steam writes <Steam>/config/mangohud.conf for mangoapp, which
-#    needs gamescope: absent here) drawn as a head-locked SteamVR overlay. src/q1perfhud, built by tools/build-native.sh
-#    (/usr/local/bin/q1-perfhud). Steam writes that file only when told mangoapp is there: steam.service's drop-in.
+#    needs gamescope: absent here) as a head-locked SteamVR overlay. src/q1perfhud, built by tools/build-native.sh
+#    (/usr/local/bin/q1-perfhud), shows the picture of the Frame's own mangoapp (/usr/lib/quest1/mangoapp, fetched by the
+#    installer), or its own numbers without it. Steam writes that file only when told mangoapp is there: steam.service's drop-in.
 #  - The Performance tab itself: src/gamescopeid preloaded into Steam (IN_GAMESCOPE), and q1-steamui-patch.service,
 #    which keeps the web UI off the per-game VR overlay browsers IN_GAMESCOPE also turns on, and sends the VR
 #    keyboard's keys in Steam's own pages through SteamVR rather than XTest (device/q1-steamui-patch.py).
@@ -15,10 +16,12 @@ case "$1" in
 install) ;;
 uninstall)
 	systemctl disable --now q1-steamos-manager.service q1-perfhud.service q1-steamui-patch.service 2>/dev/null || true
+	systemctl disable --now quest1-steam-page.path 2>/dev/null || true
+	rm -f /etc/systemd/system/quest1-steam-page.path /etc/systemd/system/quest1-steam-page.service /usr/local/sbin/quest1-steam-page
 	rm -f /etc/systemd/system/q1-steamos-manager.service /etc/systemd/system/q1-perfhud.service \
 		/etc/systemd/system/q1-steamui-patch.service /usr/local/sbin/q1-steamui-patch \
 		/etc/systemd/system/steam.service.d/q1-perfhud.conf /etc/systemd/system/quest1-steamvr.service.wants/q1-perfhud.service \
-		/usr/local/sbin/q1-steamos-manager /usr/local/sbin/q1-steamos-manager-perms /usr/local/lib/libquest1_gamescopeid.so \
+		/usr/local/sbin/q1-mangoapp-sys /usr/local/sbin/q1-steamos-manager /usr/local/sbin/q1-steamos-manager-perms /usr/local/lib/libquest1_gamescopeid.so \
 		/usr/share/dbus-1/system.d/com.steampowered.SteamOSManager1.conf
 	systemctl daemon-reload
 	exit 0 ;;
@@ -109,10 +112,83 @@ User=steamos
 # Steam's CEF opens its remote debugging port (127.0.0.1:8080 only) when this file exists in its root
 ExecStartPre=/bin/sh -c 'mkdir -p /home/steamos/.local/share/Steam && touch /home/steamos/.local/share/Steam/.cef-enable-remote-debugging'
 ExecStart=/usr/bin/python3 -u /usr/local/sbin/q1-steamui-patch
+# what it asks of quest1-steam-page.path; gone with it, and so with each restart of Steam
+RuntimeDirectory=q1-steamui-patch
 Restart=always
 RestartSec=5
 Nice=5
 EOF
+
+# Steam without its page in VR (class VrPage in q1-steamui-patch.py, issue #291) is started again: twice an hour at most, and never
+# before somebody has signed in, where it shows other pages
+cat > /usr/local/sbin/quest1-steam-page <<'EOF'
+#!/bin/sh
+rm -f /run/q1-steamui-patch/no-vr-page
+[ ! -e /etc/steamos-oobe-image ] && grep -qs '"AccountName"' /home/steamos/.local/share/Steam/config/loginusers.vdf || exit 0
+T=${TIMES:-/run/quest1-steam-page}
+read -r now rest < /proc/uptime
+now=${now%.*}
+before=$(tail -n 2 "$T" 2>/dev/null | head -n 1)
+if [ "$(tail -n 2 "$T" 2>/dev/null | wc -l)" = 2 ] && [ $((now - before)) -lt 3600 ]; then
+	echo "Steam lacks its page in VR, and was started again twice in the last hour: left as it is"
+	exit 0
+fi
+echo "$now" >> "$T"
+echo "Steam lacks its page in VR: started again"
+exec systemctl restart steam.service
+EOF
+chmod 755 /usr/local/sbin/quest1-steam-page
+cat > /etc/systemd/system/quest1-steam-page.path <<'EOF'
+[Unit]
+Description=Steam lacks its page in VR
+
+[Path]
+PathExists=/run/q1-steamui-patch/no-vr-page
+
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > /etc/systemd/system/quest1-steam-page.service <<'EOF'
+[Unit]
+Description=Steam started again, for its page in VR
+# the limit is the script's: systemd's would end the .path unit too, until a restart
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/quest1-steam-page
+EOF
+
+# mangoapp reads the chip from the kernel's files, as an AMD one (src/q1perfhud/mangoapp.h): q1-perfhud writes these, and its unit
+# shows them to both in the place of the real ones. The rest of /sys/class is there as it is: the graphics driver needs its part.
+cat > /usr/local/sbin/q1-mangoapp-sys <<'EOF'
+#!/bin/sh
+# (/proc/1/root: the real ones, also from where the unit shows these)
+D=${1:-/run/q1-mangoapp} SYS=${SYS:-/proc/1/root/sys/class}
+C=$D/class G=$D/pci/0000:00:00.0
+rm -rf "$D"
+[ -x "${APP:-/usr/lib/quest1/mangoapp/mangoapp}" ] || exit 0
+mkdir -p $C $G/hwmon/hwmon0 $D/drivers/amdgpu $D/bus/pci
+cp -a $SYS/. $C/ 2>/dev/null
+rm -rf $C/drm $C/hwmon $C/powercap $C/thermal $C/power_supply
+mkdir -p $C/drm/renderD128 $C/hwmon $C/thermal/thermal_zone0 $C/power_supply
+cp -a $SYS/power_supply/battery $C/power_supply/ 2>/dev/null
+ln -s $D/drivers/amdgpu $G/driver
+ln -s $D/bus/pci $G/subsystem
+ln -s $G $C/drm/renderD128/device
+ln -s $G $D/gpu
+ln -s $C/thermal/thermal_zone0/temp $D/cpu_temp
+echo cpu0-thermal > $C/thermal/thermal_zone0/type
+echo 0x1002 > $G/vendor
+echo 0x0001 > $G/device
+grep -s MemTotal /proc/meminfo | while read -r _ kb _; do echo $((kb * 1024)); done > $G/mem_info_vram_total
+W="$G/gpu_busy_percent $G/mem_info_vram_used $G/hwmon/hwmon0/temp1_input $G/hwmon/hwmon0/freq1_input $C/thermal/thermal_zone0/temp"
+for f in $W; do echo 0 > "$f"; done
+: > $D/mangohud.conf
+[ "$(id -u)" != 0 ] || chown steamos $W $D/mangohud.conf
+exit 0
+EOF
+chmod 755 /usr/local/sbin/q1-mangoapp-sys
 
 cat > /etc/systemd/system/q1-perfhud.service <<'EOF'
 [Unit]
@@ -123,6 +199,11 @@ BindsTo=quest1-steamvr.service
 [Service]
 User=steamos
 Environment=XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/steamos
+# its picture goes through the graphics driver, loaded once the overlay is shown (src/q1desktop/q1gfx.h)
+Environment=LD_PRELOAD=/opt/hybris/lib/libbionictls.so
+Environment=LD_LIBRARY_PATH=/usr/local/lib/quest1-vk-steam:/opt/hybris/lib QUEST1_STEAMVR_COMPAT=1
+ExecStartPre=+/usr/local/sbin/q1-mangoapp-sys
+BindPaths=-/run/q1-mangoapp/class:/sys/class -/run/q1-mangoapp/pci:/sys/bus/pci/devices
 ExecStart=/usr/local/bin/q1-perfhud
 Restart=always
 RestartSec=5
@@ -131,5 +212,5 @@ MemoryLow=16M
 EOF
 
 systemctl daemon-reload
-systemctl enable q1-steamos-manager.service
+systemctl enable q1-steamos-manager.service quest1-steam-page.path
 systemctl add-wants quest1-steamvr.service q1-perfhud.service

@@ -19,7 +19,7 @@
 // area's bounds are SteamVR's again"). So vrcompositor draws them itself as long as anything is not as known: SteamVR's shaders by their code,
 // the pipeline's state, the uniforms, the way from their room to the picture's (quest1_walls.h), a copy in each of the frames before. A frame
 // whose copy then does not come shows the last picture, which has them, and the next ones are vrcompositor's again.
-// So does a stream that waits: its last picture has them where they were (Q1W_OLD_NS).
+// So does a stream that waits, or a game that loads: its last picture has them where they were (Q1W_OLD_NS).
 
 #include "quest1_walls.h"
 
@@ -30,6 +30,7 @@ static struct
 	pthread_mutex_t lock;
 	struct q1w_list l[QW_LISTS];
 	struct q1w_room room;
+	struct q1w_age app; //!< the game's picture
 	unsigned frames, meshes, own, odd, failed; //!< for the log
 	const char *unfit;                         //!< why the last frame could not have carried them
 	float deg, m;                              //!< how far the last frame's way is from none
@@ -130,7 +131,8 @@ static bool qw_draw(VkCommandBuffer cb, uint32_t n, uint32_t instances, uint32_t
 		return false;
 	pthread_mutex_lock(&qs_cbst_lock);
 	const typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
-	const bool ours = e && e->walls && e->in_run && e->redirect && e->compose && e->eye >= 0 && e->eye <= 1;
+	const bool ours = e && e->walls && e->in_run && e->redirect && e->compose && e->eye >= 0 && e->eye <= 1 &&
+	                  !(e->own && qs_covered(e->idx, 1u << e->eye));
 	const int eye = ours ? e->eye : 0;
 	const bool link = ours && !e->own;
 	struct q1w_draw d = {.n = n, .first = first, .base = base};
@@ -180,7 +182,7 @@ static bool qw_draw(VkCommandBuffer cb, uint32_t n, uint32_t instances, uint32_t
 			l->cb = (uint64_t)cb;
 			l->ns = t;
 			l->link = link;
-			l->take = q1w_ready(&qw.room, t) && (!link || qmc_walls_carried()); // (qw.lock, then qmc.lock: never the other way)
+			l->take = q1w_ready(&qw.room, t) && (link ? qmc_walls_carried() : q1w_carried(qw.app.ns, t)); // (qw.lock, then qmc.lock: never the other way)
 			atomic_fetch_add(&qw_noted, 1);
 		}
 	}
@@ -204,6 +206,19 @@ static bool qw_draw(VkCommandBuffer cb, uint32_t n, uint32_t instances, uint32_t
 	if (why && logged++ < 8)
 		LOG("the play area's walls: a mesh of %u indices left to vrcompositor: %s\n", n, why);
 	return take;
+}
+
+//! The game's picture of a frame at its submit
+static void qw_app_picture(const float clip[12])
+{
+	pthread_mutex_lock(&qw.lock);
+	const bool was = q1w_carried(qw.app.ns, now_ns());
+	q1w_aged(&qw.app, clip, now_ns());
+	const bool young = q1w_carried(qw.app.ns, now_ns());
+	pthread_mutex_unlock(&qw.lock);
+	static int logged;
+	if (was != young && logged++ < 20)
+		LOG("the play area's walls: the game's picture %s\n", young ? "follows the head again" : "stays where it was: vrcompositor draws them");
 }
 
 //! At the submit of cb, whose picture is (`can`) copied into a buffer that can carry them: its walls, and where they lie in each of the n parts

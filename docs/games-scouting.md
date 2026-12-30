@@ -46,6 +46,8 @@ Wine is already the right shape. What still costs:
 | Ruby | `_isatty` lacks x86 code in ARM64EC Wine [R] | the Quest 2 port's fix, in a Proton we build |
 | WineD3D | Direct3D through OpenGL | host GL is llvmpipe. No way out |
 
+**2026-12-27:** the Direct3D 8 to 11 row below is built and measured: [pc-games.md](pc-games.md).
+
 ### Translation layers
 
 | Game API | Layer that can work here | Status |
@@ -145,6 +147,44 @@ that each hunk's line counts match its header.
   Past the 39 bits: `ENOMEM`, which is what FEX looks for.
 
 Not known: the Kryo itself, FEX and Proton.
+
+## 2026-12-27: FEX on the headset
+
+The three kernel gaps were measured on the live headset (Linux 4.4.302, FEX 2612.1, Steam Frame RootFS at
+`/userdata/fex/ArchLinux`). Without a RootFS, FEX exits 248. With the RootFS and no workarounds it dies of SIGILL:
+`GetHostVABits()` probes with `MAP_FIXED_NOREPLACE`, 4.4 ignores the flag and maps elsewhere, FEX believes a 57-bit
+VA, the 48-bit steal fails, and `ForcedAssert` is `hlt #1`. An `LD_PRELOAD` that honours NOREPLACE and emulates the
+ID-register MRS lets FEX start; guest `/bin/uname` then fails to load `libc.so.6` because `openat2(RESOLVE_IN_ROOT)`
+is ENOSYS and FEX 2612 only falls back on EXDEV. With a third preload that emulates that subset, guest
+`uname -m` prints `x86_64` and `bash -c` runs. The test kernel therefore also carries `kernel/openat2.patch`.
+Other `openat2` resolve bits return EINVAL, so a probe does not take the subset for the full call. Unknown flag bits, a mode outside `07777`, and a nonzero mode without `O_CREAT` or `O_TMPFILE` return EINVAL as well, which is what the real call does and `openat` does not.
+
+The first RAM boot of that kernel still left guest `uname` at exit 127 (`libc.so.6`). Isolated `openat2`
+with an `O_RDONLY` directory fd succeeded; the same call with FEX's `O_PATH|O_DIRECTORY` RootFS fd
+returned EBADF. 4.4 `fdget()` rejects `FMODE_PATH`; `path_init` uses `fdget_raw`. `openat2.patch`
+takes the dirfd with `fdget_raw`.
+
+After that kernel was RAM-booted (`#2`, 2026-12-27 01:34), Steam launched VVVVVV (AppId 70300) through
+FEX-Emu and Steam Linux Runtime sniper. The guest is the x86-64 `VVVVVV` binary; FEX stayed up
+(PID alive at 1 min 50 s, ~140 % CPU, RSS ~620 MB) with guest `ld-linux-x86-64.so.2`, `libc.so.6` and
+`libSDL2` mapped from the container. Alignment faults still print in dmesg. MemAvailable was ~600 MB
+with Steam and SteamVR already running. The user later reported that VVVVVV runs.
+
+The ID-register patch kept from upstream is the undef-hook form in `kernel/cpuid_emul.c`. The earlier
+local `idreg_emul.c` waited in `do_sysinstr` and is not the one this tree builds.
+
+STRAFE (AppId 442780) on that boot died in `dxgi.dll` until Proton's container was given `/system`,
+`/vendor` and `/apex`, and `quest1_vkredirect` learned to open the Vulkan shim at `/run/host/usr/local/...`.
+Valve's DXVK still wants Vulkan 1.3. ARM64X DXVK-Sarek loaded from a compatibility tool of its own, "Proton with DXVK-Sarek": the tool links Proton and replaces only the DXVK DLLs, so Steam can still replace Proton. A bind mount inside Proton's folder left that replacement failing with `EBUSY`. The first linker walked Proton recursively, and the shell function reused its loop variables: the walk left `__pycache__` and linked Proton's top level into it until the path was too long. The tool now makes only `files/lib/wine/dxvk` a real directory, copies the `proton` script, and symlinks the rest. Nothing in the repository installs Sarek; without those DLLs the tool is not made. A Windows game uses it only when Steam is set to run that game with the tool. Steam starts whatever the tool does (2026-12-27): it ran in an `ExecStartPre` without `-`, so a failed copy (disk full, a read error) would have kept Steam from starting. Its status is now ignored, `timeout` ends it after 30 s (systemd's start limit fails a unit even with `-`), and a failed run removes `compatibilitytool.vdf`, prints one line in the journal and is tried again at the next start. Checked by unit tests only, not on the headset.
+Sarek was then taught to remap missing 16-bit colour formats and to decode BC textures on upload.
+The Vulkan shim offers `VK_KHR_map_memory2` and `VK_EXT_map_memory_placed` only to a process with
+`WINEPREFIX`, which Proton sets. SteamVR, Steam's ANGLE and Encore keep the driver's list, and their
+`vkAllocateMemory` is not walked. A placed unmap moves the pages back with `MREMAP_FIXED` alone:
+`munmap` first left a hole another thread could map. Steam's start links the FEX RootFS only when
+`/userdata/fex/ArchLinux` exists; without that folder the old `&&` ended the unit and Steam did not start.
+After that, STRAFE created a D3D11 device and a 1280x720 window. RSS climbed toward 787 MB and
+MemAvailable fell to about 250 MB, so the process was stopped. The BC decode lives in that local
+Sarek build, not in this repository.
 
 ## #69: x86 games
 

@@ -22,6 +22,7 @@ NATIVE = [
     ("src/q1desktop/test_phys_pointer.cpp", "c++", ["-std=c++17", "-O2"]),
     ("src/encore/test_model.cpp", "c++", ["-std=c++17", "-O2"]),
     ("src/encore/test_art.cpp", "c++", ["-std=c++17", "-O2"]),
+    ("src/questgames/test/even_pace_test.cpp", "c++", ["-std=gnu++20", "-O2", "-Isrc/questgames/files/src"]),
     ("src/questgames/test/test_perf.cpp", "c++", ["-std=gnu++17", "-O2", "-pthread", "-Isrc/questgames/files/src"]),
     ("src/steamvr-quest1/test_chaperone_anchor.cpp", "c++", ["-std=c++17", "-O2"]),
     ("src/steamvr-quest1/test_floor_height.cpp", "c++", ["-std=c++17", "-O2"]),
@@ -40,6 +41,8 @@ NATIVE = [
     ("src/camtap/test_roomview_keep.cpp", "c++", ["-std=c++17", "-O2", "-pthread"]),
     ("src/gamescopeid/test_config_site.c", "c", ["-std=gnu11"]),
     ("src/memtrim/test_holder_code.c", "c", ["-std=gnu11"]),
+    ("src/memtrim/test_fewprocs.c", "c", ["-std=gnu11"]),
+    ("src/memtrim/test_zerostream.c", "c", ["-std=gnu11", "-Wl,-z,relro,-z,now"]),
     ("src/smblinks/test_smblinks.c", "c", ["-std=gnu11", "-ldl"]),
     ("src/q1led/test_q1led_conf.c", "c", ["-std=gnu11", "-lm"]),
     ("src/steamhold/test_steamhold.c", "c", ["-std=gnu11", "-pthread", "-ldl"]),
@@ -80,6 +83,11 @@ NATIVE = [
     ("src/vklayer-steamvr/test_screen_light.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_eyerect.c", "c", ["-std=gnu11", "-lm"]),
     ("src/vklayer-steamvr/test_registry.c", "c", ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_steamrt.c", "c", ["-std=gnu11"]),
+    ("src/steamgames/test_games_vr.c", "c", ["-std=gnu11", "-pthread"]),
+    ("src/steamgames/test_games_waitv.c", "c", ["-std=gnu11", "-O2", "-pthread"]),
+    ("src/steamgames/test_sndsim.c", "c", ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_bc.c", "c", ["-std=gnu11", "-O2"]),
     ("src/vklayer-steamvr/test_blackhold.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_repeat.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_import_twin.c", "c", ["-std=gnu11"]),
@@ -106,9 +114,13 @@ NATIVE = [
     ("src/vklayer-steamvr/test_gpu_ring.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_strips.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_page_ring.c", "c", ["-std=gnu11"]),
+    ("src/hangwatch/test_hangwatch.c", "c", ["-std=gnu11"]),
     ("src/memguard/test_webtrim.c", "c", ["-std=gnu11"]),
+    ("src/memguard/test_hoard.c", "c", ["-std=gnu11"]),
+    ("src/memguard/test_menuhold.c", "c", ["-std=gnu11"]),
     ("src/q1perfhud/test_launch_watch.cpp", "c++", ["-std=c++17"]),
     ("src/q1perfhud/test_frame_gpu.cpp", "c++", ["-std=c++17"]),
+    ("src/q1perfhud/test_mango_msg.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_mode.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_hand_hold.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_pose.cpp", "c++", ["-std=c++17"]),
@@ -119,6 +131,8 @@ NATIVE = [
     ("src/steamvr-quest1/test_wmr_touchleds.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_hand_draw.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_quest_game.cpp", "c++", ["-std=c++17"]),
+    ("src/steamvr-quest1/test_menus_seen.cpp", "c++", ["-std=c++17"]),
+    ("src/steamvr-quest1/test_dash_close.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_rate_choice.cpp", "c++", ["-std=c++17"]),
     ("src/vklayer-steamvr/test_damage.c", "c", ["-std=gnu11"]),
     ("tools/headset-dev/test_wmrrec.c", "c", ["-std=gnu11", "-pthread"]),
@@ -135,6 +149,7 @@ NATIVE = [
     ("src/monado/src/xrt/compositor/main/test_warp_jump.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_cpu_floor.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_frame_queue.c", "c", ["-std=gnu11"]),
+    ("src/monado/src/xrt/compositor/main/test_frame_hold.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_tick_lead.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_warp_cover.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_page.c", "c", ["-std=gnu11", "-lm"]),
@@ -143,6 +158,7 @@ NATIVE = [
     ("src/monado/src/xrt/compositor/main/test_ctrls.c", "c", ["-std=gnu11", "-O2", "-lm"]),
     ("src/monado/src/xrt/compositor/main/test_pose_age.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_refresh.c", "c", ["-std=gnu11", "-lm"]),
+    ("src/monado/src/xrt/compositor/main/test_tone.c", "c", ["-std=gnu11", "-lm"]),
     ("src/monado/src/xrt/compositor/main/test_black_lift.c", "c", ["-std=gnu11", "-lm"]),
     ("src/monado/src/xrt/compositor/main/test_splash_fade.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_lift_shaders.c", "c", ["-std=gnu11", "-lm", "-ldl"] if os.name != "nt" else ["-std=gnu11"]),
@@ -157,16 +173,23 @@ NATIVE = [
     ("src/vklayer-steamvr/test_rate_lock.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_picture_size.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_app_done.c", "c", ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_app_order.c", "c", ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_twin.c", "c", ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_veil.c", "c", ["-std=gnu11", "-lm"]),
     ("src/texhold/test_shared_objects.c", "c", ["-std=gnu11"]),
+    ("src/texhold/test_release_turn.c", "c", ["-std=gnu11", "-pthread"]),
     ("src/vk13/test/test_spirv.c", "c", ["-std=gnu11", "-O1"]),
 ]
 
 # Tests of code that relies on POSIX behaviour Windows' C runtime lacks, skipped there (they run on Linux and macOS).
 POSIX_ONLY = {
+    "src/steamvr-quest1/test_menus_seen.cpp": "signals to other processes (kill, SIGCONT), and O_NOFOLLOW",
     "src/questgames/test/test_perf.cpp": "it uses posix_spawn, mmap and sockets",
     # mkdtemp(); left out of NATIVE on Windows until 2026-12-24, which test_components took for a test nobody runs
     "src/steamvr-quest1/test_quest_game.cpp": "it makes its files in a mkdtemp() folder",
     "src/vklayer-steamvr/test_rate_lock.c": "the two sides share a page with mmap",
+    "src/vklayer-steamvr/test_steamrt.c": "it makes its files in a mkdtemp() folder",
+    "src/steamgames/test_games_vr.c": "the interfaces' tables are made writable with mprotect",
     # rename() over an existing file, line-buffered stdio (_IOLBF is full buffering on Windows), mkdtemp()
     "src/vklayer-steamvr/test_logcap.c": "the log cap renames over the older copy, POSIX rename semantics",
     # q1wmr_shm_map.h maps the shared memory (sys/mman.h)
@@ -184,6 +207,10 @@ POSIX_ONLY = {
 
 # Tests of code that calls Linux-only functions, skipped on Windows and macOS.
 LINUX_ONLY = {
+    "src/memguard/test_hoard.c": "it uses mkdtemp",
+    "src/memtrim/test_zerostream.c": "link.h and MADV_REMOVE",
+    "src/memguard/test_menuhold.c": "process_vm_readv and /proc/PID/pagemap",
+    "src/steamgames/test_games_waitv.c": "futexes",
     # SOCK_SEQPACKET with SOCK_CLOEXEC, MSG_CMSG_CLOEXEC, memfd_create()
     "src/v4l2shim/test_spect_encode.c": "it includes quest1_v4l2.c whole, V4L2 and epoll",
     "src/v4l2shim/test_spect_client.c": "the two sides talk over a sequenced-packet socket pair",

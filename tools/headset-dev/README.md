@@ -7,6 +7,8 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   runs any risky experiment under a memory limit, a time limit and a watchdog, with a log on /userdata; `lepton-check.sh`, `setup.sh`,
   `lepton-q1`; `userns-caps.c`: the test of `kernel/fuse-userns.patch`.
 - `dis.py BIN ADDR [BEFORE AFTER]`: objdump around an address, adrp+add string references resolved.
+- `parity.py [--native ARCHIVE]`: what the headset has against what the repository installs, read only (docs/updates.md,
+  "Parity"); run it before calling a change done.
 - `snap.sh OUT.png`: snapshot of the next displayed frame, downscaled (camera image: private, never commit).
 - `rsmon.sh SECONDS`: during a room setup test, logs every 2 s the setup step, Monado/driver rates, GPU load,
   vrcompositor CPU, plus 3 snapshots in step 7 (/tmp/rsmon).
@@ -29,6 +31,9 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
 - `vrcompositor-one-burst.patch`: vrcompositor's frame sent to the GPU in one burst instead of three (tried
   2026-12-15, no gain measured, the header says why).
 - `thr.py [SECONDS]`: CPU % per thread of every process over an interval (top 35, with the last CPU).
+- `steamsize.py LABEL [restart]`: before and after a change of what Steam holds: memory of each process of Steam's and SteamVR's web UI
+  (its share, its own, swapped, the GPU driver's, of that in queues, secure), the start of Steam until its bar and page are there, and the
+  bar's popup (it needs `popuplat.py` beside it)
 - `steamweight.py LABEL [SECONDS]`: CPU per process and thread (with wakeups), GPU busy and memory by program, Steam's and
   SteamVR's Chromium processes apart by kind.
 - `spectbench.sh LABEL [SECONDS]`: the stream's heavy cases with a controller simulated in each hand, as worn: the stream
@@ -97,6 +102,8 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   (`/dev/shm/quest1-spectator`), to find black ones; no picture is kept. Needs a spectator session, or
   `/tmp/quest1-spectator` made by hand as `steamos`.
 - `snapcrop.py OUT.png`: the dashboard panel only, cut from /tmp/quest1-snap.ppm (no room image around it).
+- `panelsnap.py OUT.png`: the middle of what Monado gives the panels, for a Quest game or a stream: vrcompositor's own picture (`/tmp/quest1-snap`)
+  holds neither, and keeps what it drew last. Monado needs `QUEST1_WARP_USAGE=0`.
 - `cdp2.py "PAGE TITLE" '[[method, params], ...]'`: sends CDP commands to a Steam page (exact title first, then a
   substring); `Page.captureScreenshot` results go to /tmp/cdpshot<N>.png, ["sleep", s] waits.
 - `popuplat.py X [ROUNDS] [CLOSE_X]`: clicks Steam's VR bar at CSS x=X over CDP (796 quick settings, 693 streaming,
@@ -273,6 +280,9 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   `/tmp/q1-replay` "S" replays a recorded head (`/tmp/q1hd/headrec.txt`, lines "t qx qy qz qw wx wy wz" of Meta's
   poses, angular rate in the head frame) at Monado's input, its motion scaled by S, so the prediction runs on real
   data. The recording is the user's: keep it local.
+- `paneltone.c`: the display engine's last table held at a flat level (`flat 32`, `flat 200 0 0`), a curve or off, whatever is shown; `loop` takes
+  the same words on stdin. With a camera at a lens it gave `quest1_tone.h` (docs/direct-scanout.md, "the tones at each rate"). `off` at the end, and
+  Monado puts its own table back at the next change of rate.
 - `black-lift-level.patch` (test only, to the headset's Monado tree): with "Reduce black smearing" on,
   `echo "on 6" > /tmp/quest1-black-lift` (as steamos) sets the level black is lifted to, of 255, live: to find worn the
   lowest one that does not smear (docs/direct-scanout.md, 2026-12-23).
@@ -314,6 +324,9 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   of each eye a head turn leaves black, in N snapshots, which it deletes.
 - `app-trace.patch` (test only, `git apply` to src/vklayer-steamvr, never commit it applied) with `questgames/try.sh trace APP` and
   `questgames/frames.py`: what holds a VR app's frames, submission by submission, across the app and vrcompositor.
+- `questgames/inputs.py FILE`: what a Quest game receives from the controllers, from the engine's record (`VENTURE_AV_TELEMETRY=FILE` in steam.service's
+  environment): the poses of each hand with a position that counts, and the buttons seen. Exits 1 without them. To be run for each game that is
+  called running: a picture and a rate do not show that it has no controllers (docs/quest-games.md, "The controllers of a game").
 - `walls-trace.patch` (test only, `patch -p1`, never commit it applied): the play area's walls over an app's or a stream's picture, once a second in
   vrcompositor's log, and "vrcwalls" in `/tmp/quest1-layer` for vrcompositor's own way (docs/quest-games.md, "The play area's walls").
 - `vrlink-watch.patch` (test only, `git apply` to the shim, never commit it applied): why vrlink holds a keyframe the

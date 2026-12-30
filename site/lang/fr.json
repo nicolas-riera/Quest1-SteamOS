@@ -45,7 +45,7 @@
  "enc-installed": "Installé",
  "enc-installing": "Installation",
  "enc-k1": "Les jeux de la boutique de Meta demandent un compte Meta et doivent être à toi. Encore ne contourne aucune protection : il interroge Meta à chaque lancement, et un jeu que ton compte ne possède pas ne démarre pas. Ces jeux-là ne se jouent donc pas hors ligne.",
- "enc-k2": "Les jeux 32 bits, parmi les plus anciens, ne tournent pas. Pour les jeux qui ont des centaines de contenus additionnels, comme des musiques, ceux que tu as achetés ne sont pas encore téléchargés.",
+ "enc-k2": "Pour les jeux qui ont des centaines de contenus additionnels, comme des musiques, ceux que tu as achetés ne sont pas encore téléchargés.",
  "enc-lib": "Dans le catalogue du premier Quest, pour qui les possède",
  "enc-mb1": "38 Mo",
  "enc-mb2": "412 Mo",

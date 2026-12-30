@@ -1,0 +1,76 @@
+A game that requires hand tracking and plays with controllers too is given hands only while they are free, and a hand out of sight stays a free one
+(encore/free_hands.h).
+
+--- a/src/runtime/hle/openxr/controller_layer.cpp
++++ b/src/runtime/hle/openxr/controller_layer.cpp
+@@ -1171,6 +1171,11 @@
+   const std::string name(name_of(path));
+   return !name.empty() && name.find("hand_interaction") == std::string::npos;
+ }
++bool plays_with_controllers() {
++  for (const auto& [profile, bindings] : layer().suggestions)
++    if (quest_rank(name_of(profile)) >= 0 && !bindings.empty()) return true;
++  return false;
++}
+ void invalidate_session_spaces() {
+   auto& L = layer();
+   for (auto& [_, entry] : L.spaces) {
+--- a/src/runtime/hle/openxr/controller_layer.h
++++ b/src/runtime/hle/openxr/controller_layer.h
+@@ -38,6 +38,8 @@
+ // The host reports a controller, not tracked hands, as this hand's device (0
+ // left, 1 right) at the last profile refresh. Called with state().mutex held.
+ bool controller_held(int hand);
++// Encore: the game suggested bindings for a Quest controller. Called with state().mutex held.
++bool plays_with_controllers();
+ void invalidate_session_spaces();
+ void reset_session(XrSession session);
+ // xrDestroyInstance: every host action set of the layer and the game's.
+--- a/src/runtime/hle/openxr/hands.cpp
++++ b/src/runtime/hle/openxr/hands.cpp
+@@ -70,7 +70,9 @@
+   // controller input to fall back on, so it takes those skeletons as its hands, held or not.
+   static constexpr XrHandTrackingDataSourceEXT any_hands[]{XR_HAND_TRACKING_DATA_SOURCE_UNOBSTRUCTED_EXT,
+                                                            XR_HAND_TRACKING_DATA_SOURCE_CONTROLLER_EXT};
+-  const bool hands_only = !native.next && requested_sources.empty() && hand_tracking_required();
++  // (Encore: "required" does not make a game hands-only when it has bindings for controllers. Hand Physics Lab asks for both, took the hands that
++  // SteamVR makes from held controllers for free ones, and never used the controllers. Free hands are real ones here, with the controllers put down.)
++  const bool hands_only = !native.next && requested_sources.empty() && hand_tracking_required() && !controls::plays_with_controllers();
+   if (hands_only) requested_sources.assign(std::begin(any_hands), std::end(any_hands));
+   XrHandTrackingDataSourceEXT free_hands = XR_HAND_TRACKING_DATA_SOURCE_UNOBSTRUCTED_EXT;
+   if (!native.next && host_xr().enabled_extensions.contains("XR_EXT_hand_tracking_data_source")) {
+--- a/src/runtime/xr/openvr_devices.cpp
++++ b/src/runtime/xr/openvr_devices.cpp
+@@ -70,14 +70,17 @@
+   return out;
+ }
+ 
+-std::array<bool, 3> openvr_free_hands() {
++std::array<bool, 3> openvr_free_hands(std::array<bool, 2> before) {
+   std::array<bool, 3> out{};
+   const auto* system = system_table();
+   if (!system) return out;
+   out[0] = true;
+   for (int hand = 0; hand < 2; ++hand) {
+     const auto device = system->device_for_role(hand ? kRightHand : kLeftHand);
+-    if (device == kInvalidDevice || !system->connected(device)) continue;
++    if (device == kInvalidDevice || !system->connected(device)) {
++      out[std::size_t(hand) + 1] = before[std::size_t(hand)];
++      continue;
++    }
+     char name[256]{};
+     std::int32_t error = 0;
+     const auto size = system->string(device, kRenderModelName, name, sizeof(name), &error);
+--- a/src/runtime/xr/openvr_devices.h
++++ b/src/runtime/xr/openvr_devices.h
+@@ -12,8 +12,8 @@
+ // and both stay "" there. VR_Init never runs here: it must not in an OpenXR process.
+ std::array<std::string, 2> openvr_controller_render_models();
+ // Encore: {known, left, right}: a tracked hand is the device of that hand, with no controller in it (encore/free_hands.h). It is connected, and its
+-// render model is empty.
+-std::array<bool, 3> openvr_free_hands();
++// render model is empty. One that is not connected, a hand out of sight or a controller asleep, is what it was `before`.
++std::array<bool, 3> openvr_free_hands(std::array<bool, 2> before = {});
+ // No value when the runtime does not supply legacy controller state.
+ std::optional<bool> openvr_right_menu();
+ }  // namespace venture::xr

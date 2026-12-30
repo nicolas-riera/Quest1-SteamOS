@@ -151,6 +151,12 @@ a tunnel or start a "copy" that holds the work up. What gives a browser away is 
 `Host` that is a name instead of an address (a page whose own name was made to lead to the headset). `curl` works as before. A tunnel that does not answer within 45 s is dropped: after the cable was pulled and
 put back, the downloads waited for ever on the ones from before.
 
+Each tunnel is two connections on the PC, and macOS lets an app have 256 files and connections open. On a Mac an installation stopped at
+SteamVR's download with "502 Unreachable", then "503 No tunnel from the PC" until its end (2026-12-27, 0.1.1). Played again on Linux with that
+limit: each tunnel took four files, and one whose headset side had ended kept them as long as the server did not close its own, so 254 were
+open after 50 downloads, no tunnel came any more and nothing said why. Now a tunnel takes two, both are closed as the headset closes (12 files
+after 200 downloads), the app asks the system for 8192 as it starts, and what keeps a tunnel from coming is in its log (`app/src/engine/agent.rs`).
+
 ## By hand (Linux, WSL)
 
 ```sh
@@ -337,6 +343,23 @@ file for another map's and deletes it.)
 
 **2026-12-23, by the owner:** SteamOS installed with the app on Windows 11 in 8 min 22 s, then the whole first setup gone through,
 the phone sign-in over Bluetooth included, and Steam Link VR worked.
+
+**2026-12-27, errno 95 at every Resume** (a user's interrupted install): `ours`, the first component written through an overlay,
+failed at `mkdir etc/quest1`. Meta's Android starts on a half made install when the headset restarts (its boot image is only
+replaced at the end), and labels userdata (`security.selinux`). Our kernel has SELinux without a policy: it refuses to write a label with
+errno 95, so its overlay cannot copy a labelled `etc` up. Seen on the development headset with a small ext4 image: the same mkdir
+through an overlay passes over a folder without a label and fails with errno 95 over a labelled one. That Android had started on the user's
+headset is concluded from it, not seen. The virtual machine's kernel does not show it: it writes labels.
+The installer image's `update.py` now formats a half made install that carries a label, and begins again: the downloads are lost, nothing
+else was there. The image is the chosen version's own, so an installation of 0.1.1 does not have this. "Factory Reset" in the bootloader's menu
+(power and volume down) and a new install get through there.
+
+**2026-12-29, the same with a whole install:** a second report of errno 95 (0.1.1) matches the above: its log shows the headset in Android
+before an interrupted install was gone on with. Reading the code showed one case left. When the install ended on the headset and its boot
+image was never written (the cable or the flashing failed), Android starts and labels it too, and the app, which saw "steamos", wrote the
+boot image alone: that system would start, and every update would stop at the same place. `update.py`'s `look` now says "partial" for a
+labelled file system whose version no system of ours has started (`quest1/started`), so it is installed again. One that has run stays
+"steamos": nothing offers to erase what the user did. Checked with a test on a loop device; not seen on a headset.
 
 ## The app
 

@@ -1,0 +1,16 @@
+{
+	"action_manifest_version": 0,
+	"alias_info": {},
+	"app_key": "steam.client",
+	"category": "steamvr_input",
+	"controller_type": "oculus_touch",
+	"name": "Quest 1 Touch: Steam",
+	"description": "Steam's client declares one action, a vibration, and brings no binding for this device. Without one SteamVR reports a failure at each start and opens its bindings page, hidden, for as long as it runs: 240 MB (docs/performance.md). This one binds nothing, as on the Steam Frame.",
+	"options": {},
+	"simulated_actions": [],
+	"bindings": {
+		"/actions/haptics": {
+			"haptics": []
+		}
+	}
+}

@@ -129,7 +129,7 @@ static bool qs_mon_present(struct qd_swapchain *sc, uint32_t idx, uint64_t frame
 	}
 	// Steam Link VR's picture composited by Monado (quest1_compose.c): its buffers go first, once
 	qmc_frame_locked(sc, idx, &m.stream);
-	if (m.stream.buf < 0) // or the surroundings of SteamVR's home, drawn less often (quest1_backdrop.c)
+	if (m.stream.buf < 0 && !qs_covered((int)idx, 3)) // or the surroundings of SteamVR's home, drawn less often (quest1_backdrop.c)
 		qbd_frame_locked(sc, idx, &m.stream);
 	qrv_frame_locked(sc, idx, &m.stream); // the room view behind it (quest1_roomview.c)
 	// the frame's head-locked overlays drawn apart (quest1_hud.c): their buffers go first, once

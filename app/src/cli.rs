@@ -58,6 +58,8 @@ struct Options {
 }
 
 pub fn run(args: &[String]) -> ExitCode {
+    #[cfg(unix)]
+    sys::more_files();
     let mut set = settings::load();
     let mut o = Options::default();
     let mut language = set.language.clone();
@@ -267,7 +269,7 @@ impl Cli {
     fn checks(&self) -> engine::Res<(scan::Device, Facts)> {
         let d = self.pick()?;
         let stop = Stop::default();
-        let mut f = Facts { storage: d.storage, battery: work::battery(&d), rates: work::rates(&d), meta: meta::versions(&d), unlocked: None };
+        let mut f = Facts { storage: d.storage, battery: work::battery(&d), rates: work::rates(&d), meta: meta::versions(&d), unlocked: None, taken: headset::addresses_taken() };
         f.unlocked = Some(work::unlocked(&d, &stop)?);
         let mut last = String::new();
         loop {
@@ -275,9 +277,10 @@ impl Cli {
             let mut text = String::new();
             for c in &l {
                 let ok = c.ok != Some(false);
+                let mark = if !ok { bad("✕") } else if c.help.is_empty() { good("✓") } else { warn("!") };
                 text += &format!(
                     "  {} {:<18} {}\n",
-                    if ok { good("✓") } else { bad("✕") },
+                    mark,
                     bold(&t(&format!("check-{}", c.id))),
                     if ok { c.value.clone() } else { bad(&c.value) }
                 );
@@ -748,6 +751,9 @@ impl Cli {
         );
         if !k.failed.is_empty() {
             println!("\n{}", warn(&tf("reverted-help", &[&crate::words::name("", &k.failed), &name])));
+        }
+        if !k.old_pads.is_empty() {
+            println!("\n{}", warn(&k.pads_message()));
         }
         if next.is_some() {
             println!("\n{}", t("cli-to-update"));

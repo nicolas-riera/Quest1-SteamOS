@@ -1,6 +1,5 @@
 // Which processors a game of the store has code for, before it is downloaded: Meta's answers do not say it, and an APK is a ZIP, whose
-// list of members is at its end. Two small requests instead of gigabytes that could not run here (2026-12-25: a 32-bit game was refused
-// at its start only). tests/test_encore_apk.py compiles it alone.
+// list of members is at its end. Two small requests instead of gigabytes that could not run here. tests/test_encore_apk.py compiles it alone.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <algorithm>

@@ -374,13 +374,16 @@ static VkResult create_graphics_pipelines(VkDevice device, VkPipelineCache cache
                                          const VkGraphicsPipelineCreateInfo *ci, const VkAllocationCallbacks *alloc,
                                          VkPipeline *out);
 
+#include "quest1_twin.h" // ... and the stars of SteamVR's home, over any picture (issue #271)
+
 #define QD_ROOM_PIPES 128
 static struct
 {
 	VkPipeline pipe, under, small; //!< small: into a picture of its own (quest1_roomview.c), or none
-	const char *name;
+	enum q1_twin kind;
 } qd_room_pipes[QD_ROOM_PIPES];
 static _Atomic unsigned qd_room_count;
+static bool qs_pictured(void); // quest1_scanout.c
 
 static VkRenderPass qrv_pass(struct device *d, VkDevice device); // quest1_roomview.c
 
@@ -391,14 +394,15 @@ static void qd_room_note(VkDevice device, VkPipelineCache cache, const VkGraphic
 	for (uint32_t s = 0; s < ci->stageCount && !name; s++)
 		if (ci->pStages[s].stage == VK_SHADER_STAGE_FRAGMENT_BIT)
 			name = module_file_name(ci->pStages[s].module);
-	if (!name || !p || strncmp(name, "tracked_camera", 14) != 0)
+	const enum q1_twin kind = q1_twin_of(name);
+	if (kind == Q1_TWIN_NONE || !p)
 		return;
 	const VkPipelineColorBlendStateCreateInfo *cb = ci->pColorBlendState;
 	const VkPipelineMultisampleStateCreateInfo *ms = ci->pMultisampleState;
 	bool alpha = false;
 	for (uint32_t a = 0; cb && cb->pAttachments && a < cb->attachmentCount; a++)
 		alpha |= (cb->pAttachments[a].colorWriteMask & VK_COLOR_COMPONENT_A_BIT) != 0;
-	LOG("room view: pipeline %p of %s: %d samples, %u attachments, blend %u (%d %d / %d %d), mask 0x%x\n", (void *)p,
+	LOG("without alpha over a stream: pipeline %p of %s: %d samples, %u attachments, blend %u (%d %d / %d %d), mask 0x%x\n", (void *)p,
 	    name, ms ? (int)ms->rasterizationSamples : 0, cb ? cb->attachmentCount : 0,
 	    cb && cb->attachmentCount ? cb->pAttachments[0].blendEnable : 0,
 	    cb && cb->attachmentCount ? cb->pAttachments[0].srcColorBlendFactor : 0,
@@ -424,7 +428,7 @@ static void qd_room_note(VkDevice device, VkPipelineCache cache, const VkGraphic
 	// through the layer's own path, as its original (made 1-sample, its modules rewritten when the blob needs it)
 	VkResult r = create_graphics_pipelines(device, cache, 1, &v, alloc, &under);
 	if (r != VK_SUCCESS || !under) {
-		LOG("room view: its twin without alpha refused: %d\n", r);
+		LOG("%s: its twin without alpha refused: %d\n", name, r);
 		return;
 	}
 	// ... and one into a picture of its own (quest1_roomview.c): a colour alone, opaque, its viewport set there
@@ -441,7 +445,7 @@ static void qd_room_note(VkDevice device, VkPipelineCache cache, const VkGraphic
 	v.pViewportState = &vps;
 	v.renderPass = qrv_pass(device_of(device), device);
 	v.subpass = 0;
-	if (!v.renderPass || create_graphics_pipelines(device, cache, 1, &v, alloc, &small) != VK_SUCCESS)
+	if (kind != Q1_TWIN_ROOM || !v.renderPass || create_graphics_pipelines(device, cache, 1, &v, alloc, &small) != VK_SUCCESS)
 		small = VK_NULL_HANDLE;
 	pthread_mutex_lock(&g_lock);
 	unsigned i = 0;
@@ -451,12 +455,12 @@ static void qd_room_note(VkDevice device, VkPipelineCache cache, const VkGraphic
 		qd_room_pipes[i].pipe = p;
 		qd_room_pipes[i].under = under;
 		qd_room_pipes[i].small = small;
-		qd_room_pipes[i].name = name;
+		qd_room_pipes[i].kind = kind;
 		atomic_fetch_add(&qd_room_count, 1);
 	}
 	pthread_mutex_unlock(&g_lock);
 	if (i == QD_ROOM_PIPES) {
-		LOG("room view: more than %d pipelines: the newer ones stay over the stream\n", QD_ROOM_PIPES);
+		LOG("without alpha over a stream: more than %d pipelines: the newer ones stay over it\n", QD_ROOM_PIPES);
 		device_of(device)->DestroyPipeline(device, under, alloc);
 		if (small)
 			device_of(device)->DestroyPipeline(device, small, alloc);
@@ -494,23 +498,24 @@ static VkPipeline qd_room_small(VkPipeline p)
 	return r;
 }
 
-//! vkCmdBindPipeline (quest1_scanout_cmds.c): the pipeline to bind instead of p, a room view's twin while keyed
+//! vkCmdBindPipeline (quest1_scanout_cmds.c): the pipeline to bind instead of p, its twin without alpha over a stream (quest1_twin.h)
 static VkPipeline qd_room_pipeline(VkPipeline p)
 {
 	if (!atomic_load(&qd_room_count))
 		return p;
-	bool keyed = qcp_stream_keyed();
+	const bool keyed = qcp_stream_keyed(), pictured = qs_pictured();
 	static _Atomic int was = -1;
 	if (atomic_exchange(&was, keyed) != keyed)
 		LOG("room view: %s\n", keyed ? "the stream is keyed: the room view drawn without alpha, under it"
 		                             : "the stream is not keyed: the room view drawn as SteamVR does");
-	if (!keyed)
+	if (!keyed && !pictured)
 		return p;
 	VkPipeline r = p;
 	pthread_mutex_lock(&g_lock);
 	for (unsigned i = 0; i < QD_ROOM_PIPES; i++)
 		if (qd_room_pipes[i].pipe == p) {
-			r = qd_room_pipes[i].under;
+			if (q1_twin_drawn(qd_room_pipes[i].kind, keyed, pictured))
+				r = qd_room_pipes[i].under;
 			break;
 		}
 	pthread_mutex_unlock(&g_lock);

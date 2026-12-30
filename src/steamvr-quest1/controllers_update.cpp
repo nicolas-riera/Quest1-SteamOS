@@ -871,8 +871,10 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	if (handsMode) {
 		// hands mode, this hand not the device: until a hand has been, the controller shows where it was put down
 		// (its pose is only predicted from its IMU now); after, nothing, as Meta's OS
-		d->SetHandModel(false);
 		const bool frozen = ShowPutDown(hd.haveFrozen, hands[0].everActive, hands[1].everActive, manualHands);
+		// out of sight is not a controller taken up: a game that asks what the hand holds hears that nothing changed (worn,
+		// 2026-12-27: Hand Physics Lab went over to its controllers each time both hands were lost)
+		d->SetHandModel(!frozen);
 		Quest1BatteryHand(battery, !frozen);
 		DriverPose_t p = frozen ? hd.frozen : DriverPose_t{};
 		if (!frozen) {
@@ -1123,8 +1125,9 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		CLog("quest1: %s controller %s\n", d->left ? "left" : "right", seen ? "tracking" : "lost");
 	hd.wasValid = seen;
 	{ // the controller's hand: fingers curled by the trigger and grip, the thumb by what it touches
-		bool thumb = tPrimary > 0 || tSecondary > 0 || tStick > 0 || tThumbrest > 0;
-		const float target[5] = {thumb ? 0.5f : 0.0f, trigger, squeeze, squeeze, squeeze};
+		// as SteamVR has them, so with a simulated press too: without it a bench never saw what a finger's move alone sets off (2026-12-28, #217)
+		const bool thumb = d->Sent(C_PRIMARY_TOUCH) + d->Sent(C_SECONDARY_TOUCH) + d->Sent(C_STICK_TOUCH) + d->Sent(C_THUMBREST_TOUCH) > 0;
+		const float grip = d->Sent(C_GRIP_VALUE), target[5] = {thumb ? 0.5f : 0.0f, d->Sent(C_TRIGGER_VALUE), grip, grip, grip};
 		bool changed = false;
 		for (int i = 0; i < 5; i++) {
 			hd.curl[i] += 0.5f * (target[i] - hd.curl[i]);

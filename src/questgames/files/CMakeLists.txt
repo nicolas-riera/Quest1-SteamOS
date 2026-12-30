@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # This file takes the place of Venture's own CMake files. It names every source that is compiled, so what is not here is not
-# in the program: no translator of ARM code (src/jit), no 32-bit games, no Steam API, no launcher, no window on a desktop, no
+# in the program: no translator for 64-bit games (they run on the CPU itself), no Steam API, no launcher, no window on a desktop, no
 # Windows, no Android host. The Java half (jars, JRE), ANGLE and FFmpeg are not built: they come from Venture's own release of
 # the same version (build.sh).
 cmake_minimum_required(VERSION 3.25)
@@ -76,8 +76,11 @@ foreach(off MI_BUILD_SHARED MI_BUILD_TESTS MI_BUILD_OBJECT MI_OVERRIDE)
   set(${off} OFF CACHE BOOL "" FORCE)
 endforeach()
 set(MI_NO_OPT_ARCH ON CACHE BOOL "" FORCE)
+# A game that writes into memory it has freed goes on (docs/quest-games.md). The patch's hash is in the archive's name: another one unpacks it anew
+file(SHA256 "${PROJECT_SOURCE_DIR}/cmake/mimalloc.patch" mimalloc_patch)
 from_github(mimalloc microsoft/mimalloc/archive/fbd8b99c2b828428947d70fdc046bb55609be93e.tar.gz
-  083ea3a867ce85d0f552b2333f3629c10f86e29edfdaa944c35e3e0051375b99)
+  083ea3a867ce85d0f552b2333f3629c10f86e29edfdaa944c35e3e0051375b99
+  DOWNLOAD_NAME "mimalloc-${mimalloc_patch}.tar.gz" PATCH_COMMAND patch -p1 -i "${PROJECT_SOURCE_DIR}/cmake/mimalloc.patch")
 set(UTF8PROC_INSTALL OFF CACHE BOOL "" FORCE)
 set(UTF8PROC_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
 from_github(utf8proc JuliaStrings/utf8proc/archive/a1b99daa2a3393884220264c927a48ba1251a9c6.tar.gz
@@ -107,6 +110,33 @@ block()
 endblock()
 include(src/runtime/gfx/Dependencies.cmake)  # Khronos' registries and headers, the ASTC decoder
 
+# --- the translator of a 32-bit game's code (src/jit): a 64-bit process cannot run it on the CPU, and the rest of the engine is 64-bit.
+# Venture's own versions of its libraries, headers mostly
+FetchContent_Declare(boost_headers URL https://archives.boost.io/release/1.87.0/source/boost_1_87_0.tar.gz
+  URL_HASH SHA256=f55c340aa49763b1925ccf02b2e83f35fdcf634c9d5164a2acb87540173c741d SOURCE_SUBDIR none)
+set(FMT_INSTALL OFF CACHE BOOL "" FORCE)
+from_github(fmt fmtlib/fmt/archive/7b273fbb541c7c9058800bc613f4291274b2d26e.tar.gz
+  4d5465ace5ee6aed8183b0954f9f22fffa5ca7dd550fbd5763a54e58ab958bca)
+from_github(mcl merryhime/mcl/archive/5fc4beaf331037649b10625736b41365defb4f50.tar.gz
+  36a2200e7940838112c9967388685a5178c2e9a110233193b914f54b2e2f51fd)
+from_github(robin_map Tessil/robin-map/archive/054ec5ad67440fcd65e0497e5a27ef31f53fcc7f.tar.gz
+  a73d3a6b98b7961244981bd89a42fcb4aef63a89d1ec135bbc90d3621b355d27)
+from_github(oaknut merryhime/oaknut/archive/94c726ce0338b054eb8cb5ea91de8fe6c19f4392.tar.gz
+  c404db82002f9a851a412b3d55ac9be8a42a2e319fd2fc8a73e63e6ef5d4f97b)
+FetchContent_MakeAvailable(boost_headers fmt mcl robin_map oaknut)
+file(GLOB_RECURSE jit CONFIGURE_DEPENDS src/jit/dynarmic/common/*.cpp src/jit/dynarmic/frontend/*.cpp src/jit/dynarmic/ir/*.cpp
+  src/jit/dynarmic/backend/arm64/*.cpp)
+list(FILTER jit EXCLUDE REGEX "spin_lock_(x64|riscv64|loongarch64)\\.cpp$|/frontend/A64/translate/impl/.*\\.cpp$")
+add_library(dynarmic STATIC ${jit} src/jit/dynarmic/backend/block_range_information.cpp src/jit/dynarmic/backend/perf_map.cpp
+  src/jit/dynarmic/backend/code_stats.cpp src/jit/dynarmic/backend/exception_handler_posix.cpp src/jit/compat/common/assert.cpp)
+target_include_directories(dynarmic SYSTEM PUBLIC src/jit src/jit/compat "${boost_headers_SOURCE_DIR}")
+target_include_directories(dynarmic PRIVATE src)
+target_link_libraries(dynarmic PUBLIC fmt::fmt merry::oaknut merry::mcl)
+target_compile_definitions(dynarmic PRIVATE DYNARMIC_ENABLE_CPU_FEATURE_DETECTION=1 DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT=1
+  FMT_USE_USER_DEFINED_LITERALS=1 ARCHITECTURE_arm64=1 ICL_USE_BOOST_MOVE_IMPLEMENTATION)
+target_compile_options(dynarmic PRIVATE -fbracket-depth=1024)
+target_compile_options(fmt PUBLIC "$<$<COMPILE_LANGUAGE:C,CXX>:SHELL:-include stdlib.h>")
+
 # --- generated sources
 set(gen "${CMAKE_BINARY_DIR}/generated")
 file(MAKE_DIRECTORY "${gen}")
@@ -128,6 +158,26 @@ endforeach()
 add_custom_command(OUTPUT ${vk_outputs}
   COMMAND Python3::Interpreter "${tools}/vk_generate.py" --registry "${vkh}/registry/vk.xml" --out "${gen}"
   DEPENDS "${tools}/vk_generate.py" VERBATIM)
+# a 32-bit game's own copies of what it asks most, assembled for its kind of ARM (docs/quest-games.md, "32-bit games")
+set(guest_a32 "${PROJECT_SOURCE_DIR}/src/runtime/hle/libc/guest_a32.S")
+set(guest_a32_sort "${PROJECT_SOURCE_DIR}/src/runtime/hle/libc/guest_a32_sort.c")
+add_custom_command(OUTPUT "${gen}/guest_a32.inc"
+  COMMAND "${CMAKE_C_COMPILER}" --target=armv7a-none-linux-gnueabi -c "${guest_a32}" -o "${gen}/guest_a32.o"
+  COMMAND "${CMAKE_C_COMPILER}" --target=armv8a-none-linux-gnueabi -marm -mfloat-abi=soft -Os -ffreestanding -fno-builtin -fno-jump-tables
+    -fno-unwind-tables -fomit-frame-pointer -c "${guest_a32_sort}" -o "${gen}/guest_a32_sort.o"
+  COMMAND Python3::Interpreter "${tools}/a32_routines.py" "${gen}/guest_a32.inc" "${gen}/guest_a32.o" "${gen}/guest_a32_sort.o"
+  DEPENDS "${guest_a32}" "${guest_a32_sort}" "${tools}/a32_routines.py" VERBATIM)
+# and a 64-bit game's
+set(guest_a64 "${PROJECT_SOURCE_DIR}/src/runtime/hle/libc/guest_a64.S")
+set(guest_a64_math "${PROJECT_SOURCE_DIR}/src/runtime/hle/libc/guest_a64_math.c")
+set(guest_a64_ld "${PROJECT_SOURCE_DIR}/src/runtime/hle/libc/guest_a64.ld")
+add_custom_command(OUTPUT "${gen}/guest_a64.inc"
+  COMMAND "${CMAKE_C_COMPILER}" --target=aarch64-none-linux-gnu -c "${guest_a64}" -o "${gen}/guest_a64.o"
+  COMMAND "${CMAKE_C_COMPILER}" --target=aarch64-none-linux-gnu -O2 -mcpu=cortex-a73 -mcmodel=tiny -ffixed-x18 -ffreestanding -fno-math-errno -ffp-contract=on
+    -fno-pic -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -nostdlib -static -fuse-ld=lld "-Wl,-T,${guest_a64_ld}" -Wl,--build-id=none
+    -Wl,-e,0 "${guest_a64_math}" -o "${gen}/guest_a64_math.elf"
+  COMMAND Python3::Interpreter "${tools}/a32_routines.py" "${gen}/guest_a64.inc" "${gen}/guest_a64.o" "--whole=${gen}/guest_a64_math.elf"
+  DEPENDS "${guest_a64}" "${guest_a64_math}" "${guest_a64_ld}" "${tools}/a32_routines.py" VERBATIM)
 set(shader_outputs)
 function(shader source name)  # source name [glslang arguments...]
   cmake_path(GET source PARENT_PATH dir)
@@ -177,8 +227,8 @@ endforeach()
 file(GLOB_RECURSE sources CONFIGURE_DEPENDS RELATIVE "${PROJECT_SOURCE_DIR}" src/runtime/*.cpp src/runtime/*.S src/runtime/*.c
   src/common/*.cpp)
 # build.sh has deleted what cut.txt names; what follows is there but is another program, or not for this host
-list(FILTER sources EXCLUDE REGEX "/platform/(win32|android)/|src/runtime/(layoutlib|hle/steam|java/framework)/")
-list(FILTER sources EXCLUDE REGEX "ovrplatform/probe\\.cpp|java/tool_main\\.cpp|tooling_agent\\.cpp|sha256_portable\\.cpp|low_memory_startup\\.cpp")
+list(FILTER sources EXCLUDE REGEX "^src/jit/|/platform/(win32|android)/|src/runtime/(layoutlib|hle/steam|java/framework)/")
+list(FILTER sources EXCLUDE REGEX "ovrplatform/probe\\.cpp|java/tool_main\\.cpp|tooling_agent\\.cpp|sha256_portable\\.cpp|low_memory_startup\\.cpp|guest_a32\\.S|guest_a64\\.S|guest_a32_sort\\.c|guest_a64_math\\.c")
 # what the engine and encore-cli share: Meta's store and account, the downloads, the answers to the game's platform calls
 set(shared ${sources})
 list(FILTER shared INCLUDE REGEX "^src/(common|runtime/hle/ovrplatform)/|platform/posix/ovrplatform_locale\\.cpp")
@@ -189,12 +239,12 @@ add_library(encore_shared STATIC ${shared})
 set_source_files_properties(src/common/stall_record.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 add_executable(encore-cli src/encore/cli.cpp)
 add_executable(encore-engine ${sources} ${shader_outputs} ${vk_outputs} "${gen}/gl_dispatch.cpp" "${gen}/egl_dispatch.inc"
-  "${gen}/egl_a32_adapters.inc")
+  "${gen}/egl_a32_adapters.inc" "${gen}/guest_a32.inc" "${gen}/guest_a64.inc")
 find_package(OpenSSL REQUIRED)
 find_package(Threads REQUIRED)
 foreach(target encore_shared encore-cli encore-engine)
-  target_include_directories(${target} PRIVATE cut src src/runtime "${gen}")
-  target_include_directories(${target} SYSTEM PRIVATE "${vkh}/include" "${gl}/api" "${egl}/api")
+  target_include_directories(${target} PRIVATE src src/runtime "${gen}")
+  target_include_directories(${target} SYSTEM PRIVATE src/jit "${vkh}/include" "${gl}/api" "${egl}/api")
   target_compile_definitions(${target} PRIVATE VK_NO_PROTOTYPES)
   target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wno-missing-field-initializers>)
   # the headers that nearly every file reads
@@ -217,7 +267,7 @@ target_include_directories(encore-engine SYSTEM PRIVATE "${miniaudio_SOURCE_DIR}
 target_compile_definitions(encore-engine PRIVATE VENTURE_XR_HAS_ANGLE VENTURE_JAVA_PATH_SEPARATOR=58
   MA_NO_DECODING MA_NO_ENCODING MA_NO_RESOURCE_MANAGER MA_NO_NODE_GRAPH MA_NO_ENGINE MA_NO_GENERATION
   MA_ENABLE_ONLY_SPECIFIC_BACKENDS MA_ENABLE_CUSTOM MA_ENABLE_NULL)
-target_link_libraries(encore-engine PRIVATE encore_shared SDL3::SDL3-static mimalloc-static utf8proc OpenXR::openxr_loader
+target_link_libraries(encore-engine PRIVATE encore_shared dynarmic SDL3::SDL3-static mimalloc-static utf8proc OpenXR::openxr_loader
   GPUOpen::VulkanMemoryAllocator ${VENTURE_ASTCENC} m)
 target_link_options(encore-engine PRIVATE -pie -Wl,-Map=${CMAKE_BINARY_DIR}/encore-engine.map)
 # The host's signal handlers must not run on a game thread's thread pointer: every library of the process binds to these.

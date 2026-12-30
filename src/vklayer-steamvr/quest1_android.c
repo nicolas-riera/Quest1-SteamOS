@@ -85,6 +85,7 @@ static void qnv_prewarm(void) {}                                                
 
 // The rest of the layer, in quest1_compat.c's order:
 #include "quest1_compat_timeline.c"
+#include "quest1_apporder.c"
 #include "quest1_compat_submit.c"
 #include "quest1_compat_physdev.c"
 #include "quest1_compat_sync.c"

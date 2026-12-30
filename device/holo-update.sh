@@ -6,6 +6,7 @@
 #  - quest1-update-confirm.service: a new version is kept once it runs well, else the one before it comes back;
 #  - quest1-carry.service: at a new version's first start, what changed in /etc since it was made (a Wi-Fi network added
 #    before the restart);
+#  - quest1-complete.timer: what the install had to go on without (a server that did not answer) is downloaded later, until it is there;
 #  - a pacman hook: a package installed while an update waits for the restart makes that update be made again.
 # Usage (root, on the headset or in the version being made): holo-update.sh install
 set -e
@@ -194,6 +195,40 @@ ExecStart=/usr/local/sbin/quest1-update carry
 WantedBy=sysinit.target
 EOF
 
+# --- what an install went on without ----------------------------------------------------------------------------------
+# The pictures of the PS VR2 Sense controllers, the charge screen's font and the Frame's performance overlay come from servers that never stop an install (installer/parts.py,
+# LATER). Until 2026-12-28 a headset whose install met one that did not answer stayed without them until its next update
+cat > $U/quest1-complete.service <<'EOF'
+[Unit]
+Description=Download what the installation had to go on without
+ConditionPathExists=|!/usr/lib/quest1/charger.ttf
+ConditionPathExists=|!/usr/lib/quest1/rendermodels/models.zip
+ConditionPathExists=|!/usr/lib/quest1/mangoapp/mangoapp
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/quest1-update complete
+# no network yet, or the server still away: the next time will tell
+SuccessExitStatus=1
+Nice=19
+IOSchedulingClass=idle
+CPUSchedulingPolicy=idle
+OOMScoreAdjust=800
+EOF
+cat > $U/quest1-complete.timer <<'EOF'
+[Unit]
+Description=Download what the installation had to go on without
+
+[Timer]
+OnActiveSec=2min
+OnUnitInactiveSec=15min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
+EOF
+
 # --- packages ------------------------------------------------------------------------------------------------------
 mkdir -p /etc/pacman.d/hooks
 cat > /etc/pacman.d/hooks/zz-quest1-update.hook <<'EOF'
@@ -223,5 +258,5 @@ if [ -f "$S" ]; then
 fi
 
 systemctl daemon-reload
-systemctl enable quest1-update.path quest1-update-confirm.service quest1-carry.service
+systemctl enable quest1-update.path quest1-update-confirm.service quest1-carry.service quest1-complete.timer
 echo "holo-update: installed"

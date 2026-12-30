@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -36,6 +37,24 @@ def no_global_sync(monkeypatch):
 @pytest.fixture
 def root():
     return ROOT
+
+
+def unmount(at):
+    """umount, tried again while the target is busy: it is for an instant, now and then, with ten parts of the suite at work (2026-12-28).
+    Then waited for until the file system is really gone: another test's mount namespace, made in between, keeps a copy of each mount for as
+    long as it lives, and nobody can mount the disk read only while that one can write (2026-12-29)."""
+    with open("/proc/self/mountinfo") as f:
+        disk = next((l.split(" - ")[1].split()[1] for l in f if l.split()[4] == os.path.realpath(str(at))), "")
+    for _ in range(50):
+        r = subprocess.run(["umount", str(at)], capture_output=True, text=True)
+        if r.returncode == 0 or "busy" not in r.stderr:
+            break
+        time.sleep(0.2)
+    assert r.returncode == 0, r.stderr
+    for _ in range(150):
+        if not disk or not os.path.exists("/sys/fs/ext4/" + os.path.basename(disk)):
+            break
+        time.sleep(0.2)
 
 
 def find_compiler(lang):

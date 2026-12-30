@@ -50,6 +50,7 @@ static void qad_submitted(uint64_t count)
 	if (count <= qad.sent) // (another semaphore: it counts from the beginning)
 		qad.done = 0;
 	qad.sent = count;
+	qor_picture(qad.page ? &qad.page->sh->app : NULL, count, false);
 	if (qad.page)
 		q1_done_sent(&qad.page->sh->app, (uint32_t)getpid(), qad.sent, qad.done, now_ns());
 	pthread_mutex_unlock(&qad.lock);
@@ -64,6 +65,7 @@ static void qad_page(struct tsem *t)
 		old = qad.page;
 		atomic_fetch_add(&t->refs, 1);
 		qad.page = t;
+		qor_picture(&t->sh->app, 0, true);
 		q1_done_sent(&t->sh->app, (uint32_t)getpid(), qad.sent, qad.done, now_ns());
 	}
 	pthread_mutex_unlock(&qad.lock);
@@ -442,6 +444,8 @@ static void app_ring_waits(struct submit_job *j, const void *from)
 static void app_pictures(struct submit_job *j, const void *from)
 {
 	for (; j; j = j->next) {
+		for (uint32_t b = 0; b < j->nbatches; b++)
+			qor_cmds(j->batches[b].info.commandBufferCount, j->batches[b].info.pCommandBuffers);
 		const struct batch *x = j->nbatches ? &j->batches[j->nbatches - 1] : NULL;
 		if (x && x->nsignals && x->info.commandBufferCount && !x->signals[0].sem->old && from_vrclient(from) && !qdb_vrlink())
 			qad_submitted(j->picture = x->signals[0].value);

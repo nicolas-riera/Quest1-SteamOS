@@ -11,6 +11,7 @@ layout(push_constant) uniform Key
 {
 	vec4 key;  // from the most: opaque under x, gone over y; z: the floor of the opacity; w: 1, the picture holds sRGB values
 	vec4 mask; // xyz: 1 for the key colour's channels
+	vec4 veil; // SteamVR's behind its menu: gain, off, least (quest1_veil.h; 1, 0, 1: none)
 } k;
 layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 color;
@@ -22,13 +23,18 @@ mediump vec3 enc(mediump vec3 r)
 {
 	return mix(pow(r, vec3(0.41666667)) * 1.055 - 0.055, r * 12.92, lessThanEqual(r, vec3(0.0031308)));
 }
+// c (premultiplied by a) behind SteamVR's menu
+mediump vec4 veiled(mediump vec3 c, float a)
+{
+	return vec4(max(c * k.veil.x - k.veil.y * a, c * k.veil.z), a);
+}
 void main()
 {
 	mediump vec3 c = texture(nv12, uv).rgb;
 	const mediump vec3 on = mix(vec3(1.0), c, k.mask.rgb), off = mix(c, vec3(0.0), k.mask.rgb);
 	mediump vec3 oo = vec3(min(min(on.r, on.g), on.b), max(max(off.r, off.g), off.b), 0.0);
 	[[branch]] if (oo.x <= oo.y) { // no key at all
-		color = vec4(c, 1.0);
+		color = veiled(c, 1.0);
 		return;
 	}
 	const bool srgb = k.key.w > 0.5;
@@ -42,10 +48,10 @@ void main()
 		return;
 	}
 	[[branch]] if (a >= 1.0) {
-		color = vec4(c, 1.0);
+		color = veiled(c, 1.0);
 		return;
 	}
 	mediump vec3 l = srgb ? dec(c) : c;
 	l = clamp(l - (1.0 - a) * k.mask.rgb, vec3(0.0), vec3(a));
-	color = vec4(srgb ? enc(l) : l, a);
+	color = veiled(srgb ? enc(l) : l, a);
 }

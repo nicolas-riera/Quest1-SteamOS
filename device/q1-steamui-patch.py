@@ -68,12 +68,23 @@ The bar of apps under the dashboard marks the selected one with a blue bar of 6 
 of the button. The page is drawn at 0.95 of its size, where the button ends inside a pixel: a blue line of one pixel stayed under each app that was not
 selected (2026-12-27). The patch puts it 2 px lower; the rule is found by what it says, as its classes have other names in each version of Steam.
 
+A closed game stayed in the dashboard, with "Resume" and "Exit game" (issue #225, 2026-12-27). Steam's page keeps an application among the running ones
+while it is running, or has a window that can get the focus. For a game in VR it is told of one window, number 0, which is none; nothing takes it back as
+the game ends (its state is "ready to play" by then), so the game stayed until the next start of Steam. For the patch only a window with a number is one.
+
+A Windows game runs with "Proton with DXVK-Sarek" unless somebody chose another (2026-12-29). Steam's own choice is Valve's Proton, whose Direct3D
+wants a Vulkan that this chip's driver does not have, and which is started without what a game needs here (src/steamgames/q1-proton). Nobody
+finds the setting, and the tool was not even in its list until the next start of Steam. Steam gets Valve's Proton by itself with the first Windows
+game; class Compat then has our tool filled from it, and tells Steam to use it for each installed game that Steam itself would run
+with a Proton, once for each game: whoever unticks it, or chooses another one, keeps that. Without Proton's files Steam is given its own
+choice back, which has it fetch them.
+
 The dashboard's page is at 1280x720 because Steam is started with its own option -disablehighdpi (docs/performance.md, 2026-12-26).
 
 After an update of Steam: each patch looks for what it hooks in the Steam that runs, at each of its starts, keeps nothing of the last one,
 and stands alone (one that fails takes no other with it). The journal has a line for each, with Steam's version: applied, not needed, or not
 found and why; then Steam is as Valve ships it. `journalctl -u q1-steamui-patch | grep "not found"` says what an update broke."""
-import base64, calendar, glob, http.client, json, os, re, socket, struct, threading, time, urllib.request
+import base64, calendar, glob, http.client, json, math, os, re, socket, struct, subprocess, threading, time, urllib.request
 
 PORT = 8080
 TARGET = 'SharedJSContext'
@@ -81,7 +92,7 @@ STEAM = os.path.expanduser('~/.local/share/Steam')
 # PATCH's parts, in their order, and what each of their answers means
 PARTS = ('no VR overlay browser for each game', "the VR keyboard in Steam's pages", 'one listener for a device property',
          'no Wi-Fi band that NetworkManager refuses', 'the USB link is not a network', 'no motion smoothing switch', "our updates' own notes",
-         'no blue line under an app that is not selected')
+         'no blue line under an app that is not selected', 'a closed game is not a running one')
 ANSWERS = {'patched': 'applied', 'ok': 'applied',
            'no-motion-smoothing': "not needed: SteamVR's settings message has no such field",
            'no-device-properties': 'not found: SteamClient.OpenVR.DeviceProperties is another one',
@@ -96,7 +107,47 @@ SCRIPTS_SAY = dict(zip(PARTS, (('OnVRModeChanged', 'overlayStore'), ('Controller
                                ('SystemNetworkStore', 'm_mapNetworkAccessPoints', 'isLoopback', 'm_DeviceInfo'),
                                ('VRPathProperties', 'motion_smoothing_value'),
                                ('UpdateStore', 'update_check_results', 'events/ajaxgetadjacentpartnerevents/', 'require_tags', '4165890'),
-                               ('g_PopupManager', 'm_mapPopups', 'valve.steam.gamepadui.bar'))))
+                               ('g_PopupManager', 'm_mapPopups', 'valve.steam.gamepadui.bar'),
+                               ('SteamUIStore', 'm_WindowStore', 'BHasAppWindow', 'GetAppWindowIDs'))))
+SCRIPTS_SAY['the tool that Windows games run with'] = ('SpecifyCompatTool', 'RegisterForAppDetails', 'strCompatToolName', 'nCompatToolPriority',
+                                                      'local_per_client_data')
+# The tool that Windows games run with, on Steam's side of it (class Compat): `ready`, whether the tool has Proton's files
+COMPAT = r'''((ready) => {
+  const TOOL = 'quest1-sarek', KEY = 'quest1-compat', A = window.SteamClient?.Apps;
+  if (typeof A?.SpecifyCompatTool !== 'function' || typeof A.RegisterForAppDetails !== 'function' || !window.appStore?.allApps) return 'wait';
+  let c = window.__q1Compat;
+  if (!c) {
+    let given = [];
+    try { given = JSON.parse(localStorage.getItem(KEY) ?? '[]'); } catch (e) {}
+    c = window.__q1Compat = { given: new Set(given), looked: new Map(), changed: [] };
+  }
+  if (c.ready !== ready) c.looked.clear();
+  c.ready = ready;
+  const keep = () => localStorage.setItem(KEY, JSON.stringify([...c.given]));
+  const now = Date.now();
+  for (const app of window.appStore.allApps) {
+    // games, programs and demos of Steam's that are here (a game installed on the PC is in the list too)
+    if (![1, 2, 8].includes(app.app_type) || !app.local_per_client_data?.installed) { c.looked.delete(app.appid); continue; }
+    if (ready && c.given.has(app.appid) || now - (c.looked.get(app.appid) ?? -Infinity) < 600000) continue;
+    c.looked.set(app.appid, now);
+    const reg = A.RegisterForAppDetails(app.appid, (d) => {
+      if (!d || !('strCompatToolName' in d)) return;
+      setTimeout(() => reg?.unregister?.(), 0);
+      const name = d.strCompatToolName ?? '', chosen = d.nCompatToolPriority >= 250;
+      if (c.ready && !c.given.has(app.appid) && !chosen && /^proton/i.test(name)) {
+        A.SpecifyCompatTool(app.appid, TOOL);
+        c.given.add(app.appid);
+      } else if (!c.ready && name === TOOL) {
+        A.SpecifyCompatTool(app.appid, '');
+        c.given.delete(app.appid);
+      } else return;
+      keep();
+      c.changed.push(app.appid);
+    });
+  }
+  return 'ok ' + c.changed.splice(0).join(' ');
+})(%s)'''
+NO_PAGE_S = 60  # Steam's page in VR not there after this long, with SteamVR running: it does not come any more
 WAIT_S = 180  # what a patch hooks comes as Steam starts: not there after this long, it is said
 PATCH = r'''(() => {
   const state = [];
@@ -350,7 +401,7 @@ PATCH = r'''(() => {
         n.asked++;
         if (newest && n.there(1) && !n.there(2)) return none;
         const found = window.UpdateStore.m_updater?.m_updateState?.update_check_results?.find((r) => r.type === 2 && r.available)?.version;
-        if (newest && found && !n.list.some((e) => e.q1_version === found)) return none;  // (its text is on its way)
+        if (newest && found && found !== n.gone && !n.list.some((e) => e.q1_version === found)) return none;  // (its text is on its way)
         const test = q.get('require_tags').includes('previewchannel');
         const list = n.list.filter((e) => test || !e.q1_test).map((e) => ({ ...e }));
         if (test && newest) list.sort((a, b) => b.q1_test - a.q1_test);  // (what that channel is offered)
@@ -390,6 +441,19 @@ PATCH = r'''(() => {
     }
     doc.__q1Bar = low.length ? 'ok' : 'no-bar-rule';
     state.push(low.length ? 'patched' : 'no-bar-rule');
+  }
+  });
+  part(() => {
+  // Window 0 is none (see above): a VR game leaves the running ones as it ends
+  const w = window.SteamUIStore?.m_WindowStore;
+  if (typeof w?.BHasAppWindow !== 'function' || typeof w.GetAppWindowIDs !== 'function') {
+    state.push('wait');
+  } else if (w.__q1RealWindows) {
+    state.push('ok');
+  } else {
+    Object.getPrototypeOf(w).BHasAppWindow = function (appid) { return Array.from(this.GetAppWindowIDs(appid) ?? []).some((id) => !!id); };
+    w.__q1RealWindows = true;
+    state.push('patched');
   }
   });
   return state.join(' ');
@@ -466,13 +530,22 @@ class Notes:
             self.list = []
 
     def behind(self):
-        """An update was found (update.py serve_request) whose text is not here"""
+        """The version of an update that was found (update.py serve_request) and whose text is not here, or None"""
         try:
             with open(self.status) as f:
                 found = json.load(f).get('version')
         except (OSError, ValueError, AttributeError):
-            return False
-        return bool(found) and all(e.get('q1_version') != found for e in self.list)
+            return None
+        return found if found and all(e.get('q1_version') != found for e in self.list) else None
+
+    def gone(self):
+        """That version when no text will come for it: the texts are from well after it was found, so another test version took its
+        place, and that one is what an update installs (2026-12-27: found at 21:24, replaced twice, no note under the update)"""
+        found = self.behind()
+        try:
+            return found if found and os.path.getmtime(self.kept) > os.path.getmtime(self.status) + self.AGAIN_S else None
+        except OSError:
+            return None
 
     def fetch(self):
         self.last = time.monotonic()
@@ -494,12 +567,14 @@ class Notes:
         """The texts into Steam's page, when it does not have these yet"""
         now = time.monotonic()
         # (not more often than AGAIN_S: GitHub answers 60 requests an hour)
-        if not self.busy and (now >= self.next or now >= self.last + self.AGAIN_S and self.behind()):
+        if not self.busy and (now >= self.next or now >= self.last + self.AGAIN_S and self.behind() and not self.gone()):
             self.busy = True
             threading.Thread(target=self.fetch, daemon=True).start()
-        mark = '%s %d' % (self.list[0]['gid'] + str(self.list[0]['rtime32_last_modified']), len(self.list)) if self.list else ''
+        gone = self.gone() or ''
+        mark = '%s %d %s' % (self.list[0]['gid'] + str(self.list[0]['rtime32_last_modified']), len(self.list), gone) if self.list else ''
         if mark and evaluate(url, 'window.__q1Notes ? window.__q1Notes.mark ?? "" : null') not in (None, mark):
-            evaluate(url, '(() => { const n = window.__q1Notes; if (n) { n.list = %s; n.mark = %s; } })()' % (json.dumps(self.list), json.dumps(mark)))
+            evaluate(url, '(() => { const n = window.__q1Notes; if (n) { n.list = %s; n.gone = %s; n.mark = %s; } })()' %
+                     (json.dumps(self.list), json.dumps(gone), json.dumps(mark)))
             say("our releases' notes", '%d of them' % len(self.list))
 
 
@@ -541,6 +616,86 @@ class Report:
                 self.tell(name, ANSWERS[a])
             elif time.monotonic() - self.waits.setdefault(name, time.monotonic()) > WAIT_S:  # (from when it began: its page may be loaded again)
                 self.tell(name, 'not found: what it hooks has not come in %d s' % WAIT_S)
+
+
+class Compat:
+    """Windows games run with our tool (above). quest1-sarek-tool (device/holo-steam-session.sh) makes it; it is filled here, as Steam gets Proton or
+    a new version of it, for a Steam that goes on running."""
+    AGAIN_S, GONE_S = 15, 60
+
+    def __init__(self, steam=STEAM, make=('/usr/bin/timeout', '-k', '5', '60', '/usr/local/bin/quest1-sarek-tool', '--if-new'), clock=time.monotonic):
+        self.steam, self.make, self.clock = steam, make, clock
+        self.tried, self.gone = -math.inf, None
+
+    def ready(self):
+        """Whether the tool has Proton's files. None: not known yet, as for a moment while Steam puts a new version in place"""
+        made = glob.glob(self.steam + '/compatibilitytools.d/quest1-sarek/files/lib/wine/dxvk/aarch64-windows/dxgi.dll')
+        protons = glob.glob(self.steam + '/steamapps/common/Proton*/files/lib/wine/dxvk/aarch64-windows')
+        if made and protons:
+            self.gone = None
+            return True
+        self.gone = self.clock() if self.gone is None else self.gone
+        return False if self.clock() - self.gone >= self.GONE_S else None
+
+    def fill(self):
+        try:
+            with open(self.steam + '/compatibilitytools.d/quest1-sarek/made-from', 'rb') as f:
+                made = f.read()
+        except OSError:
+            made = None
+        new = False
+        for p in glob.glob(self.steam + '/steamapps/common/Proton*/files/lib/wine/dxvk/aarch64-windows'):
+            try:
+                with open(p + '/../../../../../version', 'rb') as f:
+                    new = f.read() != made
+            except OSError:
+                pass
+        if new and self.clock() - self.tried >= self.AGAIN_S and os.path.isdir(self.steam + '/compatibilitytools.d/quest1-sarek'):
+            self.tried = self.clock()
+            subprocess.run(self.make, stdin=subprocess.DEVNULL, check=False)
+
+    def push(self, url, tell):
+        self.fill()
+        ready = self.ready()
+        if ready is None:
+            return
+        answer = str(evaluate(url, COMPAT % json.dumps(ready))).split()
+        if answer[:1] == ['ok'] and answer[1:]:
+            tell('"Proton with DXVK-Sarek"', '%s for %s' % ('used' if ready else "given back to Steam's choice", ' '.join(answer[1:])))
+
+
+def running(*names):
+    """Whether a program of one of these names runs"""
+    for p in glob.glob('/proc/[0-9]*/comm'):
+        try:
+            with open(p) as f:
+                if f.read().strip() in names:
+                    return True
+        except OSError:
+            pass  # (it went)
+    return False
+
+
+class VrPage:
+    """Steam started over by itself can come back as on a desktop, without its page in VR (issue #291): SteamVR's dashboard then stays over
+    every game and nothing closes it. Said once for each start of Steam, to quest1-steam-page.path, which restarts it."""
+
+    def __init__(self, say, flag=os.path.join(os.environ.get('RUNTIME_DIRECTORY', '/run/q1-steamui-patch'), 'no-vr-page'), clock=time.monotonic):
+        self.say, self.flag, self.clock = say, flag, clock
+        self.since, self.asked = None, False
+
+    def look(self, titles):
+        # (the page goes too as SteamVR ends, and is back 12 s after its start)
+        if TARGET not in titles or 'SteamVR' in titles or not running('vrdashboard'):
+            self.since = None
+            return
+        self.since = self.clock() if self.since is None else self.since
+        if self.asked or self.clock() - self.since < NO_PAGE_S or running('encore-cli'):
+            return
+        self.asked = True
+        self.say('no page in VR for %d s: Steam is started again' % NO_PAGE_S)
+        with open(self.flag, 'w'):
+            pass
 
 
 class Page:
@@ -633,21 +788,25 @@ def ask(what):
     return json.load(urllib.request.urlopen('http://127.0.0.1:%d/json%s' % (PORT, what), timeout=3))
 
 
-def page(title):
-    return next((t['webSocketDebuggerUrl'] for t in ask('') if t.get('title') == title and t.get('webSocketDebuggerUrl')), None)
+def page(title, pages=None):
+    return next((t['webSocketDebuggerUrl'] for t in pages or ask('') if t.get('title') == title and t.get('webSocketDebuggerUrl')), None)
 
 
 def main():
-    report, notes = Report(), Notes()
+    report, notes, compat = Report(), Notes(), Compat()
+    vr = VrPage(report.say)
     while True:
         state = 'no Steam UI'
         try:
             report.started(ask('/version')['webSocketDebuggerUrl'])
-            url = page(TARGET)
+            pages = ask('')
+            vr.look([t.get('title') for t in pages])
+            url = page(TARGET, pages)
             if url:
                 state = evaluate(url, PATCH)
                 report.parts(state)
                 notes.push(url, report.tell)
+                compat.push(url, report.tell)
         except (OSError, ValueError, KeyError, http.client.HTTPException):
             pass  # (Steam is not up, or went)
         time.sleep(1 if state == 'no Steam UI' or 'wait' in str(state) else 5)

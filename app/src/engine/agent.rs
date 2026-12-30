@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const PORT: u16 = 8077;
 pub const ADDRESS: &str = "192.168.77.1:8077";
@@ -138,37 +138,96 @@ impl Agent {
 
 /// Connections lent to the headset for its downloads (GET /tunnel): it says "host:port\n", we connect there, answer "OK\n" and
 /// carry the bytes. Outgoing connections only, so the PC's firewall asks nothing. They end when this is dropped.
-pub struct Tunnels(Arc<Mutex<Option<Waiting>>>);
+pub struct Tunnels(Arc<Lent>);
 
-/// The tunnels that wait for the headset, to be closed at the end. None: it is over.
-type Waiting = HashMap<u64, TcpStream>;
+/// Both ends of every tunnel, those that wait for the headset and those at work, to be closed at the end. None: it is over.
+#[derive(Default)]
+struct Lent(Mutex<Option<HashMap<u64, Arc<TcpStream>>>>);
+
+impl Lent {
+    /// Keeps it until what comes back is dropped. An error once it is over.
+    fn keep(self: &Arc<Self>, s: TcpStream) -> io::Result<Kept> {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        let (me, s) = (LAST.fetch_add(1, Ordering::Relaxed), Arc::new(s));
+        match self.0.lock().unwrap().as_mut() {
+            Some(all) => all.insert(me, s.clone()),
+            None => return Err(io::ErrorKind::Interrupted.into()),
+        };
+        Ok(Kept(self.clone(), me, s))
+    }
+
+    fn over(&self) -> bool {
+        self.0.lock().unwrap().is_none()
+    }
+}
+
+/// One end of a tunnel: one file for the system, however many threads use it. macOS lets an app have 256 of them (sys::more_files).
+struct Kept(Arc<Lent>, u64, Arc<TcpStream>);
+
+/// Both ways, for whoever waits on it in another thread too: on Windows that one waits on until its own call is cancelled.
+fn close(s: &TcpStream) {
+    let _ = s.shutdown(Shutdown::Both);
+    #[cfg(windows)]
+    unsafe {
+        use std::os::windows::io::AsRawSocket;
+        windows_sys::Win32::System::IO::CancelIoEx(s.as_raw_socket() as _, std::ptr::null());
+    }
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        close(&self.2);
+        if let Some(all) = self.0.0.lock().unwrap().as_mut() {
+            all.remove(&self.1);
+        }
+    }
+}
 
 impl Tunnels {
     pub fn lend(agent: &Agent, n: usize) -> Tunnels {
-        let waiting = Arc::new(Mutex::new(Some(Waiting::new())));
+        let lent = Arc::new(Lent(Mutex::new(Some(HashMap::new()))));
         for _ in 0..n {
-            let (waiting, address) = (waiting.clone(), agent.address);
+            let (lent, address) = (lent.clone(), agent.address);
             std::thread::spawn(move || {
-                while waiting.lock().unwrap().is_some() {
-                    if tunnel(address, &waiting).is_err() {
-                        std::thread::sleep(Duration::from_secs(1));
+                let mut said = String::new();
+                while !lent.over() {
+                    match offer(address, &lent) {
+                        // the connection to the server is made beside: it can take long, and the headset may want the next tunnel meanwhile
+                        Ok((s, target)) => {
+                            let lent = lent.clone();
+                            let carrying = std::thread::Builder::new().spawn(move || carry(s, &target, &lent));
+                            said = carrying.err().map(|e| e.to_string()).unwrap_or_default();
+                        }
+                        Err(e) => {
+                            // (said once: a report that only had the headset's side of it, "No tunnel from the PC", told nothing, 2026-12-27)
+                            if !lent.over() && e.to_string() != said {
+                                said = e.to_string();
+                                crate::logs::line(&format!("no tunnel to the headset: {said}"));
+                            }
+                            std::thread::sleep(Duration::from_secs(1));
+                        }
                     }
                 }
             });
         }
-        Tunnels(waiting)
+        Tunnels(lent)
+    }
+
+    #[cfg(test)]
+    fn open(&self) -> usize {
+        self.0.0.lock().unwrap().as_ref().map_or(0, HashMap::len)
     }
 }
 
 impl Drop for Tunnels {
     fn drop(&mut self) {
-        for (_, s) in self.0.lock().unwrap().take().into_iter().flatten() {
-            let _ = s.shutdown(Shutdown::Both);
+        for (_, s) in self.0.0.lock().unwrap().take().into_iter().flatten() {
+            close(&s);
         }
     }
 }
 
-fn line(s: &mut TcpStream) -> io::Result<String> {
+fn line(mut s: &TcpStream) -> io::Result<String> {
     let (mut out, mut b) = (Vec::new(), [0u8; 1]);
     loop {
         match s.read(&mut b) {
@@ -181,45 +240,69 @@ fn line(s: &mut TcpStream) -> io::Result<String> {
     }
 }
 
-fn tunnel(address: SocketAddr, waiting: &Mutex<Option<Waiting>>) -> io::Result<()> {
-    static LAST: AtomicU64 = AtomicU64::new(0);
-    let mut s = TcpStream::connect_timeout(&address, Duration::from_secs(10))?;
+/// Offers one connection to the headset; where it wants it to lead, once it wants something. It waits for that without a time limit: Windows
+/// may lose what arrives as a read times out. The end of the work closes it.
+fn offer(address: SocketAddr, lent: &Arc<Lent>) -> io::Result<(Kept, String)> {
+    let s = TcpStream::connect_timeout(&address, Duration::from_secs(10))?;
     s.set_nodelay(true)?;
-    // It waits here until the headset needs it, without a time limit: Windows may lose what arrives as a read times out. The end of
-    // the work closes it.
-    let me = LAST.fetch_add(1, Ordering::Relaxed);
-    match waiting.lock().unwrap().as_mut() {
-        Some(w) => w.insert(me, s.try_clone()?),
-        None => return Ok(()),
-    };
-    let target = asked(&mut s);
-    if let Some(w) = waiting.lock().unwrap().as_mut() {
-        w.remove(&me);
-    }
-    let target = target?;
-    let addresses = target.trim().to_socket_addrs().map(|a| a.collect::<Vec<_>>()).unwrap_or_default();
-    let Some(t) = addresses.iter().find_map(|a| TcpStream::connect_timeout(a, Duration::from_secs(15)).ok()) else {
-        return s.write_all(b"NO\n");
-    };
-    let _ = t.set_nodelay(true);
-    s.write_all(b"OK\n")?;
-    let (s2, t2) = (s.try_clone()?, t.try_clone()?);
-    std::thread::spawn(move || pump(s2, t2, &CABLE.back));
-    std::thread::spawn(move || pump(t, s, &CABLE.out));
-    Ok(())
-}
-
-/// Offers the connection to the headset; what it wants to be connected to, once it wants something.
-fn asked(s: &mut TcpStream) -> io::Result<String> {
-    s.write_all(b"GET /tunnel HTTP/1.1\r\nHost: headset\r\nUpgrade: q1tunnel\r\nConnection: Upgrade\r\n\r\n")?;
-    if !line(s)?.contains(" 101 ") {
+    let s = lent.keep(s)?;
+    (&*s.2).write_all(b"GET /tunnel HTTP/1.1\r\nHost: headset\r\nUpgrade: q1tunnel\r\nConnection: Upgrade\r\n\r\n")?;
+    if !line(&s.2)?.contains(" 101 ") {
         return Err(io::ErrorKind::ConnectionRefused.into());
     }
-    while line(s)? != "\r" {}
-    line(s)
+    while line(&s.2)? != "\r" {}
+    let target = line(&s.2)?;
+    Ok((s, target))
 }
 
-fn pump(mut from: TcpStream, mut to: TcpStream, count: &AtomicU64) {
+/// To the server and back, until one of the two ends it.
+fn carry(s: Kept, target: &str, lent: &Arc<Lent>) {
+    let (t, why) = match reach(target.trim()).and_then(|t| lent.keep(t)) {
+        Ok(t) => (Some(t), String::new()),
+        Err(e) => (None, e.to_string()),
+    };
+    let Some(t) = t else {
+        if !lent.over() {
+            crate::logs::line(&format!("{}: {why}", target.trim()));
+        }
+        let _ = (&*s.2).write_all(b"NO\n");
+        return;
+    };
+    let _ = t.2.set_nodelay(true);
+    if (&*s.2).write_all(b"OK\n").is_err() {
+        return;
+    }
+    let (s2, t2) = (s.2.clone(), t.2.clone());
+    let up = std::thread::Builder::new().spawn(move || {
+        pump(&s2, &t2, &CABLE.out);
+        // the headset closes both ways at once: nobody is left to hear the server, which may keep its side open for minutes
+        close(&t2);
+    });
+    if up.is_ok() {
+        pump(&t.2, &s.2, &CABLE.back);
+        let _ = s.2.shutdown(Shutdown::Write); // (what was sent still arrives; the headset then closes its side)
+        let _ = up.map(|u| u.join());
+    }
+}
+
+/// The first of the server's addresses that answers. The headset waits for 45 s (installer/agent.py).
+fn reach(target: &str) -> io::Result<TcpStream> {
+    let end = Instant::now() + Duration::from_secs(30);
+    let mut why = io::ErrorKind::NotFound.into();
+    for a in target.to_socket_addrs()? {
+        let left = end.saturating_duration_since(Instant::now()).min(Duration::from_secs(15));
+        if left.is_zero() {
+            break;
+        }
+        match TcpStream::connect_timeout(&a, left) {
+            Ok(t) => return Ok(t),
+            Err(e) => why = e,
+        }
+    }
+    Err(why)
+}
+
+fn pump(mut from: &TcpStream, mut to: &TcpStream, count: &AtomicU64) {
     let mut b = vec![0u8; 1 << 16];
     while let Ok(n @ 1..) = from.read(&mut b) {
         if to.write_all(&b[..n]).is_err() {
@@ -227,7 +310,6 @@ fn pump(mut from: TcpStream, mut to: TcpStream, count: &AtomicU64) {
         }
         count.fetch_add(n as u64, Ordering::Relaxed);
     }
-    let _ = to.shutdown(Shutdown::Write);
 }
 
 /// An installer for the tests: `answer(method and path, body)` gives the status and the body.
@@ -262,7 +344,6 @@ pub fn fake(mut answer: impl FnMut(&str, &[u8]) -> (u16, Vec<u8>) + Send + 'stat
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
 
     #[test]
     fn a_headset_that_takes_nothing_any_more_ends_the_request() {
@@ -276,5 +357,81 @@ mod tests {
         let _open = l.accept().unwrap(); // and never read
         let (failed, after) = rx.recv_timeout(Duration::from_secs(20)).expect("it still waits");
         assert!(failed && after < Duration::from_secs(15), "{after:?}");
+    }
+
+    /// A headset that takes tunnels and a server that never closes anything.
+    fn cable() -> (Tunnels, std::sync::mpsc::Receiver<TcpStream>, String) {
+        let far = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let to = format!("{}\n", far.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let mut open = Vec::new();
+            for mut c in far.incoming().flatten() {
+                let _ = c.write_all(b"hello");
+                open.push(c);
+            }
+        });
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let agent = Agent::at(l.local_addr().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for mut c in l.incoming().flatten() {
+                while line(&c).is_ok_and(|l| l != "\r") {}
+                let _ = c.write_all(b"HTTP/1.1 101 x\r\n\r\n");
+                let _ = tx.send(c);
+            }
+        });
+        (Tunnels::lend(&agent, 4), rx, to)
+    }
+
+    fn take(rx: &std::sync::mpsc::Receiver<TcpStream>, to: &str) -> TcpStream {
+        let mut c = rx.recv_timeout(Duration::from_secs(20)).expect("no tunnel from the PC");
+        c.write_all(to.as_bytes()).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        c
+    }
+
+    fn until(what: &str, mut done: impl FnMut() -> bool) {
+        let start = Instant::now();
+        while !done() {
+            assert!(start.elapsed() < Duration::from_secs(20), "{what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn a_download_that_ended_leaves_nothing_open() {
+        let (tunnels, rx, to) = cable();
+        for _ in 0..30 {
+            let mut c = take(&rx, &to);
+            let mut b = [0; 8];
+            c.read_exact(&mut b).unwrap();
+            assert_eq!(&b, b"OK\nhello");
+        } // (the headset closed it; the server did not)
+        until("tunnels stay open", || tunnels.open() <= 4);
+    }
+
+    #[test]
+    fn the_end_of_the_work_closes_the_tunnels_in_use_too() {
+        let (tunnels, rx, to) = cable();
+        let mut c = take(&rx, &to);
+        let mut b = [0; 8];
+        c.read_exact(&mut b).unwrap();
+        drop(tunnels);
+        let e = c.read(&mut b);
+        assert!(!matches!(&e, Ok(1..)) && !e.is_err_and(|e| matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)), "still open");
+    }
+
+    #[test]
+    fn a_server_that_is_not_there_is_said_and_the_next_tunnel_comes() {
+        let (_tunnels, rx, to) = cable();
+        let nobody = format!("{}\n", std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap());
+        for _ in 0..3 {
+            let mut b = [0; 3];
+            take(&rx, &nobody).read_exact(&mut b).unwrap();
+            assert_eq!(&b, b"NO\n");
+        }
+        let mut b = [0; 3];
+        take(&rx, &to).read_exact(&mut b).unwrap();
+        assert_eq!(&b, b"OK\n");
     }
 }

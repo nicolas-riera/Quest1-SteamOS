@@ -627,3 +627,16 @@ the headset otherwise. With them, the same keyboard opens and the page stays. Th
 
 **Not fixed.** A page that crashes for another reason still comes back broken. Ending `vrwebhelper` makes it whole again, and
 takes vrcompositor with it (twice of twice): worse than the fault while a game or a stream runs.
+
+## 2026-12-28: Steam without its page in VR, the dashboard over every game (#291)
+
+Seen once on a bench: SteamVR and Monado had been started again some 40 s after the headset's own start. Steam's pages (its CEF port) were those of a desktop, the
+store's window and its menus, with none titled "SteamVR". The dashboard then stays over every game: the button does not close it, and vrcompositor draws it for 6.6 ms of
+each 13.9 (Beat Saber at 33 pictures a second; 72 once Steam was started again).
+
+**Not found: how it comes.** SteamVR started again 4, 8, 12, 16 and 20 s after Steam, the same sequence after a start of the headset, Steam without `-gamepadui`, Steam started
+while SteamVR was stopped: the page came each time, 12 to 15 s after SteamVR.
+
+**So it is looked for.** `q1-steamui-patch` reads the list of Steam's pages every 5 s: the page missing for a minute with `vrdashboard` running, no game of Encore there, and it says
+so in `/run/q1-steamui-patch/no-vr-page`; `quest1-steam-page.path` starts Steam again, twice an hour at most, never before somebody has signed in. Tried on the headset with the
+file made by hand (Steam started again, the page back 13 s later, the third time refused), and the watching in `tests/test_steamui_patch.py`.
