@@ -13,7 +13,7 @@
 - busiest thread alone on core 7 # Budget Cuts: yes. Hand Lab: 19.4 pictures a second, 22.3 with all four fast cores open
 
 [vr]
-? QUEST1_VR_PACE=2 # a picture in every second refresh, in any engine (quest1_games_pace.h). Not tried on the headset
+? QUEST1_VR_PACE=2 # a picture in every second refresh, in any engine (quest1_games_pace.h). Budget Cuts' lobby at 60 Hz: 29.9 pictures a second, 0 to 11 of 150 uneven, without it 133 to 145
 
 [unity]
 ? DXVK_BOTH_EYES=1 # both eyes drawn at once. Budget Cuts: yes. Hand Lab: picture right, gain not measured. Needs the graphics build

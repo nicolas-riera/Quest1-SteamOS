@@ -37,6 +37,22 @@ int main(void)
 	assert(pace_wait(&p, 1, 5, -1) == 0 && pace_wait(&p, 1, 5, .5) == 0); // SteamVR does not know
 	for (int i = 0; i < 300; i++) // never long, whatever the count does
 		assert(pace_wait(&p, 1 + i * .016, i % 7 ? (uint64_t)i * 977 : 0, .001) < .1);
+	// the search: only two of the eight moments are good. It ends at one of them and stays there
+	struct pace s = pace_of("2");
+	assert(s.search && !pace_of("2:80").search && !pace_learn(&s, 3)); // (the refresh's length is not known yet)
+	s.period = p60;
+	for (int i = 0; i < 3000; i++)
+		pace_learn(&s, s.at == 1 || s.at == 2 ? 2 : i % 2 ? 1 : 3);
+	assert((s.at == 1 || s.at == 2) && s.good && fabs(s.phase - s.at * p60 / 8) < 1e-9);
+	const unsigned found = s.at;
+	for (int i = 0; i < 30; i++) // a turn of the head
+		pace_learn(&s, 3);
+	for (int i = 0; i < 300; i++)
+		pace_learn(&s, 2);
+	assert(s.at == found);
+	for (int i = 0; i < 8 * 38 + 100; i++) // nothing is good: the best of them, for a while
+		pace_learn(&s, s.at == 5 ? 2 + (i % 3 == 0) : 3);
+	assert(s.at == 5 && s.rest);
 	puts("pace: fine");
 	return 0;
 }

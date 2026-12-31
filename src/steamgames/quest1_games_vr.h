@@ -140,9 +140,45 @@ static void vr_get_size(vr_table *this, uint32_t *width, uint32_t *height)
 
 static vr_table *_Atomic vr_system; //!< IVRSystem_012 to _021: GetTimeSinceLastVsync is its sixth function
 #define VR_SINCE_VSYNC 5
+static vr_table *_Atomic vr_timed[4]; //!< IVRCompositor_020 to _022, where GetFrameTiming was tried
+
+static bool vr_is_timed(vr_table *compositor)
+{
+	for (int i = 0; i < 4; i++)
+		if (atomic_load(&vr_timed[i]) == compositor)
+			return true;
+	return false;
+}
+
+//! How many refreshes a picture of a moment ago stayed for: IVRCompositor's GetFrameTiming (Compositor_FrameTiming: its size, the picture's
+//! number, its presents, ...). The size is found by asking; 0: not known, or told before
+#define VR_FRAME_TIMING 8
+static unsigned vr_stayed(vr_table *compositor)
+{
+	static uint32_t size, last;
+	static bool tried;
+	uint32_t t[64] = {0};
+	bool (*timing)(vr_table *, uint32_t *, uint32_t) = (bool (*)(vr_table *, uint32_t *, uint32_t))(*compositor)[VR_FRAME_TIMING];
+	if (!tried) {
+		for (uint32_t s = 168; s <= 192 && !size; s += 4) {
+			t[0] = s;
+			if (timing(compositor, t, 4))
+				size = s;
+		}
+		tried = size != 0;
+		if (!size)
+			return 0;
+		memset(t, 0, sizeof(t));
+	}
+	t[0] = size;
+	if (!timing(compositor, t, 4) || t[1] == last)
+		return 0;
+	last = t[1];
+	return t[2];
+}
 
 //! Before SteamVR is asked for the head's place, so that the place is a fresh one
-static void vr_pace(void)
+static void vr_pace(vr_table *compositor)
 {
 	static struct pace pace;
 	static bool read_it;
@@ -156,6 +192,8 @@ static void vr_pace(void)
 	if (pace.every) {
 		float since = -1;
 		uint64_t count = 0;
+		if (vr_is_timed(compositor) && pace_learn(&pace, vr_stayed(compositor)))
+			fprintf(stderr, "[quest1_games] pictures now begin %.1f ms after a refresh\n", pace.phase * 1e3);
 		if (((bool (*)(vr_table *, float *, uint64_t *))(*system)[VR_SINCE_VSYNC])(system, &since, &count))
 			wait = pace_wait(&pace, vr_now(), count, since);
 	}
@@ -172,7 +210,7 @@ static int vr_wait_poses(vr_table *this, void *render, uint32_t renders, void *g
 	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 	const bool first = !vr_inside;
 	if (first)
-		vr_pace();
+		vr_pace(this);
 	vr_inside = true;
 	int r = real(this, render, renders, game, games);
 	vr_inside = !first;
@@ -193,6 +231,11 @@ static void *vr_get_interface(vr_table *this, const char *name, int *error)
 		unsigned v;
 		if (sscanf(name, "IVRSystem_%3u", &v) == 1 && v >= 12 && v < 22)
 			atomic_store(&vr_system, o);
+		if (sscanf(name, "IVRCompositor_%3u", &v) == 1 && v >= 20 && v <= 22) {
+			vr_table *none = NULL;
+			for (int i = 0; i < 4 && !vr_is_timed(o); i++, none = NULL)
+				atomic_compare_exchange_strong(&vr_timed[i], &none, o);
+		}
 		if (s.rate >= 0)
 			vr_replace(o, s.rate, (void *)vr_get_float);
 		if (s.size >= 0)

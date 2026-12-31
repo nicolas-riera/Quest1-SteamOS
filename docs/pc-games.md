@@ -156,8 +156,19 @@ Budget Cuts, Budget Cuts 2 (both Unity 2018.4.23f1, IL2CPP) and Aperture Hand La
 `python3 q1_fixes.py FOLDER [APPID]`.
 
 **Even pacing for any VR game**, `QUEST1_VR_PACE=2`: a game that is too slow for each refresh shows its pictures for one, two or three of them, as it comes. With this each one is begun
-in the next pair of refreshes. It waits where every VR game asks for the head's place (`WaitGetPoses`), by SteamVR's own count of refreshes. Tested with made-up times only
-(`test_games_pace.c`): 26 ms a picture at 60 Hz, all of them two refreshes long. Not tried on the headset yet.
+in the next pair of refreshes. It waits where every VR game asks for the head's place (`WaitGetPoses`), by SteamVR's own count of refreshes.
+
+Which moment of the pair is best depends on the game. A first version always began them with the refresh; this one tries eight moments and keeps the first at which no more than one picture in
+ten is uneven, or the best of them, by SteamVR's `GetFrameTiming` (IVRCompositor_020 to _022). Budget Cuts' lobby, panels at 60 Hz, nobody wearing the headset (2026-12-30), of about
+150 pictures each time:
+
+| | Pictures a second | Uneven |
+| --- | --- | --- |
+| Without | 37 to 41 | 133 to 145 |
+| Always with the refresh | 26.3 to 29.9 | 3 to 63 |
+| The moment searched for (it took 8.4 ms after the refresh) | 29.5 to 29.9 | 0 to 11 |
+
+One start each of the last kind and without, two of the other. Not tried: another game, another engine, somebody wearing the headset.
 
 ## What each part had to solve
 
