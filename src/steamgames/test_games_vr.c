@@ -95,6 +95,51 @@ static int old_wait(void *o, void *a, uint32_t b, void *c, uint32_t d)
 	(void)o;
 	return ((int (*)(void *, void *, uint32_t, void *, uint32_t))compositor29.table[2])(&compositor29, a, b, c, d);
 }
+static uint32_t waiting[8][5]; //!< events: type, device, age, process, the one before
+static int events, input;
+static bool real_poll(void *o, uint32_t *event, uint32_t size)
+{
+	(void)o, (void)size;
+	if (!events)
+		return false;
+	memcpy(event, waiting[0], sizeof(waiting[0]));
+	memmove(waiting, waiting + 1, sizeof(waiting) - sizeof(waiting[0]));
+	events--;
+	return true;
+}
+static bool old_poll(void *o, uint32_t *event, uint32_t size)
+{
+	(void)o;
+	return ((bool (*)(void *, uint32_t *, uint32_t))system26.table[30])(&system26, event, size);
+}
+static bool real_input(void *o)
+{
+	(void)o;
+	return input;
+}
+static void send(uint32_t type, uint32_t process)
+{
+	waiting[events][0] = type, waiting[events][3] = process, waiting[events][4] = 0;
+	events++;
+}
+
+//! The dashboard comes and goes: as an older interface tells it, which asks the newer one through our own entry
+static void focus(void)
+{
+	uint32_t e[16];
+	bool (*poll)(void *, uint32_t *, uint32_t) = (bool (*)(void *, uint32_t *, uint32_t))tables[1][30];
+	CHECK(poll != old_poll);
+	send(FOCUS_CAPTURED, 7), send(FOCUS_CAPTURED, 7), send(100, 0);
+	CHECK(poll(&system19, e, sizeof(e)) && e[0] == FOCUS_CAPTURED);
+	CHECK(poll(&system19, e, sizeof(e)) && e[0] == 100); // the second one was left out
+	CHECK(!poll(&system19, e, sizeof(e)));
+	input = 1; // "released" does not come
+	CHECK(!poll(&system19, e, sizeof(e)));
+	usleep(1100000);
+	CHECK(poll(&system19, e, sizeof(e)) && e[0] == FOCUS_RELEASED && !e[3]);
+	CHECK(!poll(&system19, e, sizeof(e)));
+}
+
 static void *real_interface(void *o, const char *name, int *error)
 {
 	(void)o, (void)error;
@@ -113,6 +158,8 @@ static void client(void)
 	tables[0][23] = (void *)real_float;
 	tables[1][23] = (void *)old_float;
 	tables[1][0] = tables[0][0] = (void *)real_size;
+	tables[0][30] = (void *)real_poll, tables[1][30] = (void *)old_poll;
+	tables[0][42] = tables[1][39] = (void *)real_input;
 	tables[2][2] = (void *)real_wait;
 	tables[3][2] = (void *)old_wait;
 
@@ -126,6 +173,12 @@ static void client(void)
 	get(&core, "IVRCompositor_029", NULL);
 	get(&core, "IVRSystem_019", NULL);
 	get(&core, "IVRCompositor_020", NULL);
+
+	CHECK(tables[1][30] == (void *)old_poll); // off unless asked for
+	setenv("QUEST1_VR_FOCUS", "1", 1);
+	get(&core, "IVRSystem_026", NULL);
+	get(&core, "IVRSystem_019", NULL);
+	focus();
 
 	uint32_t w, h;
 	void (*size)(void *, uint32_t *, uint32_t *) = (void (*)(void *, uint32_t *, uint32_t *))tables[1][0];

@@ -343,3 +343,9 @@ timed, and nothing there looks worth a change.
   Unity and Unreal games have a Direct3D 11 mode: `-force-d3d11`, `-dx11`.
 - **Geometry shaders and stream output:** the driver has none.
 - **Large games:** memory. Hand Lab leaves about 200 MB available while it loads its first level, and stands still.
+
+## A game that stays paused
+
+A Unity game with Valve's plugin stops its clock when SteamVR's dashboard opens. One that misses the dashboard closing stays black and
+paused. `QUEST1_VR_FOCUS=1` in the game's launch options has `libquest1_games` tell it (`quest1_games_focus.h`). Off unless asked for.
+Aperture Hand Lab was black and paused in most starts, and in none of 20 with it (test build, 2026-12).
