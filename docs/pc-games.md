@@ -97,6 +97,68 @@ flowchart LR
 A game's launch options go before the tool's values: `QUEST1_VR_SIZE=900x1000 %command%` for smaller pictures, `QUEST1_VR_RATE=off`,
 `QUEST1_VKSHIM_BC_MAX=1024` for larger textures, `PROTON_NO_FSYNC=1`, `FEX_DISKCACHE=0` for no kept translations.
 
+## The tree of fixes
+
+**Work in progress (2026-12-30): the list, the detection and the pacing are there, and nothing is switched on yet.** Making Budget Cuts run found many fixes. Some help
+any game, some only games of one engine, some only that one game. `src/steamgames/fixes/fixes.tree` lists them by what they are for, and `q1-proton` gives a game
+what is proven for it.
+
+```mermaid
+flowchart TD
+  any["any PC game"] --> vr["VR games"]
+  any --> unity["Unity"]
+  any --> unreal["Unreal"]
+  unity --> il2cpp["IL2CPP: the game's code as machine code"]
+  unity --> mono["Mono: translated as it runs"]
+  unity --> version["one version of the engine"]
+  unreal --> uversion["Unreal 4, Unreal 5"]
+  il2cpp --> game["one game"]
+  version --> game
+```
+
+A game goes through every part that is true of it, from top to bottom. A later part wins over an earlier one, and the game's launch options win over all.
+
+| Mark in the list | What it means |
+| --- | --- |
+| `+` | proven for all that the part stands for: given to the game |
+| `?` | not proven yet: only with `QUEST1_FIXES=all` in the launch options |
+| `-` | tried and dropped, kept so that nobody tries it again |
+
+A fix moves up the tree when a second kind of game has shown it, with its picture looked at. A frame rate alone does not count: Aperture Hand Lab ran at 25 pictures a second and
+was black. `QUEST1_FIXES=off` leaves everything out.
+
+**The folders are a plan, and may change** as more games are tried and in review. "here" is in the repository, "planned" is not:
+
+```
+src/steamgames/
+  q1-proton                 starts every PC game, asks the tree             here
+  quest1_games_pace.h       even pacing for any VR game                     here
+  dxvk/                     Direct3D: what helps below the engine           here, more to come
+  fixes/
+    fixes.tree              which fix is for which game                     here
+    q1_fixes.py             finds out the engine and its version            here
+    any/                    small Windows calls, the desktop's window       planned
+    vr/                     what needs SteamVR but no engine                planned
+    unity/                  screen effects, bones out of sight              planned
+      mono/  il2cpp/        the two ways into a Unity game                  planned
+      2018.4.23/            by place in this one version's code             planned
+    unreal/                 nothing found yet                               planned
+    games/
+      budget-cuts/          what only this game has                         planned
+tests/test_pc_game_fixes.py                                                 here
+```
+
+What is planned exists as one library for Unity games on a test build. It has to be taken apart first.
+
+**What a game is made with** is read from its files, in 0.1 s on the headset; nothing in the game is run or changed. Unity: `UnityPlayer.dll`, the version in `globalgamemanagers` or
+`data.unity3d`, `GameAssembly.dll` for IL2CPP. Unreal: a program in `Binaries/Win64`, the version in the name of its branch (`++UE4+Release-4.27`). Seen to be right on the headset for
+Budget Cuts, Budget Cuts 2 (both Unity 2018.4.23f1, IL2CPP) and Aperture Hand Lab (2018.2.10f1, Mono). Unreal games were only made up for the tests. By hand:
+`python3 q1_fixes.py FOLDER [APPID]`.
+
+**Even pacing for any VR game**, `QUEST1_VR_PACE=2`: a game that is too slow for each refresh shows its pictures for one, two or three of them, as it comes. With this each one is begun
+in the next pair of refreshes. It waits where every VR game asks for the head's place (`WaitGetPoses`), by SteamVR's own count of refreshes. Tested with made-up times only
+(`test_games_pace.c`): 26 ms a picture at 60 Hz, all of them two refreshes long. Not tried on the headset yet.
+
 ## What each part had to solve
 
 **No Vulkan in the container.** Steam moves the libraries of `LD_PRELOAD` to `/run/host/usr`, but not a path that one of them opens itself: the
