@@ -820,6 +820,7 @@ impl State {
             let meta = if peek || old { meta::versions(&d) } else { None };
             let rates = if peek { work::rates(&d) } else { &[] };
             let others = cable::others();
+            let layout = if d.mode == scan::Mode::Android { work::android_layout(&d.serial) } else { String::new() };
             let net = online.join().ok();
             post(move |s| {
                 s.free = free;
@@ -829,6 +830,9 @@ impl State {
                 }
                 s.facts.battery = battery.or(s.facts.battery);
                 s.facts.others = others;
+                if !layout.is_empty() {
+                    s.facts.layout = layout;
+                }
                 // (read before an update that ran meanwhile, it would bring the old versions back)
                 if meta.is_some() && s.job.is_none() && s.page != Page::Confirm {
                     s.facts.meta = meta;
@@ -2170,16 +2174,16 @@ impl State {
             }
             .into(),
         );
-        let layout = show.as_ref().map(|l| l.layout.as_str()).unwrap_or("");
+        let layout = show.as_ref().map(|l| l.layout.as_str()).filter(|l| !l.is_empty()).unwrap_or(self.facts.layout.as_str());
         a.set_layout(
             match layout {
-                "file" if mode == Headset::Usb => t("layout-file"),
+                "file" if matches!(mode, Headset::Usb | Headset::Horizon) => t("layout-file"),
                 "whole" if mode == Headset::Usb => t("layout-whole"),
                 _ => String::new(),
             }
             .into(),
         );
-        a.set_dual_boot(layout == "file" && mode == Headset::Usb);
+        a.set_dual_boot(layout == "file" && matches!(mode, Headset::Usb | Headset::Horizon));
         // what is newer than what it has
         let next = self.release.as_ref().filter(|r| on && !k.version.is_empty() && web::offers(r, &k.release, &k.version));
         a.set_system_next(next.map_or(String::new(), |r| tf("version-next", &[&r.name()])).into());
@@ -2902,8 +2906,10 @@ fn wire(ui: &Main) {
             }
             s.backup = None;
             s.again = true;
-            let dual = s.known.as_ref().is_some_and(|k| k.layout == "file");
+            let dual = s.known.as_ref().is_some_and(|k| k.layout == "file") || s.facts.layout == "file";
             s.install_type = if dual { 1 } else { 0 };
+            s.ui().global::<App>().set_install_type(s.install_type);
+            s.ui().global::<App>().set_replacing_dual(false);
             // (it says who it is, or it is asked in its bootloader)
             let of = |serial: String| scan::Device { serial, mode: scan::Mode::Bootloader, product: scan::PRODUCT.into(), name: String::new(), storage: 0 };
             let who = s.who();

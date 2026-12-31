@@ -458,7 +458,7 @@ export component Confirm-page inherits Body {
     Title { text: root.beside ? T.confirm-beside : T.confirm; }
     if App.target != "" : Label { text: "Oculus Quest, " + App.target; font-weight: 600; }
     if App.backup-made && !root.beside : Notice { narrow: !root.wide; title: T.backup-done; text: App.backup-dir; tint: Theme.good; Button { text: T.open-folder; clicked => { App.open-folder(); } } }
-    if !App.backup-made && !App.again && !root.beside : Notice { narrow: !root.wide; title: T.backup-none; text: T.backup-none-text; tint: Theme.bad; Button { text: T.make-backup; clicked => { App.go(Page.backup); } } }
+    if !App.backup-made && !App.again && !root.beside && !App.replacing-dual : Notice { narrow: !root.wide; title: T.backup-none; text: T.backup-none-text; tint: Theme.bad; Button { text: T.make-backup; clicked => { App.go(Page.backup); } } }
     if App.saves-made != "" : Notice { title: T.saves-kept; text: App.saves-made; tint: Theme.good; }
     if App.steamos-found != "" : Notice { narrow: !root.wide; title: T.steamos-backup-there; text: App.steamos-found; tint: Theme.accent; Button { text: T.restore; clicked => { App.go(Page.restore); } } }
     // The two installation types: the whole device, or a file kept beside Horizon OS.

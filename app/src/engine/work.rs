@@ -1024,6 +1024,12 @@ pub fn unlocked(d: &scan::Device, stop: &Stop) -> Res<bool> {
     Ok(u)
 }
 
+/// On a headset running Horizon OS, is SteamOS installed beside it in /data/steamos? (read-only adb look)
+pub fn android_layout(serial: &str) -> String {
+    let out = tools::adb(serial, &["shell", "test -f /data/steamos/layout.json && test -f /data/steamos/holo.img && echo file || echo none"], 8).unwrap_or_default();
+    if out.trim() == "file" { "file".into() } else { String::new() }
+}
+
 pub fn checks(f: &Facts, free: Option<u64>, net: Option<bool>) -> Vec<Check> {
     use crate::lang::bytes;
     let busy = |id| Check { id, value: String::new(), help: String::new(), ok: None };
