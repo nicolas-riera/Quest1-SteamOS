@@ -3,7 +3,7 @@ use crate::engine::backup::System;
 use crate::engine::meta::{self, Need, Versions};
 use crate::engine::saves;
 use crate::engine::work::{self, Course, Facts, Work};
-use crate::engine::{self, Event, Fault, Stop, Tell, agent, backup, headset, scan, tools, web};
+use crate::engine::{self, Event, Fault, Stop, Tell, agent, backup, cable, headset, scan, tools, web};
 use crate::lang::{self, bytes, t, tf};
 use crate::settings::{self, Known, Running, Settings, Updating};
 use crate::{logs, sys};
@@ -278,7 +278,7 @@ impl Cli {
     fn checks(&self) -> engine::Res<(scan::Device, Facts)> {
         let d = self.pick()?;
         let stop = Stop::default();
-        let mut f = Facts { storage: d.storage, battery: work::battery(&d), rates: work::rates(&d), meta: meta::versions(&d), unlocked: None, taken: headset::addresses_taken(), layout: String::new() };
+        let mut f = Facts { storage: d.storage, battery: work::battery(&d), rates: work::rates(&d), meta: meta::versions(&d), unlocked: None, others: cable::others(), layout: String::new() };
         f.unlocked = Some(work::unlocked(&d, &stop)?);
         let mut last = String::new();
         loop {
@@ -312,6 +312,7 @@ impl Cli {
             println!("{}", t("checks-wait"));
             std::thread::sleep(Duration::from_secs(5));
             f.battery = work::battery(&d).or(f.battery);
+            f.others = cable::others();
         }
     }
 
@@ -827,6 +828,7 @@ impl Cli {
         }
         headset::open_files(&self.there()?)?;
         println!("{} {}\n{}", good("✓"), t("cli-opened"), t("cli-close"));
+        headset::stay_for_files();
         Ok(())
     }
 

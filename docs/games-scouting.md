@@ -40,11 +40,13 @@ Wine is already the right shape. What still costs:
 
 | Item | State | What to do |
 | --- | --- | --- |
-| CPU features | No `HWCAP_CPUID`. FEX assumes no AES, CRC32, SHA. The Kryo has CRC and crypto [R] | ID register reads, ~50 lines: a test kernel, below |
+| CPU features | No `HWCAP_CPUID`. FEX assumes no AES, CRC32, SHA. The Kryo has CRC and crypto [R] | ID register reads: written, off by default (2026-12-30, below) |
 | Atomics | Valve/Armada Proton is `armv8.2-a`. LSE traps ~140 ns each [R] | rebuild Proton and FEX for `armv8-a` |
 | Sync | No ntsync, no `futex_waitv`. Scout: server-side synchronization [P] | `futex_waitv` later, only if a profile shows the server |
 | Ruby | `_isatty` lacks x86 code in ARM64EC Wine [R] | the Quest 2 port's fix, in a Proton we build |
 | WineD3D | Direct3D through OpenGL | host GL is llvmpipe. No way out |
+
+**2026-12-27:** the Direct3D 8 to 11 row below is built and measured: [pc-games.md](pc-games.md).
 
 ### Translation layers
 
@@ -123,7 +125,7 @@ title: fps, `lse_emul` count, FEX thread CPU, GPU busy, `/proc/meminfo`.
 The two kernel changes the table below calls small and safe are now patches, kept off the release the way Lepton's
 are: `Q1_FEX=1 tools/build-boot.sh kernel ...` ([#69](https://github.com/nicolas-riera/Quest1-SteamOS/issues/69)).
 They apply on Meta's tree after 4.4.302 and our patches. The headset was not on USB: nothing of this has run on the
-Kryo. `openat2` stays out: the scout marked it risky.
+Kryo. `openat2` stays out: the scout marked it risky. (Both files were rewritten since: "2026-12-30" below.)
 
 - **ID registers** (`kernel/cpuid_emul.c`, `kernel/cpuid-emul.patch`): an EL0 `MRS` of MIDR, MPIDR, REVIDR or an
   `ID_*` register returns the CPU's value and skips the instruction. `HWCAP_CPUID` is set, so Wine will try the
@@ -184,6 +186,231 @@ After that, STRAFE created a D3D11 device and a 1280x720 window. RSS climbed tow
 MemAvailable fell to about 250 MB, so the process was stopped. The BC decode lives in that local
 Sarek build, not in this repository.
 
+## 2026-12-28: FEX guest Vulkan on the Adreno
+
+An x86 Linux guest reaches the Adreno only through FEX's Vulkan thunk and the host shim. The guest's own
+`libvulkan` stays on llvmpipe. The manual launch that worked used the RootFS at `/userdata/fex/ArchLinux`,
+`FEX_PORTABLE=1`, the Steam FEX thunk directories, and a per-run config with the Vulkan thunk on.
+`fex-compat-tool` turns that thunk on when `STEAM_COMPAT_FEX_CONFIG` contains `ThunksDB_Vulkan:1`, and it
+deletes `LD_PRELOAD` before starting FEX. Steam sets that variable itself when a game starts. On
+2026-12-28 the compatibility log recorded `STEAM_COMPAT_FEX_CONFIG =` with an empty value, which
+replaced the session export. The FEX wrapper sets `ThunksDB_Vulkan:1` when the value is empty.
+
+With the shim and `QUEST1_VKSHIM_LAYER=none`, guest `vulkaninfo` loaded the Adreno driver and then aborted in
+bionic `__stack_chk_fail`. FEX was running host code on a copy of the thread pointer, and the driver's
+`calloc` updated the bionic stack guard on that copy. `src/fextls` restores the glibc thread pointer around
+`malloc`, `calloc`, `realloc`, `free` and `posix_memalign` in a FEX process, including the copies in the
+Android libraries libhybris maps. The copy of the thread pointer is left in place across those allocator
+calls, so a bionic frame still sees the stack guard it saved. `libquest1_fextls.so` is the `LD_AUDIT`
+library, because the helper keeps `LD_AUDIT` and deletes `LD_PRELOAD`. Steam's session does not export
+`LD_AUDIT`: that would map the auditor into Steam, the web helpers and Encore. `steam-q1` keeps Valve's
+`fex-compat-tool` beside a wrapper, and the wrapper sets `LD_AUDIT` only when that helper starts. Each
+thread keeps its own TLS copy and side stack, so a game with more than 16 Vulkan threads is not ended by
+the 17th (how they are given back: 2026-12-30, below). On 2026-12-28 the same guest
+`vulkaninfo`, with that library and a side copy of the shim, exited 0 and reported Adreno (TM) 540,
+Vulkan 1.1.128. The live shim was left in place. Later on 2026-12-28 the session script, the FEX
+wrapper and that library were installed, and Steam was restarted. Steam itself had no `LD_AUDIT`.
+The menus were unchanged, an Encore game started, and VVVVVV started from Steam. A Steam launch of
+Terraria then drew, and that launch took about 2 minutes. The game was still slow. The live shim
+stayed the installed copy. That launch had an empty `STEAM_COMPAT_FEX_CONFIG`, and the guest mapped
+llvmpipe. After the wrapper set `ThunksDB_Vulkan:1` on an empty value, a Steam launch mapped
+`libvulkan-host.so`. The same launch still mapped guest `libGL` and the llvmpipe shader cache, and
+it did not map the Adreno driver. A later Steam launch asked Terraria for the Vulkan driver with
+`FNA3D_FORCE_DRIVER=SDLGPU` and `SDL_GPU_DRIVER=vulkan`. FEX loaded the Vulkan host thunk and the
+TLS library, then opened `/run/host/usr/lib/libvulkan.so.1.4.328`. The game exited with
+`SDL_HINT_GPU_DRIVER vulkan unsupported`. Inside the Soldier container `/usr/local` is hidden, and
+pressure-vessel's aarch64 `libvulkan.so.1` override points at that system loader. A container
+`dlopen` with the shim directory on `LD_LIBRARY_PATH` still opened the override. The audit library
+redirects a FEX `libvulkan.so.1` search to the Quest shim. The same search sends
+`libwayland-server.so.0` and `libwayland-egl.so.1` to the host libraries, because Soldier's
+override directories carry the container copies. Reading `/proc/self/maps` on every Vulkan
+entry kept the Terraria thread in that read. The mapping is now read once and reused while the
+thread pointer stays inside it. A present thread also does one allocation before it waits, so a
+thread started from a Vulkan call does not exit before FEX's allocator has set it up.
+After that, a Steam launch of Terraria mapped the Quest shim, the Vulkan thunk and
+`vulkan.msm8998`, and opened a window. Captures of that window were opaque black. The watches
+stopped when available memory fell, before the window had stayed up for a minute. The picture
+is not finished.
+
+The Adreno driver also lists `VK_EXT_debug_utils` and then fails `vkCreateInstance` when a client enables it.
+The SteamVR layer already dropped that name. The shim now drops it too, and leaves it out of the instance
+extension list, so a client that does not load the layer can still create an instance.
+
+`FEX_MULTIBLOCK=0` stays a per-game setting. Terraria spun in FEX while multiblock was on and mapped its
+window only after it was off. Steam's helper already copies `STEAM_FEX_MULTIBLOCK` into that game's config.
+The default stays on.
+
+### 2026-12-30: ended threads, functions looked up while a game runs, an updated FEX tool
+
+A review of the above found three faults, off the headset: the library's arm64 code under `qemu-aarch64` with glibc 2.42, on a
+stand-in for libhybris (`tests/test_fextls_audit.py`), and the session script's own lines in a temporary folder. Not checked on the
+headset yet.
+
+- **The destructor never ran.** An audit library has a libc of its own. Its `pthread_key_create` gives numbers that the program's
+  libc gives too, and both keep the values in the same place of the thread: the library's key was the program's first key, whose value
+  became our record and whose destructor got it. 400 ended threads kept 121 MB (a 256 KB stack each). There is no key any more. A thread
+  finds its record in a TLS variable of the library, without a system call, and a thread that needs a record first takes back what ended
+  threads left (`tgkill` says which): it also covers the threads that FEX ends with a bare `exit`. The present thread's first
+  allocation may have hidden the same fault; it stays until FEX on the headset says that it can go.
+- **A function that one thread looked up could end another thread** that was calling one: the block of stubs lost its execute right for
+  each new function. All the stubs are now written before the first is given out, and read their function from a data page.
+- **After an update of FEX by Steam, the next start of Steam went back to the script of the first day**, saved once and for all.
+  Valve's script is now saved again whenever the one in place is not our wrapper, beside and then moved.
+
+### 2026-12-30: every thread has the fix, and what the driver keeps for it
+
+The same review left three faults open. They are fixed, off the headset, and this time against the real thing: Holo's root in a
+folder on a PC, our libhybris, the shim of this tree and Meta's libraries out of the public OTA, under `qemu-aarch64`, with a program
+named `FEX` whose allocator changes its thread-local variables. There is no GPU there, so `vkCreateInstance` answers "initialization
+failed"; everything before it runs.
+
+| | Without the library | The library before | Now |
+| --- | --- | --- | --- |
+| Main thread: the driver loaded, its extensions, an instance asked for | `stack corruption detected`, as on the headset on 2026-12-27 | runs | runs |
+| The same from a thread with the default stack (8 MB) | - | **`stack corruption detected`** | runs, 3 threads of 3 |
+
+- **What is copied has a known size**: `struct pthread` and the static TLS, 1824 and 2080 bytes with that program, for any stack. It was
+  the whole mapping around the thread pointer, at each Vulkan call, and nothing above 1 MB: the shim's present thread went without. A
+  neighbour of that mapping that went away ended the next call; no bounds are kept any more, and `/proc/self/maps` is not read for it.
+- **What the driver keeps for a thread stays.** `libgsl`, `libllvm-glnext`, `libcutils` and `libc++` (the driver's own thread-local
+  variables) all use `pthread_setspecific`, by their import tables. Its values lie in the copy, which each call wrote over. The bytes that a
+  call changed now go back to the thread's own block; `errno` with them.
+- **A key's destructor and the threads that the driver starts** (`libgsl` and the driver import `pthread_create`) are Android code that
+  glibc calls: they go through a stub like the driver's functions. `memalign`, which `libgsl` uses, runs on glibc's pointer like `malloc`.
+- **Bionic's own area** (`bionic_tls`) is there for each thread. libbionictls gives it from its `pthread_create`, which FEX's threads never use.
+- Two threads that bind an allocator at the same instant each get theirs.
+- A thread that has to go without the copy says so once: `quest1_fextls: no TLS copy for this thread`.
+
+**On the headset, the same day** (kd00r's own version of this fix, 30cd9a10 of pull request 289, on the FEX kernel of 2026-12-27 14:47). They
+measured:
+
+- `pthread_self()` is 1824 bytes below the thread pointer, and a worker's mapping ends 3680 bytes after it: the layout above, on the real thing.
+- The audit tests passed, with a thread on the default stack and a word kept from one call to the next. The library before failed both.
+- 400 ended threads kept 256 KB, and 8256 KB when they were not taken back: the test's limit of 30000 KB let that pass. It is 2000 KB now.
+- Terraria, started from Steam, mapped the shim, the Vulkan thunk and `vulkan.msm8998`, and opened a window of 1280x720 that was black: 57600
+  pixels looked at, none above 8. Available memory went from about 1280 MB to 139 MB, and the game was stopped.
+- Steam, SteamVR and Monado stayed active. Kingspray then started, logged Adreno 540 and submitted frames.
+
+**Two versions, one kept.** Theirs made the copy once, from 8 KB below the pthread to the end of the mapping, and never touched it again. The
+tests of both, on both libraries, in the emulator:
+
+| | Copied once and kept | What a call changed goes back |
+| --- | --- | --- |
+| Meta's real driver, from the main thread and three with an 8 MB stack | runs | runs |
+| A thread with the default stack; a value of the driver's at its next call; the stack guard while `malloc` runs; an open that fails, first from inside `dlopen` | right | right |
+| A stack with other memory mapped right above it (seen with glibc 2.42: 1 MB more in the same mapping) | no copy above 64 KB | right: glibc's own size, nothing to look up |
+| A thread that the driver starts; `memalign` | the guard changes | right |
+| The driver's values at the thread's end | their destructor never runs | it runs, on the copy |
+| `errno` after a call; a variable of the program changed between two calls, or by a callback | that of the first call | right |
+
+Only the kept version (the second) is in the library. It has not run on the headset yet.
+
+**Terraria's black picture is probably the memory.** In the emulator the missing fix ends the program; it gives no black picture. With the
+fix the picture was as black, while the memory ran out. The Windows version of the game, in Vulkan on Proton, does the same without any of this:
+black, from 1260 to 120 MB, and then our memory guard ended it (2026-12-30).
+
+**Valve's `fex-compat-tool`.** Our rule is that no file of Valve's is patched. The wrapper leaves the script's bytes alone but takes its
+place in Steam's folder, which is against the rule in what it does. What is there now: it is only put where the x86 libraries are
+(`/usr/share/guestos/fex-mesa`), which no released version puts there, and Valve's script goes back to its place when they are not. Steam's session
+exports nothing of it any more. A way without it, read in Valve's sources but not proven (steam-runtime-tools 3d11181):
+
+- `STEAM_COMPAT_EMULATOR` names an `emulator.json`, whose `environment` is set for the emulator alone: the right place for `LD_AUDIT`. A file
+  of ours could name Valve's FEX. `PRESSURE_VESSEL_EMULATOR` goes before Steam's variable, **but it can't be set for the session**: the
+  container then runs every game's command with the emulator, without a look at what it is ("Steam wouldn't have told us to use an emulator if
+  not needed", `wrap-context.c`), Proton's arm64 games too. So it has to be set for one game, and the headset has to show first that
+  Steam starts FEX that way and not by `fex-compat-tool`.
+- `ThunksDB_Vulkan:1` can come from Steam's own setting of the game (`SpecifyCompatExperiment`), and the wrapper already leaves a value of Steam's alone.
+- Without any audit library: the shim itself could switch the thread pointer around its calls. It is the only caller of libhybris there. The
+  container's search for `libvulkan.so.1` would then still need another way to the shim.
+
+## 2026-12-30: the three kernel changes, as Linux has them
+
+For Linux games made for PCs ([#69](https://github.com/nicolas-riera/Quest1-SteamOS/issues/69)) without a boot image of their own. The versions above were
+enough for FEX, not for every program of every headset: `openat2` said yes to a promise that it did not keep, and the ID registers showed what Linux
+hides. **In every kernel now**: one line of `tools/build-boot.sh` decides, `FEX=${Q1_FEX-1}`; `Q1_FEX=1` and `Q1_FEX=` choose for one build. Marks as above.
+
+### What each does now, and where Linux is still different
+
+| | Now | Still different from Linux |
+| --- | --- | --- |
+| `openat2` (`kernel/openat2.patch`, 5.6) | The whole call: the five `RESOLVE_` bits, in the path lookup itself as in Linux. In a root: `..` and absolute links stay, `/proc`'s magic links end with `EXDEV`, a rename or a mount meanwhile with `EAGAIN` when the path has `..`, and a last look before the file is handed out. What is not known is refused: `EINVAL`, `E2BIG` | `RESOLVE_CACHED` (5.12) is refused with `EINVAL`, as by 5.6 to 5.11. The kernel's own flag `FMODE_NONOTIFY` is refused, 5.6 drops it in silence. A `..` that lands under a mount counts for `RESOLVE_NO_XDEV`, as since 5.7. 32-bit ARM programs still get `ENOSYS` |
+| ID registers (`kernel/cpuid_emul.c`, 4.11) | One answer for all CPUs: what they have in common (`cpufeature.c` kept it already, `HWCAP` comes from it), and only what a `HWCAP` bit of this kernel announces. The rest reads as Linux's value for a hidden field, the 32-bit side's registers stay SIGILL. `HWCAP_CPUID` is set by the same function that makes the reads work | Half precision, SHA512, RDM and what came later are hidden: 4.4 has no `HWCAP` bit for them. The Kryo 280 (Armv8.0) has none of them [R]. `MIDR_EL1` is that of the CPU that the program is on, **in Linux too**. No `/sys/devices/system/cpu/cpu*/regs/identification/midr_el1` (4.8): FEX and Wine look there for the kind of each CPU, and do without [R] |
+| `MAP_FIXED_NOREPLACE` (`kernel/mmap-fixed-noreplace.patch`, 4.17) | Unchanged. It had 4.19's fix already: 4.17 took a mapping away that began later in the range | Nothing found |
+
+The one before was not only weak on paper: with a folder that moves in and out of the root, `RESOLVE_IN_ROOT` opened the file **outside** 83 times in 20,000 [P], and
+`/proc/self/root/...` each time [P]. Its `EINVAL` for the other bits was a fault of its own: a program that knows only `ENOSYS` as "not there" fails instead of taking its other way.
+
+### Tried in QEMU
+
+`tools/vm/fexcheck.sh IMAGE.vm WORK [with|without]`, two minutes, on a Cortex-A57 (no atomics, as the Kryo) and an A76; part of `tools/vm/scenarios.sh`. Its own checks (`fexcheck.c`)
+and Linux 6.1's own tests of `openat2` and `MAP_FIXED_NOREPLACE`, fetched [P]:
+
+| Kernel | Own checks | Linux's `openat2_test` | `resolve_test` | `rename_attack_test` |
+| --- | --- | --- | --- | --- |
+| today's | "none here", as it should | | | |
+| the test kernel of 2026-12-27 | 89 that fail | 7 of 116 fail | 61 of 88 fail | **1528 ways out in 40,000** |
+| **this one** | **none fails** | **116 good** | **88 good** | **none in 80,000** |
+
+- The same race with ours: 0 outside, 8791 `EAGAIN` in 20,000 (another CPU does nothing but rename). All mounts can be taken away after it, so no reference is lost.
+- Two kinds of CPU: QEMU's machine has one, so a test kernel lets CPU 1 say that it has no AES and SHA2 (`tools/headset-dev/two-cpu-kinds.patch`). The old one showed both on every CPU, against `HWCAP`; now all CPUs
+  say neither.
+- `EAGAIN` reaches FEX too, which does not try again: it takes the headset's own file of that name, as it does for one that its x86 folder lacks [R]. It needs a rename anywhere on the system within the
+  microseconds of a path with `..`, and is so on every Linux.
+- The A76 found a fault in the first version of this day: half precision was shown, which `HWCAP` does not have here.
+- Without `Q1_FEX` the source that is compiled is the same as before, line for line.
+
+### What a program start costs
+
+Traps for one start of a program of Holo's, counted in QEMU (`-d int`), with today's kernel and with this one. None of the others changed:
+
+| | Undefined instructions before | With `HWCAP_CPUID` |
+| --- | --- | --- |
+| `true`, `bash -c true`, `git --version`, `python3 -c pass` | 0 | **1 each**: glibc's loader |
+| `openssl version`, `curl --version` | 0 | **2**: OpenSSL makes one too |
+
+A read takes about 290 instructions in the kernel, an emulated atomic 317, `getppid` 203; `true` from its start to its end 456,000, so **0.07 % more**. An `open` and `close` of a file takes 0.6 % more
+instructions (the lookup asks for the new flags). **These are counts of an emulator, not the headset's times.** There an atomic's trap takes ~140 ns: a read could be some 200 to 500 ns [G], for each program once.
+
+### What programs choose differently
+
+From their sources, for the Kryo 280 (Qualcomm, parts 0x800 and 0x801 [R]) [R]:
+
+| | Reads | Changes here |
+| --- | --- | --- |
+| glibc 2.31 to 2.42 | `MIDR_EL1`, once a program | nothing: its own `memcpy` and others are for ThunderX, Falkor (Qualcomm 0xc00), Oryon (0x001, 0x002), Kunpeng, eMAG, A64FX, Neoverse. The generic ones stay |
+| OpenSSL 3.5, 3.6 | `MIDR_EL1` | nothing: only for Arm's A72, Neoverse, Apple, Ampere, Microsoft and Oryon. AES and SHA come from `HWCAP`, as before |
+| FFmpeg up to 6.1 | `ISAR0`, `ISAR1` (6.1), for DotProd and I8MM | nothing: both read as "not there", which is so. From 7.0 it asks `HWCAP` |
+| libatomic of GCC 15 | `ISAR1` | nothing: 0, no LRCPC3 |
+| Abseil's CRC32 | `MIDR_EL1` | nothing: a CPU that it does not know |
+| **Wine in Proton 11** | the `ID_AA64*` ones, only with `HWCAP_CPUID`, into the registry | **FEX's Windows side finds AES, CRC32 and SHA** and uses the CPU's instead of its own code. For Windows games this is the one gain |
+| **FEX's Linux side** | all, without asking | starts at all, and has AES, CRC32 and SHA |
+
+Among 2487 arm64 files of a Holo system on the PC (Steam and SteamVR are not among them), the ones above are those that hold such an instruction, with Go's and D's libraries. None calls `openat2` by a name or number that
+the search knows. Container tools do (runc, crun, and libglnx in Valve's pressure-vessel [G]): the reason why it has to be the whole call.
+
+### Can they be in every release's kernel?
+
+| | |
+| --- | --- |
+| `MAP_FIXED_NOREPLACE` | **Yes.** Only calls with a flag that means nothing today |
+| ID registers | **Yes, after a run of the whole system on the headset.** Each program makes a new kind of trap before `main`: if it failed on the Kryo, nothing would start. The boot image that is not flashed shows it in the first second |
+| `openat2` | **Yes, after the same run.** The change is in the path lookup that each `open` takes; without the new flags it does what it did |
+
+### On the headset
+
+**Run on 2026-12-30**, started with `fastboot boot`: SteamOS, Steam and SteamVR start as always; `fexcheck` as root says "ALL AS IN LINUX", `ISAR0 11120`, 8 CPUs, no way out of a root in 20,000 renames and 20,000 mounts (from an ssh
+session it has to be put into the root's cpuset first, or CPUs 0 to 3 are refused and it calls that wrong); Beat Saber 71.8 pictures a second, First Contact (32-bit) 66.8 to 72; nothing new in the kernel's log. Left: the log of a Windows game with Proton (step 5), a Linux game (step 6), a stream.
+
+The steps, for another version: `fastboot boot` only, never a flash:
+
+1. `Q1_FEX=1 tools/build-boot.sh kernel work ko-fex && tools/build-boot.sh image work ko-fex out/boot-fex.img`, then `fastboot boot out/boot-fex.img`. **Fails** if SteamOS does not start: every program reads `MIDR_EL1`.
+   A restart brings the installed kernel back.
+2. `aarch64-linux-gnu-gcc -static -O1 -o fexcheck tools/vm/fexcheck.c -lpthread`, copied and run as root. **Good:** "ALL AS IN LINUX", `ISAR0 11120` [G], 8 CPUs. **Not:** any "BAD line". It makes its mounts in a
+   namespace of its own, and takes its two files at the root away.
+3. `grep Features /proc/cpuinfo` ends with `cpuid`; `dmesg` has no "SANITY CHECK", "WARNING" or "undefined instruction" that the installed kernel does not have.
+4. A start of Steam and SteamVR as always: times, the count in `/sys/module/lse_emul/parameters/count`, controllers and hands, a Quest game of 64 and one of 32 bits, a stream. Nothing may differ.
+5. A Windows game with Proton 11: its log has no "Skipping ID register population".
+6. A Linux game (VVVVVV, 70300) with FEX's root file system.
 ## #69: x86 games
 
 ### Two ways, only one worth starting with
@@ -323,9 +550,9 @@ None is needed by today's release. Sizes are of the experiment, not of a reviewe
 | `CONFIG_ANDROID_PARANOID_NETWORK` off | Lepton (pasta) | config | yes for Linux programs; check Meta's tracking service still starts |
 | `CONFIG_SDCARD_FS` off | Lepton (storage) | config | likely; same check |
 | FUSE in user namespaces | Lepton (overlays, storage) | 5 files, +35/-19 | medium: any user may then mount FUSE. Needs a review next to 4.18's 8cb08329b080, 73f03c2b4b52 and 4ad769f3c346 (4.4 has no owner namespace on file systems) |
-| `MAP_FIXED_NOREPLACE` | FEX (Linux side); any recent program | 11 lines | yes: 4.17's own code. Test kernel: `kernel/mmap-fixed-noreplace.patch` (2026-12-26) |
-| ID register reads | FEX (Linux side); faster Proton | 50 lines | yes; must not announce the emulated atomics as real. Test kernel: `kernel/cpuid_emul.c` (2026-12-26) |
-| `openat2`, the subset FEX uses | FEX (Linux side) | 43 lines | risky if programs take it for the whole call: glibc and systemd probe it. Other `resolve` values must keep failing |
+| `MAP_FIXED_NOREPLACE` | FEX (Linux side); any recent program | 9 lines | yes. Written, off by default: "2026-12-30" above |
+| ID register reads | FEX (Linux side); faster Proton | ~160 lines | yes, once seen on the Kryo. Written, off by default: "2026-12-30" above |
+| `openat2` | FEX (Linux side); container tools | ~230 lines | as a subset it was not (it let a race out of the root); the whole call is, once seen on the headset. Written, off by default: "2026-12-30" above |
 
 ## How it was tried
 

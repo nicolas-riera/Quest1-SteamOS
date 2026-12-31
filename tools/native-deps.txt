@@ -1,8 +1,10 @@
 # Holo packages tools/build-native.sh builds with (installed in its build root only, never in the image)
-base-devel git cmake meson ninja pkgconf autoconf automake libtool python python-mako
+base-devel git cmake meson ninja pkgconf autoconf automake libtool python python-mako python-yaml python-packaging
 eigen glslang shaderc vulkan-headers vulkan-icd-loader openxr hidapi libdrm wayland wayland-protocols libbsd
 libx11 libxcb libxext libxtst libxdamage libxrandr libxfixes libxinerama libxcomposite libjpeg-turbo libpng openssl zlib libva
 libpipewire libpulse sdl2-compat zstd libinput libxkbcommon
 qt6-base kcoreaddons libksysguard
 fuse3
 pango cairo libwebp
+# the Windows libraries of src/steamgames/dxvk
+mingw-w64-gcc spirv-headers

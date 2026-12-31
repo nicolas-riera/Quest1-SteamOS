@@ -260,19 +260,26 @@ q1_page_level(uint32_t was, float density, uint32_t levels)
 	return levels > 1 && (density >= Q1_PAGE_HALF_FROM || (was == 1 && (density >= Q1_PAGE_HALF_TO || density <= 0))) ? 1 : 0;
 }
 
-//! Of a vertex whose three channels lie at uv (u, v each) in the frame's buffer: bits 0-3 when all three are left of the page's rectangle,
-//! right of it, above, below; bit 4 when all three are in it
+//! How far inside of the page's rectangle, in pixels of the frame's buffer, the frame still holds the page or a tap reads some of it: the layer
+//! leaves it out from the second whole pixel inside on (qpg_hole, quest1_pagecut.c), 2 to 3 pixels, and a tap reaches half of one further
+#define Q1_PAGE_JOIN 3.5f
+
+//! Of a vertex whose three channels lie at uv (u, v each) in the frame's buffer of w x h: bits 0-3 when all three are left of the page's
+//! rectangle, right of it, above, below; bit 4 when all three are so far in it that the frame holds nothing of the page there.
+//! 2026-12-30: bit 4 was set from the rectangle's edge on, and a cell that began in the 3.5 pixels beyond it was drawn by the shader that does
+//! not know of the join: a dark line along each such cell's side, in other cells with each turn of the head (test_page_join.c)
 static inline uint8_t
-q1_page_mask(const float uv[6], const float r[4])
+q1_page_mask(const float uv[6], const float r[4], float w, float h)
 {
+	const float jx = Q1_PAGE_JOIN / w, jy = Q1_PAGE_JOIN / h;
 	const float u0 = q1_least(uv[0], uv[2], uv[4]), u1 = -q1_least(-uv[0], -uv[2], -uv[4]);
 	const float v0 = q1_least(uv[1], uv[3], uv[5]), v1 = -q1_least(-uv[1], -uv[3], -uv[5]);
 	return (uint8_t)((u1 <= r[0]) | (u0 >= r[2]) << 1 | (v1 <= r[1]) << 2 | (v0 >= r[3]) << 3 |
-	                 (u0 >= r[0] && u1 <= r[2] && v0 >= r[1] && v1 <= r[3]) << 4);
+	                 (u0 >= r[0] + jx && u1 <= r[2] - jx && v0 >= r[1] + jy && v1 <= r[3] - jy) << 4);
 }
 
 //! Of n indices (six a cell; its corners are indices 0, 1, 2 and 4) the cells that show some of the page go to the end: those across its
-//! rectangle's edge first (`edge` indices), then those wholly in it (`in`). Returns how many indices are left before them.
+//! rectangle's edge or the join first (`edge` indices), then those wholly inside of both (`in`). Returns how many indices are left before them.
 static inline uint32_t
 q1_page_split(const uint8_t *mask, uint16_t *idx, uint32_t n, uint32_t *edge, uint32_t *in)
 {

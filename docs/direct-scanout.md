@@ -644,6 +644,95 @@ fisheye's atan2), and that ring lies inside the drawn part. Only on the nose sid
 undrawn past 64 degrees, which vrcompositor stretched as black past the picture's edge. It now draws the whole picture
 (`roomview_gpu.h`).
 
+### 2026-12-30: that edge as bright as it is (#226)
+
+The clamp was at the render's very edge, 0 or 1 of its buffer. The frame's sampler has an opaque black border, and a tap there is half the last pixel and half that black. So everything that
+a turn uncovered had half the edge's stored value, a dark band that comes and goes with the turn. The pictures under the frame had it too, though their own fill was right (`q1_soa_fill`, a 1024th of the view inside):
+the frame lies over them, and half of its black border with it.
+
+The clamp is half a pixel inside now (`q1_warp_edge_fill`, half a pixel of the buffer that Monado reads, `in_w` x `in_h`), for each of the three colours. No shader and no sampler changed, and the same cells are drawn, so it costs the
+GPU nothing. The black border stays, for the panel's corners beyond the eye's field.
+
+`test_edge_fill.c` draws flat grays of 150 with the committed shaders on Mesa's software Vulkan: both eyes, the four sides, turns of 0.5, 2 and 5 degrees. `tests/test_warp_mesh.py` builds it with
+`warp_build_mesh` itself. With that grid, of the 2.3 million pixels of a panel (the cells that the panel shows whole with the head still):
+
+| | Turn | Too dark, before | Its value | Now |
+| --- | ---: | ---: | ---: | ---: |
+| vrcompositor's frame, a panel's cells | 2 | up to 724 | from 89 | 0 |
+| | 5 | 20,317 to 42,056 | 75, in the corners 61 | 0 |
+| a game's picture, a stream's, the home's surroundings, the room view | 2 | up to 720 | from 118 | 0 |
+| | 5 | 20,211 to 41,844 | 109, in the corners 99 | 0 |
+
+A small game's picture (480 pixels wide, a part of a larger texture between bright neighbours) takes nothing of them. A picture less than 512 pixels wide has its own clamp nearer than half a pixel: at 480 the
+neighbour's share is 3 %. The spectator's picture has no fill, and its sampler no border: black beyond the frame, as before.
+
+**Still black, then:** the lens' edge walked with the turn, and a late game's fill went away at once: the next section. A game that Monado does not composite (its first frames, or "the old way" in the layer's log) is
+turned by vrcompositor, which draws black beyond its picture; that has not changed.
+
+Not checked: the headset, worn or in pictures of the panels.
+
+### 2026-12-30: the lens' edge stands still, and a late picture's fill draws back (#226)
+
+**The lens' edge walked.** The panel's corners lie beyond the eye's field and are black. In the warp's cells across that edge only the inner corners were clamped to the render, so on a turn the black began at them, up to a cell (36 x 40
+pixels) too soon, and on the opposite side the render went on past the edge. Both followed each vsync's turn: a black edge that trembles, in everything.
+
+Where the edge lies is the lens' alone. Those cells are cut there once now, when the warp is made (`quest1_warp_split.h`): 1258 whole cells and 555 pieces, and nothing else is ever drawn. A piece inside of the edge turns as any cell, clamped to the render. The
+three colours end one after the other there (the lens' chromatic aberration), and in that fringe, less than a cell wide, a piece keeps its unturned place along the axis that ends: each colour ends on the pixel it ends on with the head still. What the
+fringe shows is a frame's turn behind the rest, which no cut can hide without twice the vertices (tried: 1940 more, for the grid's 1681).
+
+**A late picture's fill** (a game's, a stream's) was all or nothing: one place further from the picture than 0.4 of the view, and all of the uncovered part was black in the next frame. It reaches less far now the further the picture is away, down to nothing when it is
+out of view (`q1_warp_picture_reach`), so the black comes in from the side and goes out again. That is a function of the way alone, without a state or a step: around the limit it is a sliver, and cannot blink. A fade
+would have needed work in every pixel's shader, and dimmed what is still right.
+
+`test_edge_fill.c`, with `warp_build_mesh` itself (`tests/test_warp_mesh.py`), gray pictures, both eyes, nine kinds of content, 16 turns:
+
+| | Before | Now |
+| --- | ---: | ---: |
+| pictures that are not, value for value, what they are with the head still | 270 of 270 | 0 |
+| vrcompositor's frame, of the panel's 6.9 million values: gone black, black ones lit, at 0.5 degrees | up to 23,900 and 22,800 | 0 |
+| ... at 2 degrees | up to 83,900 and 91,200 | 0 |
+| ... at 5 degrees | up to 124,200 and 224,000 | 0 |
+| a game's picture a quarter of a degree later: the most of the panel that goes black at once | 10 to 17 % | 0.8 to 1.1 % |
+| ... black begins at (outer side, inner, down, up) | 13.25, 18.75, 13.5, 17 degrees | the same |
+
+With the head still a frame is the same picture, to a rounding of 1 of 255. A picture under it is a little better: in the cells across the edge it was drawn out towards the corners (206,000 values off from the frame's own, 52,000 now).
+
+**On the headset** (90 Hz, the dashboard with Steam's page, no room view, the picture turned by 0.5 to 5 degrees): the black pixels at a panel's edge that change with the turn went from 6,000 to 42,000, the more the further, to 2,100 to 5,000 at any
+angle, a part of them dark things in the picture. But the mesh, which the CPU makes for each vsync, took (turned by 1 degree) 1.07 to 1.11 ms for 0.68 to 0.71 (1.40 for 0.89 at low clocks), and the GPU 3.64 ms for 3.5.
+
+**The mesh's time taken back.** There were 657 more vertices, 330 of the grid's that nothing shows were still turned, and with a count that is not known when it is built, gcc no longer unrolled the loops. Now:
+- only the vertices that a cell or a piece has are kept, the grid's in their rows and then the cuts': 2100, of which 1335 are the grid's;
+- the turn of the head is made four vertices at a time as the rest is (`q1_soa_turn`). One by one it was half of the mesh's time;
+- the places are made as arrays at once and go into the vertex buffer in whole registers (`q1_soa_store`). They were written as vertices, read back into arrays, written as vertices and copied;
+- every count is a multiple of four, and each loop says so: no scalar rest. All of them are NEON in gcc 14's code for arm64;
+- a panel's texture coordinates are made for the pieces that show some of it, no longer for all of them.
+
+One panel's work, `warp_half` as it stands, on the PC (`test_warp_half.c`, which is a bench too), us:
+
+| | Before the edge was cut | Cut | Now |
+| --- | ---: | ---: | ---: |
+| the home with Steam's page | 70 | 103 | 51 |
+| a game, the menu closed | 48 | 70 | 32 |
+| a stream with Steam's page | 73 | 121 | 57 |
+| a game and two controllers | 73 | 104 | 60 |
+
+The pieces end where the last colour does, too: what is black beyond it is no longer shaded. The GPU draws 1343 cells' worth of a panel for the 1412 to 1429 before the edge was cut and 1400 at first, in 1258 whole cells and 555 pieces. The shaders are the same.
+
+**On the headset with it** (edaf8ec9, 90 Hz, the dashboard with Steam's page, turned by 1 degree, 16 s of Monado's own lines each):
+
+| | Before the edge was cut | Cut | Now |
+| --- | ---: | ---: | ---: |
+| `mesh`, ms | 0.67 | 1.07 to 1.11 | 0.80 |
+| the warp's whole CPU time, ms | 4.79 | 5.33 | 4.90 |
+| GPU, ms | 3.55 | 3.64 | 3.55 |
+| late | 0 | 0 | 0 |
+| the bench above on the headset's CPU, us: Steam's page / a game / a game and two controllers | 385 / 245 / 386 | 605 / 395 / 594 | 336 / 190 / 388 |
+
+The bench is below the old one where the mesh in Monado is a tenth of a millisecond above it: there the vertices go into memory that is not cached, and there are a quarter more of them. The black pixels that change with the turn: 1,800 to 4,900 at 0.5 to 5 degrees
+sideways, for 5,900 to 42,600 (one of the twelve counts 8,600); 1,300 to 13,300 with a turn up or aslant, for 13,300 to 41,600.
+
+Tests: `test_warp_split.c` (the pieces cover what shows once, and each colour ends at the same points), `test_warp_half.c` (every vertex and list that a warp gets), `test_warp_edge.c` and `test_warp_soa.c` (the reach), `test_edge_fill.c`. Not checked: worn.
+
 ## 2026-12-18: a jump of the tracking is not turned in lens mode (#117)
 
 The user put the headset on after an hour off the head: for about a second "the SteamVR view was to the left, and in

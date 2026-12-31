@@ -59,6 +59,7 @@
 #include "encore/ending.h"
 #include "encore/helper.h"
 #include "encore/kernel.h"
+#include "encore/language.h"
 #include "encore/leftovers.h"
 #include "encore/logs.h"
 #include "encore/outcome.h"
@@ -413,20 +414,24 @@ int install(const Here& here, const std::string& id) {
 }
 
 // What the first start of a game would do, done now (encore/prepare.h). install and add start it on its own, and nothing waits for it.
-void prepare_one(const Here& here, const std::string& id) {
+void prepare_one(const Here& here, const std::string& id, bool wanted) {
+  const auto may = [&] { return (wanted || encore::nobody_wears()) && encore::may_prepare(id); };
   const auto account = here.account();
   for (;; std::this_thread::sleep_for(std::chrono::seconds(5))) {
     const auto game = here.installed(id);
     if (!game || !game->complete) throw Failure("not-installed", "The game is not installed");
     if (stopping) throw Failure("cancelled", "Stopped");
-    if (!encore::may_prepare(id)) continue;
+    if (!may()) continue;
+    // one at a time; not held while this one waits for nobody to look: a game that is installed meanwhile goes first
+    const FileLock turn(here.data / "locks" / "prepare.lock");
+    if (!may()) continue;
     Process process;
     process.spawn(paths::executable().parent_path() / "encore-engine",
                   encore::prepare_words(game->directory, game->plan.package, account ? account->first : std::string(), here.data, getpid()),
                   "/dev/null", false);
     bool goes_on = true;
     while (!process.wait(1000)) {
-      if (goes_on && !stopping && encore::may_prepare(id) && fs::exists(game->directory)) continue;
+      if (goes_on && !stopping && may() && fs::exists(game->directory)) continue;
       if (goes_on) process.request_stop(), encore::end_the_others();
       else encore::kill_engine(getpid());  // it had a second
       goes_on = false;
@@ -440,7 +445,6 @@ void prepare_one(const Here& here, const std::string& id) {
   }
 }
 int prepare(const Here& here, const std::string& id) {
-  const FileLock turn(here.data / "locks" / "prepare.lock");
   fs::create_directories(here.data / "logs");
   std::set<std::string> ids;
   if (id.empty())
@@ -448,7 +452,7 @@ int prepare(const Here& here, const std::string& id) {
   else
     ids.insert(id);
   for (const auto& one : ids) try {
-      prepare_one(here, one);
+      prepare_one(here, one, !id.empty());
     } catch (const Failure& e) {
       if (!id.empty() || stopping) throw;
       log::warn("encore", "{} is not made ready: {}", one, e.what());  // uninstalled since, or half downloaded
@@ -663,6 +667,9 @@ int play(const Here& here, const std::string& id, const std::string& level) {
            {"VENTURE_HOT_SPOTS", "0"},
            {"VENTURE_LOG_LEVEL", level.c_str()}})
     environment.push_back({name, value});
+  // the game is in Steam's language where it has it (encore/language.h)
+  if (const char* home = getenv("HOME"))
+    if (const auto tag = encore::game_language(home); !tag.empty()) environment.push_back({"VENTURE_LOCALE", tag});
   // The game's own name, for SteamVR (encore/helper.h) and for the stream of its sound
   std::string name = install->plan.package;
   if (auto g = std::ranges::find(library, id, &meta::Game::id); g != library.end() && !g->name.empty()) name = g->name;

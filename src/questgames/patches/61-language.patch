@@ -1,0 +1,26 @@
+A native engine that asks for the device's language (AConfiguration: Unreal, SDL) is told the one that its Java code is told. It was English for
+every device.
+
+diff --git a/src/runtime/hle/libandroid/configuration.cpp b/src/runtime/hle/libandroid/configuration.cpp
+--- a/src/runtime/hle/libandroid/configuration.cpp
++++ b/src/runtime/hle/libandroid/configuration.cpp
+@@ -3,6 +3,7 @@
+ #include "android/handles.h"
+ #include "android/framework_bridge.h"
+ #include "core/process.h"
++#include "hle/ovrplatform/provider.h"
+ #include <array>
+ #include <cstring>
+ namespace venture::hle::android_hle {
+@@ -26,6 +27,11 @@
+   c->values[9] = process_config().sdk_level;
+   c->language = {'e', 'n'};
+   c->country = {'U', 'S'};
++  // Encore: "fr-FR", as the Java code's Locale and Meta's platform have it
++  if (const auto tag = ovrplatform::host_locale(); tag.size() >= 2 && (tag.size() == 2 || tag[2] == '-')) {
++    c->language = {tag[0], tag[1]};
++    c->country = tag.size() == 5 ? std::array<char, 2>{tag[3], tag[4]} : std::array<char, 2>{};
++  }
+ }
+ template <int I>
+ int get(Configuration* p) {

@@ -391,6 +391,8 @@ REQUIRED = [
     ("opt/monado/bin/monado-service", "exec", "Monado (component ours)"),
     ("opt/monado/share/openxr/1/openxr_monado.json", "file", "Monado's OpenXR manifest (component ours)"),
     ("opt/hybris/lib", "dir", "libhybris (component ours)"),
+    ("opt/quest1-freedreno/lib/libEGL_mesa.so.0", "file", "OpenGL on the GPU, src/freedreno-mesa (component ours)"),
+    ("usr/local/bin/quest1-freedreno-run", "exec", "device/holo-freedreno.sh"),
     ("usr/local/lib/q1track/q1trackd", "exec", "the tracking bridge (component ours)"),
     ("usr/local/lib/libVkLayer_quest1_steamvr_compat.so", "file", "the Vulkan layer (component ours)"),
     ("usr/lib/quest1-native.json", "file", "the native archive's manifest"),
@@ -637,11 +639,12 @@ def check_unit_execs(r, root):
 # --- libraries -----------------------------------------------------------------------------------------------------
 
 # our glibc programs and libraries (tools/build-native.sh's archive)
-LDD_DIRS = ["usr/local", "opt/monado", "opt/quest1-steamvr", "opt/hybris", "data/local/tmp"]
+LDD_DIRS = ["usr/local", "opt/monado", "opt/quest1-steamvr", "opt/quest1-freedreno", "opt/hybris", "data/local/tmp"]
 # Valve's, copied from the Steam Frame into /usr/local/lib (component frame): reported, never a failure here
 VENDOR_PREFIXES = ("libgtk-x11-2.0.so", "libgdk-x11-2.0.so", "libgailutil.so")
 # what a process finds at run time beyond the loader's paths (holo-monado.sh sets it for Monado)
-LDD_ENV = [("opt/monado/", "LD_LIBRARY_PATH=/opt/hybris/lib"), ("opt/hybris/", "LD_LIBRARY_PATH=/opt/hybris/lib")]
+LDD_ENV = [("opt/monado/", "LD_LIBRARY_PATH=/opt/hybris/lib"), ("opt/hybris/", "LD_LIBRARY_PATH=/opt/hybris/lib"),
+           ("opt/quest1-freedreno/", "LD_LIBRARY_PATH=/opt/quest1-freedreno/lib")]  # device/holo-freedreno.sh
 
 
 def parse_readelf(text):

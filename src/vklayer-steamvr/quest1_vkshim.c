@@ -20,11 +20,14 @@
 //      QUEST1_VKSHIM_EMULATE=1 device extensions today's ANGLE requires and the blob lacks (see below)
 //      QUEST1_VKSHIM_PLACED=1 placed Vulkan maps for Wine; 0 keeps them off. Unset, they are on only
 //      for a process with WINEPREFIX (Proton). SteamVR, Steam's ANGLE and Encore do not get them.
+//      QUEST1_VKSHIM_BC=1 PC block-compressed textures, rewritten as ETC2 (quest1_vkshim_bc.c)
 #define _GNU_SOURCE // program_invocation_short_name
 #include <vulkan/vk_layer.h>
 #include <vulkan/vulkan.h>
 
 #include "quest1_readback.h"
+#include "quest1_steamrt.h"
+#include "quest1_vkshim_bc.h"
 #include "quest1_wsi.h"
 
 #include <dlfcn.h>
@@ -53,18 +56,28 @@ static PFN_vkGetInstanceProcAddr down_gipa;
 static PFN_vkGetDeviceProcAddr down_gdpa;
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 
+// The FEX TLS fix is an LD_AUDIT library. fex-compat-tool deletes LD_PRELOAD and
+// keeps LD_AUDIT, and loading that fix from this shim was too late (2026-12-28:
+// guest vulkaninfo switched the thread pointer and then exited 139).
+
 static void load(void)
 {
 	const char *np = getenv("QUEST1_VKSHIM_NEXT");
 	const char *lp = getenv("QUEST1_VKSHIM_LAYER");
 	if (!np)
 		np = "/opt/hybris/lib/libvulkan.so.1";
+	char lp_buf[256];
 	if (!lp)
 		lp = "/usr/local/lib/libVkLayer_quest1_steamvr_compat.so";
+	lp = q1_steamrt_path(lp, lp_buf, sizeof(lp_buf));
 	// by absolute path, so it does not resolve to ourselves through the shared soname; DEEPBIND
 	// because the hybris wrapper looks its own vk* symbols up, which would otherwise find ours
 	// Android's properties in a Flatpak sandbox (src/bionictls/bionicprops.c), before hybris loads any Android
-	// library: libbionictls.so is preloaded wherever hybris runs
+	// library. Steam's FEX helper deletes LD_PRELOAD, so the shim opens libbionictls itself
+	// (2026-12-28). Linking that library into the LD_AUDIT fix loaded it in the audit
+	// namespace and guest vulkaninfo died in ld.so.
+	if (!dlsym(RTLD_DEFAULT, "quest1_bionicprops_register"))
+		dlopen("/opt/hybris/lib/libbionictls.so", RTLD_NOW | RTLD_GLOBAL);
 	void (*props)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "quest1_bionicprops_register");
 	if (props)
 		props();
@@ -97,9 +110,55 @@ static void load(void)
 
 #define READY() pthread_once(&once, load)
 
-// vkCreateDevice needs an instance to look the next entry point up; remember the last one
-// (SteamVR processes create a single instance)
-static VkInstance last_instance;
+// vkCreateDevice and the physical device wrappers need an instance to look the next entry point up: the one the
+// physical device is of. Android's loader (and Khronos') gives both the same first word. Until 2026-12-28 it was the
+// last one made or asked about, destroyed or not: Beat Saber on Proton makes and destroys several, and the loader
+// read a freed one in vkCreateDevice (access violation at 0x1b).
+#define LIVE_MAX 64
+static struct
+{
+	void *key;
+	VkInstance in;
+} live[LIVE_MAX]; //!< oldest first
+static unsigned live_count;
+static pthread_mutex_t live_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void instance_gone(VkInstance in)
+{
+	pthread_mutex_lock(&live_lock);
+	unsigned n = 0;
+	for (unsigned i = 0; i < live_count; i++)
+		if (live[i].in != in)
+			live[n++] = live[i];
+	live_count = n;
+	pthread_mutex_unlock(&live_lock);
+}
+
+static void instance_made(VkInstance in)
+{
+	instance_gone(in);
+	pthread_mutex_lock(&live_lock);
+	if (live_count == LIVE_MAX)
+		memmove(&live[0], &live[1], --live_count * sizeof(live[0]));
+	live[live_count].key = *(void **)in;
+	live[live_count++].in = in;
+	pthread_mutex_unlock(&live_lock);
+}
+
+//! The living instance of this physical device; without a match, the newest living one.
+static VkInstance instance_of(VkPhysicalDevice pd)
+{
+	void *key = *(void **)pd;
+	pthread_mutex_lock(&live_lock);
+	VkInstance in = live_count ? live[live_count - 1].in : VK_NULL_HANDLE;
+	for (unsigned i = live_count; i--;)
+		if (live[i].key == key) {
+			in = live[i].in;
+			break;
+		}
+	pthread_mutex_unlock(&live_lock);
+	return in;
+}
 
 // the library's functions as symbols (quest1_exports.c, at the end)
 struct x_table;
@@ -130,9 +189,17 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateInstance(const VkInstanceCreateInf
 	const char *names[128];
 	if (ci->enabledExtensionCount <= 128) {
 		uint32_t n = 0;
-		for (uint32_t i = 0; i < ci->enabledExtensionCount; i++)
-			if (!wsi_enabled() || !is_wsi_ext(ci->ppEnabledExtensionNames[i]))
-				q1_name_add(names, &n, ci->ppEnabledExtensionNames[i]);
+		for (uint32_t i = 0; i < ci->enabledExtensionCount; i++) {
+			const char *name = ci->ppEnabledExtensionNames[i];
+			// 2026-12-27: the Adreno driver lists VK_EXT_debug_utils and then fails
+			// vkCreateInstance with VK_ERROR_EXTENSION_NOT_PRESENT. The SteamVR layer
+			// already drops it; a client with QUEST1_VKSHIM_LAYER=none reaches the driver
+			// through this shim, and Terraria's instance failed until the name was dropped.
+			if (strcmp(name, VK_EXT_DEBUG_UTILS_EXTENSION_NAME) == 0)
+				continue;
+			if (!wsi_enabled() || !is_wsi_ext(name))
+				q1_name_add(names, &n, name);
+		}
 		filtered.enabledExtensionCount = n;
 		filtered.ppEnabledExtensionNames = names;
 		ci = &filtered;
@@ -150,7 +217,7 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateInstance(const VkInstanceCreateInf
 		create = (PFN_vkCreateInstance)layer_gipa(VK_NULL_HANDLE, "vkCreateInstance");
 		VkResult r = create(&copy, alloc, out);
 		if (r == VK_SUCCESS) {
-			last_instance = *out;
+			instance_made(*out);
 			x_created(&x_instances, *out);
 			wsi_instance_created(*out);
 		}
@@ -158,7 +225,7 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateInstance(const VkInstanceCreateInf
 	}
 	VkResult r = create(&copy, alloc, out);
 	if (r == VK_SUCCESS) {
-		last_instance = *out;
+		instance_made(*out);
 		x_created(&x_instances, *out);
 		wsi_instance_created(*out);
 	}
@@ -255,7 +322,7 @@ static void cached_init_types(VkPhysicalDevice pd)
 	                            coh = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
 	PFN_vkGetPhysicalDeviceMemoryProperties get = real_mem_props;
 	if (!get)
-		get = (PFN_vkGetPhysicalDeviceMemoryProperties)down_gipa(last_instance, "vkGetPhysicalDeviceMemoryProperties");
+		get = (PFN_vkGetPhysicalDeviceMemoryProperties)down_gipa(instance_of(pd), "vkGetPhysicalDeviceMemoryProperties");
 	VkPhysicalDeviceMemoryProperties mp;
 	get(pd, &mp);
 	for (uint32_t i = 0; i < mp.memoryTypeCount; i++) {
@@ -1049,6 +1116,7 @@ static PFN_vkVoidFunction mem_cache_proc(const char *name, PFN_vkVoidFunction ne
 // and the readback staging images and the image table stayed: a new device with the same handle could be handed them.
 void shim_device_destroyed(VkDevice device)
 {
+	q1_bc_device_destroyed(device);
 	pthread_mutex_lock(&mc_lock);
 	for (uint32_t i = 0; i < MC_SLOTS; i++) {
 		struct mc_entry *e = &mc_tab[i];
@@ -1113,7 +1181,7 @@ static void emu_query(VkPhysicalDevice pd)
 	if (emu_driver_has[0] < 0) {
 		PFN_vkEnumerateDeviceExtensionProperties e = emu_real_enum;
 		if (!e)
-			e = (PFN_vkEnumerateDeviceExtensionProperties)down_gipa(last_instance, "vkEnumerateDeviceExtensionProperties");
+			e = (PFN_vkEnumerateDeviceExtensionProperties)down_gipa(instance_of(pd), "vkEnumerateDeviceExtensionProperties");
 		uint32_t n = 0;
 		VkExtensionProperties p[256];
 		if (e && e(pd, NULL, &n, NULL) == VK_SUCCESS && n <= 256 && e(pd, NULL, &n, p) >= 0) {
@@ -1345,7 +1413,7 @@ static void placed_query(VkPhysicalDevice pd)
 	pthread_mutex_lock(&placed_lock);
 	if (placed_driver_has_map2 < 0) {
 		PFN_vkEnumerateDeviceExtensionProperties e =
-		    (PFN_vkEnumerateDeviceExtensionProperties)down_gipa(last_instance, "vkEnumerateDeviceExtensionProperties");
+		    (PFN_vkEnumerateDeviceExtensionProperties)down_gipa(instance_of(pd), "vkEnumerateDeviceExtensionProperties");
 		uint32_t n = 0;
 		VkExtensionProperties *p = NULL;
 		placed_driver_has_map2 = 0;
@@ -1409,7 +1477,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL PlacedEnumerateDeviceExtensionProperties(V
 {
 	PFN_vkEnumerateDeviceExtensionProperties down = placed_next_enum;
 	if (!down)
-		down = (PFN_vkEnumerateDeviceExtensionProperties)down_gipa(last_instance, "vkEnumerateDeviceExtensionProperties");
+		down = (PFN_vkEnumerateDeviceExtensionProperties)down_gipa(instance_of(pd), "vkEnumerateDeviceExtensionProperties");
 	if (layer)
 		return down(pd, layer, count, props);
 	placed_query(pd);
@@ -1475,9 +1543,9 @@ static VKAPI_ATTR void VKAPI_CALL PlacedGetPhysicalDeviceFeatures2(VkPhysicalDev
 		cut = emu_unlink(f, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT);
 	PFN_vkGetPhysicalDeviceFeatures2 down = placed_next_features;
 	if (!down)
-		down = (PFN_vkGetPhysicalDeviceFeatures2)down_gipa(last_instance, "vkGetPhysicalDeviceFeatures2");
+		down = (PFN_vkGetPhysicalDeviceFeatures2)down_gipa(instance_of(pd), "vkGetPhysicalDeviceFeatures2");
 	if (!down)
-		down = (PFN_vkGetPhysicalDeviceFeatures2)down_gipa(last_instance, "vkGetPhysicalDeviceFeatures2KHR");
+		down = (PFN_vkGetPhysicalDeviceFeatures2)down_gipa(instance_of(pd), "vkGetPhysicalDeviceFeatures2KHR");
 	if (down)
 		down(pd, f);
 	emu_relink(cut);
@@ -1493,9 +1561,9 @@ static VKAPI_ATTR void VKAPI_CALL PlacedGetPhysicalDeviceProperties2(VkPhysicalD
 		cut = emu_unlink(p, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_PROPERTIES_EXT);
 	PFN_vkGetPhysicalDeviceProperties2 down = placed_next_properties;
 	if (!down)
-		down = (PFN_vkGetPhysicalDeviceProperties2)down_gipa(last_instance, "vkGetPhysicalDeviceProperties2");
+		down = (PFN_vkGetPhysicalDeviceProperties2)down_gipa(instance_of(pd), "vkGetPhysicalDeviceProperties2");
 	if (!down)
-		down = (PFN_vkGetPhysicalDeviceProperties2)down_gipa(last_instance, "vkGetPhysicalDeviceProperties2KHR");
+		down = (PFN_vkGetPhysicalDeviceProperties2)down_gipa(instance_of(pd), "vkGetPhysicalDeviceProperties2KHR");
 	if (down)
 		down(pd, p);
 	emu_relink(cut);
@@ -1599,6 +1667,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL PlacedMapMemory2(VkDevice d, const VkMemor
 	if (!map)
 		return VK_ERROR_MEMORY_MAP_FAILED;
 	void *want = (info->flags & VK_MEMORY_MAP_PLACED_BIT_EXT) ? placed_info_address(info->pNext) : NULL;
+	// Wine maps with vkMapMemory2 also where it places nothing. Until 2026-12-28 that went to the driver alone, the BC part never saw
+	// the mapping, and every texture of a PC game went to the GPU as it was (Beat Saber: 745 copies, all garbled).
+	if (!want && q1_bc_on())
+		return q1_bc_map(d, info->memory, info->offset, info->size, 0, map, data);
 	// Wine maps the whole allocation at offset 0 and adds the caller's offset afterwards.
 	VkDeviceSize size = info->size;
 	pthread_mutex_lock(&placed_lock);
@@ -1610,7 +1682,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL PlacedMapMemory2(VkDevice d, const VkMemor
 	if (!size)
 		return VK_ERROR_MEMORY_MAP_FAILED;
 	void *ptr = NULL;
-	VkResult r = map(d, info->memory, info->offset, size, 0, &ptr);
+	// (our layer is told that it moves: MapMemory in quest1_compat_cmdbuf.c takes the flag off again)
+	VkResult r = map(d, info->memory, info->offset, size, want && layer_gdpa ? VK_MEMORY_MAP_PLACED_BIT_EXT : 0, &ptr);
 	if (r != VK_SUCCESS || !want) {
 		if (r == VK_SUCCESS)
 			*data = ptr;
@@ -1651,14 +1724,21 @@ static VKAPI_ATTR VkResult VKAPI_CALL PlacedMapMemory2(VkDevice d, const VkMemor
 		placed_unmap_fn(d)(d, info->memory);
 		return VK_ERROR_MEMORY_MAP_FAILED;
 	}
+	if (q1_bc_on())
+		q1_bc_mapped(info->memory, (char *)moved - info->offset);
 	*data = moved;
 	return VK_SUCCESS;
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL PlacedUnmapMemory2(VkDevice d, const VkMemoryUnmapInfoKHR *info)
 {
-	if (placed_restore(d, info->memory) < 0)
+	int placed = placed_restore(d, info->memory);
+	if (placed < 0)
 		return VK_ERROR_MEMORY_MAP_FAILED;
+	if (q1_bc_on() && placed > 0)
+		q1_bc_unmapped(info->memory);
+	else if (q1_bc_on() && q1_bc_keeps(info->memory))
+		return VK_SUCCESS;
 	PFN_vkUnmapMemory unmap = placed_unmap_fn(d);
 	if (!unmap)
 		return VK_ERROR_MEMORY_MAP_FAILED;
@@ -1782,11 +1862,45 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDeviceTrampoline(VkPhysicalDevice pd
 		pv = emu_unlink(ci, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROVOKING_VERTEX_FEATURES_EXT);
 	if (placed_enabled() && placed_driver_has_placed != 1)
 		placed = emu_unlink(ci, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT);
-	VkResult r = CreateDevice(pd, ci, alloc, out, last_instance);
+	// nor are the BC textures that the stage above gives (quest1_vkshim_bc.c)
+	VkBool32 *bc = NULL;
+	VkDeviceCreateInfo without;
+	VkPhysicalDeviceFeatures feats;
+	if (q1_bc_on()) {
+		if (ci->pEnabledFeatures) { // a copy: the program's may be a constant
+			feats = *ci->pEnabledFeatures;
+			feats.textureCompressionBC = VK_FALSE;
+			without = *ci;
+			without.pEnabledFeatures = &feats;
+			ci = &without;
+		}
+		for (const VkBaseInStructure *p = ci->pNext; p; p = p->pNext)
+			if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 &&
+			    ((VkPhysicalDeviceFeatures2 *)p)->features.textureCompressionBC)
+				bc = &((VkPhysicalDeviceFeatures2 *)p)->features.textureCompressionBC;
+	}
+	if (bc)
+		*bc = VK_FALSE;
+	VkInstance in = instance_of(pd);
+	VkResult r = CreateDevice(pd, ci, alloc, out, in);
+	if (bc)
+		*bc = VK_TRUE;
 	emu_relink(placed);
 	emu_relink(pv);
 	free(names);
+	if (r == VK_SUCCESS)
+		q1_bc_device(pd, *out, down_gipa, in, down_gdpa);
 	return r;
+}
+
+static VKAPI_ATTR void VKAPI_CALL DestroyInstance(VkInstance instance, const VkAllocationCallbacks *alloc)
+{
+	if (!instance)
+		return;
+	PFN_vkDestroyInstance f = (PFN_vkDestroyInstance)down_gipa(instance, "vkDestroyInstance");
+	instance_gone(instance);
+	if (f)
+		f(instance, alloc);
 }
 
 // Wrappers already chosen for this name, then the placed-map entry points. MapMemory2 is
@@ -1817,8 +1931,8 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice dev
 		return (PFN_vkVoidFunction)vkGetDeviceProcAddr;
 	PFN_vkVoidFunction w = wsi_proc(name);
 	if (w)
-		return w;
-	return shim_proc(name, down_gdpa(device, name));
+		return q1_bc_proc(name, w);
+	return q1_bc_proc(name, shim_proc(name, down_gdpa(device, name)));
 }
 
 EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateInstanceExtensionProperties(const char *layer, uint32_t *count,
@@ -1827,9 +1941,10 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateInstanceExtensionProperties(con
 	READY();
 	PFN_vkEnumerateInstanceExtensionProperties down = (PFN_vkEnumerateInstanceExtensionProperties)next_gipa(
 	    VK_NULL_HANDLE, "vkEnumerateInstanceExtensionProperties");
-	if (layer || !wsi_enabled())
+	if (layer)
 		return down(layer, count, props);
-	// append VK_KHR_xcb_surface / VK_KHR_xlib_surface
+	// append VK_KHR_xcb_surface / VK_KHR_xlib_surface, and hide VK_EXT_debug_utils:
+	// the driver lists it and then refuses it at instance creation (2026-12-27).
 	uint32_t n = 0;
 	VkResult r = down(NULL, &n, NULL);
 	if (r != VK_SUCCESS)
@@ -1842,7 +1957,14 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateInstanceExtensionProperties(con
 		free(all);
 		return r;
 	}
-	for (unsigned k = 0; k < wsi_instance_ext_count; k++) {
+	{
+		uint32_t kept = 0;
+		for (uint32_t i = 0; i < n; i++)
+			if (strcmp(all[i].extensionName, VK_EXT_DEBUG_UTILS_EXTENSION_NAME) != 0)
+				all[kept++] = all[i];
+		n = kept;
+	}
+	for (unsigned k = 0; wsi_enabled() && k < wsi_instance_ext_count; k++) {
 		int have = 0;
 		for (uint32_t i = 0; i < n; i++)
 			have |= strcmp(all[i].extensionName, wsi_instance_exts[k]) == 0;
@@ -1900,13 +2022,14 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance
 #undef G
 	if (!instance)
 		return NULL;
-	last_instance = instance;
+	if (strcmp(name, "vkDestroyInstance") == 0)
+		return (PFN_vkVoidFunction)DestroyInstance;
 	if (strcmp(name, "vkCreateDevice") == 0)
 		return (PFN_vkVoidFunction)CreateDeviceTrampoline;
 	PFN_vkVoidFunction w = wsi_proc(name);
 	if (w)
-		return w;
-	return shim_proc(name, down_gipa(instance, name));
+		return q1_bc_proc(name, w);
+	return q1_bc_proc(name, shim_proc(name, down_gipa(instance, name)));
 }
 
 #include "quest1_exports.c"

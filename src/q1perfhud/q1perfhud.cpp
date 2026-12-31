@@ -1,13 +1,15 @@
 // Performance overlay for Steam's quick menu ("Performance Overlay Level"), as a head-locked SteamVR overlay.
 // On the Steam Frame that setting drives mangoapp inside gamescope (Steam writes <Steam>/config/mangohud.conf and runs
-// `mangohudctl toggle reload_config`); neither exists here (gamescope needs Vulkan 1.3, docs/desktop.md), so this
-// reads the same file and draws the numbers itself. Levels follow mangohud's presets, which Steam asks for when the
+// `mangohudctl toggle reload_config`). gamescope does not run here (it needs Vulkan 1.3, docs/desktop.md): this reads the same
+// file and shows the Frame's mangoapp itself (mangoapp.h), or, where it is not there or does not start, numbers of its own. Levels follow mangohud's presets, which Steam asks for when the
 // client runs with STEAM_USE_MANGOAPP=1 STEAM_MANGOAPP_PRESETS_SUPPORTED=1 (device/holo-frame-perf.sh sets them):
 //   0 hidden   1 FPS   2 + a frame's time and the GPU's in it, reprojection   3 + GPU/CPU load, clocks, temperatures   4 + RAM, battery, drops
 // Without an application the frames are SteamVR's own, and what only an application has is left out.
+// Where it is: over an application's window in VR (a flat game, q1apps), with that one's pictures, as gamescope lays it over a game on the Frame;
+// anywhere else before the eyes, and there only with the quick menu's switch for it in VR on (SteamVR's setting perfcheck/perfGraphInHMD).
 // Data: SteamVR's cumulative compositor stats (frames the application submitted, reprojected), its last frames' times and the
 // kernel's own files (KGSL, cpufreq, thermal zones, /proc). Text is drawn with a 5x7 bitmap font into a small
-// texture pushed as a 32-bit TGA through SetOverlayFromFile (the path that does not leak, camoverlay.cpp).
+// texture, the same one each time (src/q1desktop/q1gfx.h). Until 2026-12-29 it went to SteamVR as a file, which it keeps: 1.8 GB in an hour.
 // Usage: q1-perfhud (as steamos, SteamVR running; retried by systemd). Env: PERFHUD_CONF (mangohud.conf path),
 // PERFHUD_DIST (m, 1.0), PERFHUD_X, PERFHUD_Y (m, -0.28 / 0.22: top left of the view), PERFHUD_WIDTH (m, 0.26),
 // PERFHUD_LEVEL (fixed level, ignores the file), PERFHUD_DEBUG=1.
@@ -15,6 +17,10 @@
 // connected, so this costs no process.
 #include "frame_gpu.h"
 #include "launch_watch.h"
+#include "mangoapp.h"
+#include "on_window.h"
+#include "../q1desktop/app_frames.h"
+#include "../q1desktop/q1gfx.h"
 
 #include <openvr.h>
 
@@ -31,8 +37,6 @@
 #include <cstring>
 #include <string>
 #include <vector>
-
-using namespace vr;
 
 // 5x7 glyphs, one byte per row (bit 4 = leftmost column): digits, capitals and the few signs the lines use
 struct Glyph {
@@ -73,7 +77,7 @@ static const unsigned char *GlyphFor(char c)
 	return nullptr; // space and anything else: blank
 }
 
-static const int kScale = 2, kCols = 24, kCellW = 6 * kScale, kCellH = 9 * kScale, kPad = 4;
+static const int kScale = 2, kCols = 24, kCellW = 6 * kScale, kCellH = 9 * kScale, kPad = 4, kMostLines = 16;
 
 // BGRA, top-down
 static void Render(const std::vector<std::string> &lines, int W, int H, std::vector<uint8_t> &px)
@@ -100,20 +104,6 @@ static void Render(const std::vector<std::string> &lines, int W, int H, std::vec
 						}
 				}
 		}
-}
-
-static void WriteTga(const char *tmp, const char *dst, const std::vector<uint8_t> &px, int W, int H)
-{
-	uint8_t hdr[18] = {};
-	hdr[2] = 2;
-	hdr[12] = W & 255, hdr[13] = W >> 8, hdr[14] = H & 255, hdr[15] = H >> 8;
-	hdr[16] = 32, hdr[17] = 8 | 0x20; // 8 alpha bits, top-left origin
-	if (FILE *f = fopen(tmp, "wb")) {
-		fwrite(hdr, 1, sizeof(hdr), f);
-		fwrite(px.data(), 1, px.size(), f);
-		fclose(f);
-		rename(tmp, dst);
-	}
 }
 
 static std::string ReadFile(const std::string &p)
@@ -273,8 +263,70 @@ static void WatchLaunches(LaunchWatch &w)
 		perror("perfhud: --end-launch");
 }
 
+//! A tsens zone or the GPU's: 0.1 C
+static double HottestOf(const std::vector<std::string> &zones)
+{
+	double t = 0;
+	for (const std::string &z : zones)
+		t = std::max(t, ReadNum(z, 0) / 10.0);
+	return t;
+}
+
+//! What mangoapp reads of the chip, in the units of an AMD one
+static void TellMangoApp(const std::vector<std::string> &socZones)
+{
+	const std::string gpu = "/sys/class/kgsl/kgsl-3d0/";
+	MangoApp::Tell("gpu/gpu_busy_percent", (long long)(GpuLoad() + 0.5));
+	MangoApp::Tell("gpu/hwmon/hwmon0/temp1_input", (long long)ReadNum(gpu + "temp", 0) * 100);
+	MangoApp::Tell("gpu/hwmon/hwmon0/freq1_input", (long long)ReadNum(gpu + "devfreq/cur_freq", 0));
+	MangoApp::Tell("gpu/mem_info_vram_used", (long long)ReadNum("/sys/class/kgsl/kgsl/page_alloc", 0));
+	MangoApp::Tell("cpu_temp", (long long)(HottestOf(socZones) * 1000));
+}
+
+//! Where the overlay is, from the eyes: its top left corner, or for the bar of level 2 the middle of its upper edge
+static void Place(VROverlayHandle_t ov, int level, float w, float h, float x, float y, float dist)
+{
+	const float left = level == 2 ? -w / 2 : x;
+	const HmdMatrix34_t m = {{{1, 0, 0, left + w / 2}, {0, 1, 0, y - h / 2}, {0, 0, 1, -dist}}};
+	VROverlay()->SetOverlayWidthInMeters(ov, w);
+	VROverlay()->SetOverlayTransformTrackedDeviceRelative(ov, k_unTrackedDeviceIndex_Hmd, &m);
+}
+
+//! The quick menu's switch for the overlay in VR
+static bool OverVr()
+{
+	static double asked = -9;
+	static bool on;
+	if (Now() - asked > 1) {
+		asked = Now();
+		EVRSettingsError e = VRSettingsError_None;
+		const bool v = VRSettings()->GetBool(k_pch_Perf_Section, k_pch_Perf_PerfGraphInHMD_Bool, &e);
+		on = e == VRSettingsError_None && v;
+	}
+	return on;
+}
+
+static void Show(Gfx &gfx, Surface &surf, VROverlayHandle_t ov, const uint8_t *px, int stride, int w, int h, VkDeviceSize most)
+{
+	if (!gfx.device)
+		gfx_init(gfx, most);
+	if (surf.width != (uint32_t)w || surf.height != (uint32_t)h) {
+		direct_wait(gfx); // SteamVR's copy of the one before
+		surface_destroy(gfx, surf);
+		surface_init(gfx, surf, w, h, true);
+		surf.see_through = true;
+	}
+	if (upload(gfx, surf, px, stride, 0, h)) {
+		VRVulkanTextureData_t vk;
+		Texture_t tex = surface_texture(gfx, surf, vk);
+		VROverlay()->SetOverlayTexture(ov, &tex);
+		direct_fence(gfx);
+	}
+}
+
 int main(int argc, char **argv)
 {
+	g_prog = "perfhud";
 	if (argc == 4 && !strcmp(argv[1], "--end-launch"))
 		return EndLaunch(argv[2], (uint32_t)strtoul(argv[3], nullptr, 10));
 	signal(SIGCHLD, SIG_IGN); // --end-launch's exit status is not needed
@@ -318,22 +370,25 @@ int main(int argc, char **argv)
 	VROverlayHandle_t ov;
 	VROverlay()->CreateOverlay("quest1.perfhud", "Performance overlay", &ov);
 	const int W = kCols * kCellW + 2 * kPad;
-	VROverlay()->SetOverlayWidthInMeters(ov, width);
 	VROverlay()->SetOverlayFlag(ov, VROverlayFlags_SortWithNonSceneOverlays, true);
 	VROverlay()->SetOverlaySortOrder(ov, 90);
 	VROverlay()->SetOverlayAlpha(ov, 1.0f);
 
-	// sensors: the SoC's tsens zones (0.1 C) and the GPU's own (0.1 C)
+	// sensors: the SoC's tsens zones (0.1 C) and the GPU's own (0.1 C). Not from /sys/class, where the unit shows mangoapp's
 	std::vector<std::string> socZones;
 	for (int z = 0; z < 64; z++) {
-		std::string t = ReadFile("/sys/class/thermal/thermal_zone" + std::to_string(z) + "/type");
-		if (t.compare(0, 14, "tsens_tz_senso") == 0)
-			socZones.push_back("/sys/class/thermal/thermal_zone" + std::to_string(z) + "/temp");
+		const std::string zone = "/sys/devices/virtual/thermal/thermal_zone" + std::to_string(z);
+		if (ReadFile(zone + "/type").compare(0, 14, "tsens_tz_senso") == 0)
+			socZones.push_back(zone + "/temp");
 	}
 
-	bool shown = false;
-	int level = 0;
+	bool shown = false, hidden = false; // hidden: for now, all of it is kept
+	int level = 0, was = 0;
 	size_t shownLines = 0;
+	MangoApp mango;
+	bool theirs = MangoApp::There(); // the Frame's overlay; false: ours
+	int part[4] = {}, told = 0; // its window's part with something in it, since the level began
+	uint32_t seen = 0;
 	Cpu cpu0;
 	ReadCpu(cpu0);
 	Compositor_CumulativeStats prev = {};
@@ -342,16 +397,24 @@ int main(int argc, char **argv)
 	double prevT = Now();
 	std::string lastText;
 	std::vector<uint8_t> px;
-	const char *tmp = "/dev/shm/q1-perfhud.tga.tmp", *dst = "/dev/shm/q1-perfhud.tga";
+	Gfx gfx; // only once the overlay is shown: a graphics driver is a lot of memory for a program that mostly waits
+	Surface surf;
 	LaunchWatch launches;
+	AppFramesReader apps;
+	AppFramesReader::Window win;
+	bool overVr = false;
+	double nowhere = 0; // since when there is no place for it
+	AppHudWriter onWindow; // q1apps draws it there
 	for (;;) {
-		usleep(500000);
+		// (mangoapp draws once for the frames of this time: 5 a second, as ours changed twice)
+		usleep(level > 0 && theirs ? 200000 : 500000);
 		WatchLaunches(launches);
+		std::string conf;
 		if (fixedLevel >= 0) {
 			level = fixedLevel;
 		} else {
 			bool exists;
-			std::string conf = ReadFile(confPath);
+			conf = ReadFile(confPath);
 			int nl = LevelFromConf(conf, &exists);
 			(void)exists;
 			if (nl != level) {
@@ -361,13 +424,110 @@ int main(int argc, char **argv)
 			}
 			level = nl;
 		}
-		if (level <= 0) {
-			if (shown) {
+		const AppFramesReader::Window before = win;
+		win = level > 0 ? apps.Now() : AppFramesReader::Window();
+		overVr = level > 0 && OverVr();
+		const bool place = !win.overlay.empty() || overVr;
+		if (place)
+			nowhere = 0;
+		else if (!nowhere)
+			nowhere = Now();
+		if (win.change != before.change || win.overlay != before.overlay) { // another window, or from one to the eyes: placed again, with its own frames
+			std::fill(part, part + 4, 0);
+			shownLines = 0, lastText.clear();
+			told = 0, seen = 0;
+			onWindow.Put(nullptr, 0, 0, 0, 0, 0, 0);
+			if (shown && !hidden)
 				VROverlay()->HideOverlay(ov);
-				shown = false;
-				lastText.clear();
+			hidden = true;
+		}
+		if (!place && level > 0 && (shown || was) && Now() - nowhere < 10) { // (the dashboard closed for a moment: it is not started again for that)
+			if (shown && !hidden)
+				VROverlay()->HideOverlay(ov);
+			hidden = true;
+			continue;
+		}
+		if (level <= 0 || !place) {
+			if (shown || was) {
+				// from the start again, without the graphics driver and its memory
+				onWindow.Put(nullptr, 0, 0, 0, 0, 0, 0);
+				mango.Stop();
+				VR_Shutdown();
+				execv("/proc/self/exe", argv);
+				return 1;
 			}
 			havePrev = false;
+			continue;
+		}
+
+		if (theirs) {
+			if (fixedLevel >= 0)
+				conf = Fmt("preset=%d", level);
+			if (level != was) {
+				if (was)
+					mango.Level(level), mango.Conf(conf);
+				else
+					theirs = mango.Start(conf, level);
+				was = level, told = 0;
+				std::fill(part, part + 4, 0);
+			}
+			if (theirs && !mango.Runs()) {
+				fprintf(stderr, "perfhud: the Frame's overlay ended\n");
+				theirs = false;
+			}
+			if (!theirs) {
+				mango.Stop();
+				VROverlay()->SetOverlayFlag(ov, VROverlayFlags_IsPremultiplied, false);
+				continue;
+			}
+			if (told++ % 3 == 0)
+				TellMangoApp(socZones);
+			static Compositor_FrameTiming t[96];
+			static MangoSeen f[96];
+			t[0].m_nSize = sizeof(t[0]);
+			const int n = VRCompositor() ? (int)std::min<uint32_t>(96, VRCompositor()->GetFrameTimings(t, 96)) : 0;
+			for (int i = 0; i < n; i++)
+				f[i] = {t[i].m_nFrameIndex, t[i].m_nNumFramePresents};
+			const double hz = VRSystem()->GetFloatTrackedDeviceProperty(k_unTrackedDeviceIndex_Hmd, Prop_DisplayFrequency_Float);
+			const uint32_t rate = (uint32_t)(hz + 0.5);
+			if (told % 15 == 1)
+				mango.Rate(rate);
+			if (!win.overlay.empty()) {
+				mango.Frames(apps.Frames(), win.pid ? win.pid : (uint32_t)getpid(), rate);
+			} else {
+				const uint32_t pid = VRApplications()->GetCurrentSceneProcessId();
+				mango.Frames(MangoFrames(f, n, seen, hz), pid ? pid : (uint32_t)getpid(), rate);
+			}
+			usleep(50000); // (its picture for them)
+			int w, h, stride, x0, y0, x1, y1;
+			const uint8_t *p = mango.Picture(w, h, stride);
+			if (told < 4 || !p || !MangoPart(p, stride, w, h, x0, y0, x1, y1)) // (its first ones may be the level's before, in this one's window)
+				continue;
+			if (!win.overlay.empty()) {
+				int x, y;
+				OnWindow(level, x1 - x0, win.w, x0, y0, x, y);
+				onWindow.Put(p + (size_t)y0 * stride + x0 * 4, stride, x1 - x0, y1 - y0, x, y, win.change);
+				if (debug)
+					fprintf(stderr, "perfhud: %d x %d on %s at %d, %d\n", x1 - x0, y1 - y0, win.overlay.c_str(), x, y);
+				continue;
+			}
+			// as large as it has been: a number with a digit less does not move the rest
+			if (!part[2] || x0 < part[0] || y0 < part[1] || x1 > part[2] || y1 > part[3]) {
+				const int all[4] = {part[2] ? std::min(x0, part[0]) : x0, part[2] ? std::min(y0, part[1]) : y0, std::max(x1, part[2]),
+				                    std::max(y1, part[3])};
+				std::copy(all, all + 4, part);
+				const float m = level == 2 ? 0.0006f : 0.0009f;
+				Place(ov, level, (part[2] - part[0]) * m, (part[3] - part[1]) * m, ox, oy, dist);
+			}
+			if (!shown)
+				VROverlay()->SetOverlayFlag(ov, VROverlayFlags_IsPremultiplied, true);
+			Show(gfx, surf, ov, p + (size_t)part[1] * stride + part[0] * 4, stride, part[2] - part[0], part[3] - part[1],
+			     (VkDeviceSize)MangoSize(4).w * MangoSize(4).h * 4);
+			if (!shown || hidden)
+				VROverlay()->ShowOverlay(ov);
+			shown = true, hidden = false;
+			if (debug)
+				fprintf(stderr, "perfhud: %d x %d at %d, %d; %d frames known\n", part[2] - part[0], part[3] - part[1], part[0], part[1], n);
 			continue;
 		}
 
@@ -400,9 +560,16 @@ int main(int argc, char **argv)
 				reproj = 100.0 * (st.m_nNumReprojectedFrames - prev.m_nNumReprojectedFrames) / pres;
 			drops = (double)(st.m_nNumDroppedFrames - prev.m_nNumDroppedFrames);
 		}
-		const bool app = haveStats && st.m_nPid != 0;
+		const bool app = win.overlay.empty() && haveStats && st.m_nPid != 0;
 		if (!app)
 			fps = rate;
+		if (!win.overlay.empty()) {
+			const std::vector<uint64_t> f = apps.Frames();
+			uint64_t all = 0;
+			for (uint64_t ns : f)
+				all += ns;
+			fps = all ? f.size() * 1e9 / all : 0;
+		}
 		prev = st;
 		havePrev = haveStats;
 		L.push_back(Fmt("FPS %.0f", fps));
@@ -419,14 +586,11 @@ int main(int argc, char **argv)
 				load = 100.0 * (1.0 - (c1.idle - cpu0.idle) / (c1.total - cpu0.total));
 			cpu0 = c1;
 			double gpuTemp = ReadNum("/sys/class/kgsl/kgsl-3d0/temp") / 10.0;
-			double socTemp = 0;
-			for (const std::string &z : socZones)
-				socTemp = std::max(socTemp, ReadNum(z, 0) / 10.0);
 			L.push_back(Fmt("GPU %.0f%% %.0fMHZ %.0fC", busy,
 					ReadNum("/sys/class/kgsl/kgsl-3d0/devfreq/cur_freq", 0) / 1e6, gpuTemp));
 			L.push_back(Fmt("CPU %.0f%% %.1f/%.1fGHZ %.0fC", load,
 					ReadNum("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq", 0) / 1e6,
-					ReadNum("/sys/devices/system/cpu/cpu4/cpufreq/scaling_cur_freq", 0) / 1e6, socTemp));
+					ReadNum("/sys/devices/system/cpu/cpu4/cpufreq/scaling_cur_freq", 0) / 1e6, HottestOf(socZones)));
 		}
 		if (level >= 4) {
 			double total = 0, avail = 0;
@@ -451,19 +615,25 @@ int main(int argc, char **argv)
 			text += s + "\n";
 		if (text != lastText) {
 			lastText = text;
+			L.resize(std::min<size_t>(L.size(), kMostLines));
 			const int H = (int)L.size() * kCellH + 2 * kPad;
 			Render(L, W, H, px);
-			WriteTga(tmp, dst, px, W, H);
-			VROverlay()->SetOverlayFromFile(ov, dst);
-			if (L.size() != shownLines) { // the overlay's centre: its top left corner stays at (ox, oy)
+			if (!win.overlay.empty()) {
+				for (size_t i = 0; i < px.size(); i += 4) // the colours times their alpha: white on see-through black
+					for (int k = 0; k < 3; k++)
+						px[i + k] = px[i + k] * px[i + 3] / 255;
+				onWindow.Put(px.data(), W * 4, W, H, 10, 10, win.change);
+				continue;
+			}
+			Show(gfx, surf, ov, px.data(), W * 4, W, H, (VkDeviceSize)W * (kMostLines * kCellH + 2 * kPad) * 4);
+			if (L.size() != shownLines) {
 				shownLines = L.size();
-				HmdMatrix34_t m = {{{1, 0, 0, ox + width / 2}, {0, 1, 0, oy - width * H / W / 2}, {0, 0, 1, -dist}}};
-				VROverlay()->SetOverlayTransformTrackedDeviceRelative(ov, k_unTrackedDeviceIndex_Hmd, &m);
+				Place(ov, 0, width, width * H / W, ox, oy, dist);
 			}
 		}
-		if (!shown) {
+		if (win.overlay.empty() && (!shown || hidden)) {
 			VROverlay()->ShowOverlay(ov);
-			shown = true;
+			shown = true, hidden = false;
 		}
 		if (debug)
 			fprintf(stderr, "perfhud: level %d\n%s", level, text.c_str());

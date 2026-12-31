@@ -34,7 +34,7 @@ static void
 direct_release_unused(struct mdp_direct *D)
 {
 	for (uint32_t i = 0; i < D->count; i++) {
-		if (!D->held[i] || (int)i == D->latest || (int)i == D->pend ||
+		if (!D->held[i] || (int)i == D->latest || (int)i == D->pend || (int)i == D->keep ||
 		    (int)i + 1 == __atomic_load_n(&D->spect.hold, __ATOMIC_ACQUIRE)) { // (the spectator's picture reads it)
 			continue;
 		}
@@ -256,6 +256,8 @@ direct_reset(struct mdp_target *t)
 	D->count = 0;
 	D->latest = -1;
 	D->pend = -1;
+	D->keep = -1;
+	D->hold = (struct q1_frame_hold){0};
 	D->fresh = false;
 	D->o_valid = false;
 }
@@ -496,6 +498,7 @@ direct_thread_func(void *ptr)
 			D->held[m.index] = true;
 			D->stats.received++;
 			__atomic_store_n(&mdp_refresh.want, m.hz, __ATOMIC_RELAXED);
+			const int64_t first_ns = D->prev_vsync > 0 ? D->prev_vsync + mdp_period_ns() + (int64_t)(D->knobs.display_delay_ms * 1e6) : 0;
 			if (D->fresh && D->latest >= 0) {
 				// not on the panels yet: shown at the next tick, before this one (see pend)
 				if (D->pend >= 0 && D->last_tick_ns > 0) {
@@ -503,6 +506,11 @@ direct_thread_func(void *ptr)
 				}
 				D->pend = D->latest;
 				D->pend_frame = D->latest_frame;
+			} else if (D->latest >= 0 && first_ns > 0 && m.pose_valid != 0 && D->keep < 0 &&
+			           q1_hold_early(&D->hold, first_ns, m.time_ns, mdp_period_ns())) {
+				// it will wait at the next tick, which shows the one before once more
+				D->keep = D->latest;
+				D->keep_frame = D->latest_frame;
 			}
 			if (D->last_tick_ns > 0) {
 				int64_t ph = os_monotonic_get_ns() - D->last_tick_ns;
@@ -513,6 +521,7 @@ direct_thread_func(void *ptr)
 			D->latest = (int)m.index;
 			D->latest_frame.frame = m.frame;
 			D->latest_frame.time_ns = m.time_ns;
+			D->latest_frame.first_ns = first_ns;
 			D->latest_frame.pose_valid = m.pose_valid != 0;
 			memcpy(D->latest_frame.q, m.pose, sizeof(m.pose));
 			uint32_t hs = m.hud & 0xff;
@@ -546,6 +555,7 @@ direct_init(struct mdp_target *t, void *nw)
 	D->listen_fd = -1;
 	D->latest = -1;
 	D->pend = -1;
+	D->keep = -1;
 	D->latest_frame.stream.buf = -1;
 	D->pend_frame.stream.buf = -1;
 	D->picture.fence = D->pic_wait.fence = D->pic_fence = D->ctrls.fence = -1;

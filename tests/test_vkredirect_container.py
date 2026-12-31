@@ -105,9 +105,32 @@ def fake_sarek_install(tmp_path):
         script.replace("STEAM=/home/steamos/.local/share/Steam", f"STEAM={steam}")
         .replace("SAREK=/usr/local/share/quest1/dxvk-sarek", f"SAREK={sarek}")
         .replace("chown -R steamos:steamos", "true")
-        .replace("cp /usr/local/bin/q1-proton", f"cp {shim}")
+        .replace("chown steamos:steamos", "true")
     )
     return tool_script, steam, proton
+
+
+def test_the_tool_starts_a_game_through_q1_proton(tmp_path):
+    """Named in the tool's manifest only when it is there: a build without it has Proton's own script."""
+    import subprocess
+
+    sh = sh_or_skip()
+    tool_script, steam, proton = fake_sarek_install(tmp_path)
+    games = tmp_path / "games"
+    text = tool_script.read_text()
+    assert text.count("GAMES=/usr/local/share/quest1/games\n") == 1
+    tool_script.write_text(text.replace("GAMES=/usr/local/share/quest1/games", f"GAMES={games}"))
+    valves = '"commandline" "/proton %verb%"\n'
+    (proton / "toolmanifest.vdf").write_text(valves)
+    tool = steam / "compatibilitytools.d/quest1-sarek"
+    subprocess.run([sh, str(tool_script)], check=True)
+    assert (tool / "toolmanifest.vdf").read_text() == valves and not (tool / "q1-proton").exists()
+    games.mkdir()
+    (games / "q1-proton").write_text("ours\n")
+    subprocess.run([sh, str(tool_script)], check=True)
+    assert (tool / "toolmanifest.vdf").read_text() == '"commandline" "/q1-proton %verb%"\n'
+    assert (tool / "q1-proton").read_text() == "ours\n" and (tool / "q1-proton").stat().st_mode & 0o111 == 0o111
+    assert (proton / "toolmanifest.vdf").read_text() == valves
 
 
 def test_sarek_tool_links_proton_and_keeps_sarek_dlls(tmp_path):
@@ -175,6 +198,55 @@ def test_sarek_tool_that_fails_is_not_listed_says_so_and_is_made_again(tmp_path,
     assert "Proton with DXVK-Sarek" in vdf.read_text()
 
 
+def test_the_tool_is_listed_before_steam_has_proton_and_filled_once_it_does(tmp_path):
+    """Steam reads its tools as it starts and gets Proton with the first Windows game: that game ran without our settings (2026-12-29)."""
+    import json
+    import shutil
+    import subprocess
+
+    sh = sh_or_skip()
+    tool_script, steam, proton = fake_sarek_install(tmp_path)
+    games = tmp_path / "games"
+    games.mkdir()
+    (games / "q1-proton").write_text("ours\n")
+    tool_script.write_text(tool_script.read_text().replace("GAMES=/usr/local/share/quest1/games", f"GAMES={games}"))
+    (proton / "toolmanifest.vdf").write_text('"commandline" "/proton %verb%"\n')
+    aside = tmp_path / "aside"
+    shutil.move(proton, aside)
+    (steam / "steamapps/common/Proton 9.0/files/lib/wine/dxvk").mkdir(parents=True)  # (one for x86 is none for us)
+    (steam / "steamapps/common/Proton 9.0/proton").write_text("")
+    (steam / "steamapps/common/Proton 9.0/proton").chmod(0o755)
+    tool, new = steam / "compatibilitytools.d/quest1-sarek", steam / ".quest1-sarek.new"
+    dll = tool / "files/lib/wine/dxvk/aarch64-windows/dxgi.dll"
+
+    def run(*args):
+        r = subprocess.run([sh, str(tool_script), *args], check=True, capture_output=True, text=True)
+        assert not new.exists() and not (steam / ".quest1-sarek.new.old").exists()
+        assert not [l for l in r.stderr.splitlines() if "findmnt" not in l], r.stderr  # (macOS has none)
+
+    run()
+    assert "Proton with DXVK-Sarek" in (tool / "compatibilitytool.vdf").read_text() and (tool / "q1-proton").exists() and not dll.exists()
+    manifest = json.loads("{" + re.sub(r'"\n  "', '",\n  "', (tool / "toolmanifest.vdf").read_text().replace('"manifest"', '"manifest":')).replace('" "', '": "') + "}")
+    assert manifest["manifest"]["commandline"] == "/q1-proton %verb%" and manifest["manifest"]["require_tool_appid"] == "4185400"
+    run("--if-new")
+    assert not dll.exists()
+    shutil.move(aside, proton)
+    acf = steam / "steamapps/appmanifest_4628740.acf"
+    acf.write_text('"AppState"\n{\n\t"StateFlags"\t\t"1026"\n}\n')  # (Steam still writes it)
+    run("--if-new")
+    assert not dll.exists()
+    acf.write_text('"AppState"\n{\n\t"StateFlags"\t\t"4"\n}\n')
+    run("--if-new")
+    assert dll.read_bytes() == b"sarek-dxgi.dll" and (tool / "made-from").read_text() == "1\n"
+    # once: Steam and a game may be reading it. Then again for a new version of Proton
+    (tool / "mark").write_text("")
+    run("--if-new")
+    assert (tool / "mark").exists()
+    (proton / "version").write_text("2\n")
+    run("--if-new")
+    assert not (tool / "mark").exists() and (tool / "made-from").read_text() == "2\n"
+
+
 def test_steam_starts_whatever_the_sarek_tool_does():
     """An ExecStartPre that fails, or outlasts the start limit, keeps the whole unit from starting."""
     import re
@@ -189,9 +261,5 @@ def test_steam_starts_whatever_the_sarek_tool_does():
 def test_proton_gets_steamvr_as_the_openxr_runtime():
     """Beat Saber (Windows OpenXR under Proton) failed with XR_ERROR_RUNTIME_UNAVAILABLE: the native Khronos loader in
     Steam's pressure-vessel container has no active runtime manifest unless XR_RUNTIME_JSON is set."""
-    m = re.search(r"cat > /usr/local/bin/q1-proton <<'EOF'\n(.*?)\nEOF\n", STEAM, re.S)
-    assert m, "q1-proton is installed by holo-steam-session.sh"
-    src = m.group(1)
+    src = (ROOT / "src/steamgames/q1-proton").read_text(encoding="utf-8")
     assert '"XR_RUNTIME_JSON": "/opt/steamvr/steamxr_linuxarm64.json"' in src
-    # the Sarek compatibility tool runs q1-proton instead of copying Proton's own script
-    assert 'cp /usr/local/bin/q1-proton "$TOOL/proton"' in STEAM

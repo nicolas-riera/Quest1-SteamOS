@@ -1,19 +1,19 @@
 //! A headset that runs SteamOS, over the USB cable (docs/pc-access.md): ssh with a key of the app's own, its files as a disk of the PC,
 //! a terminal, updates. Nothing of it runs on the headset while the app does not use it.
 use super::web::Channel;
-use super::{Fault, Res, Stop, Tell, other};
+use super::{Fault, Res, Stop, Tell, cable, other};
 use crate::lang::t;
 use crate::sys;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-const HOST: &str = "192.168.77.1";
 const PAIR: u16 = 8078;
+#[cfg(any(test, not(windows)))]
+const SMB: u16 = 445;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Link {
@@ -25,45 +25,11 @@ pub enum Link {
     On,
 }
 
-/// The headset answers there, and not something else with its address: a router, a virtual machine or a proxy of the PC's network. Its ssh was
-/// taken for SteamOS, so a headset still on Horizon OS was shown as installed, and nothing worked (a tester's log, 2026-12-27).
+/// The headset answers there: at the end of its cable, and not something else with its address, a router, a virtual machine or a proxy of the PC's
+/// network. The ssh of such a one was taken for SteamOS, so a headset still on Horizon OS was shown as installed, and nothing worked (a tester's
+/// log, 2026-12-27).
 pub fn open(port: u16) -> bool {
-    if cfg!(test) {
-        panic!("a test reaches for the headset of this PC");
-    }
-    let Ok(s) = TcpStream::connect_timeout(&format!("{HOST}:{port}").parse().unwrap(), Duration::from_millis(400)) else { return false };
-    let Ok(own) = s.local_addr() else { return false };
-    if !by_cable(own.ip()) {
-        static SAID: AtomicBool = AtomicBool::new(false);
-        if !SAID.swap(true, Ordering::Relaxed) {
-            crate::logs::line(&format!("{HOST} answers, but it is not the headset: something else on this PC's network has that address"));
-        }
-        return false;
-    }
-    true
-}
-
-/// Is `own`, this PC's end of a connection to HOST, on the headset's cable? The headset gives the PC one address and no other, in SteamOS as in
-/// the installer (device/native-setup.sh, initrd/init, installer/micro-init).
-fn by_cable(own: std::net::IpAddr) -> bool {
-    own == std::net::Ipv4Addr::new(192, 168, 77, 2)
-}
-
-/// Another network of this PC has the headset's addresses (issue #276): two networks then lead to HOST, and the system may send what is meant for
-/// the headset to the other one. True while the headset has none itself, before an installation, when there is time to say it.
-pub fn addresses_taken() -> bool {
-    if cfg!(test) {
-        return false; // (this PC's own networks are no test's)
-    }
-    // the address this PC would have on its way there, by its routes: nothing is sent
-    let own = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|s| s.connect((HOST, 9)).and_then(|_| s.local_addr()));
-    own.is_ok_and(|a| taken(a.ip()))
-}
-
-/// Is `own` on a network of the headset's addresses that is not a headset's cable (another one may be plugged in)? Without such a network the
-/// way there is the one to the internet.
-fn taken(own: std::net::IpAddr) -> bool {
-    !by_cable(own) && matches!(own, std::net::IpAddr::V4(v) if v.octets()[..3] == [192, 168, 77])
+    cable::connect(port, Duration::from_millis(400)).is_ok()
 }
 
 pub fn link() -> Link {
@@ -115,7 +81,11 @@ fn ssh(more: &[&str]) -> Command {
     ] {
         c.args(["-o", o]);
     }
-    c.args(more).arg(format!("root@{HOST}"));
+    let at = cable::way(22);
+    if at.port() != 22 {
+        c.args(["-p", &at.port().to_string()]);
+    }
+    c.args(more).arg(format!("root@{}", at.ip()));
     c
 }
 
@@ -134,7 +104,7 @@ pub fn pair() -> Res<Value> {
         }
     }
     let public = std::fs::read_to_string(key.with_extension("pub"))?;
-    let mut s = TcpStream::connect_timeout(&format!("{HOST}:{PAIR}").parse().unwrap(), Duration::from_secs(4))?;
+    let mut s = cable::connect(PAIR, Duration::from_secs(4))?;
     s.set_read_timeout(Some(Duration::from_secs(12)))?;
     s.write_all(format!("{}\n", public.trim()).as_bytes())?;
     let mut l = String::new();
@@ -319,6 +289,11 @@ fn read_state(s: &str) -> Res<State> {
 
 /// Its files as a disk of the PC, opened in the file explorer.
 pub fn open_files(who: &str) -> Res<()> {
+    // Windows opens a share at the address and the port it knows, by the way its routes give: a door (cable::way) is of no use to it
+    #[cfg(windows)]
+    if cable::beside() {
+        return Err(disk(t("lan-help")));
+    }
     let v: Value = serde_json::from_str(&run(who, "quest1-pc share open")?).map_err(other)?;
     let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
     let at = mount(&s("share"), &s("user"), &s("password"))?;
@@ -329,8 +304,9 @@ pub fn open_files(who: &str) -> Res<()> {
 
 /// The share's address. Never with its password: it shows in lists of processes, title bars and recent files.
 #[cfg(any(test, not(windows)))]
-fn share_url(user: Option<&str>, share: &str) -> String {
-    format!("smb://{}{HOST}/{}", user.map_or(String::new(), |u| format!("{u}@")), share.replace(' ', "%20"))
+fn share_url(at: std::net::SocketAddr, user: Option<&str>, share: &str) -> String {
+    let at = if at.port() == SMB { at.ip().to_string() } else { at.to_string() };
+    format!("smb://{}{at}/{}", user.map_or(String::new(), |u| format!("{u}@")), share.replace(' ', "%20"))
 }
 
 fn mounted() -> PathBuf {
@@ -359,6 +335,14 @@ pub fn watch_files() {
     });
 }
 
+/// A disk that goes through a door of this program (cable::way) ends with it: here until it is closed, or the headset is gone.
+#[cfg(target_os = "linux")]
+pub fn stay_for_files() {
+    while cable::beside() && mounted().exists() {
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
 /// The disk goes, and the headset's port is closed. Nothing is left there.
 pub fn close_files() {
     let Ok(at) = std::fs::read_to_string(mounted()) else { return };
@@ -372,7 +356,7 @@ pub fn close_files() {
 fn mount(share: &str, user: &str, password: &str) -> Res<String> {
     use windows_sys::Win32::NetworkManagement::WNet::{CONNECT_TEMPORARY, NETRESOURCEW, RESOURCETYPE_DISK, WNetAddConnection2W, WNetGetConnectionW};
     use windows_sys::Win32::Storage::FileSystem::GetLogicalDrives;
-    let remote = format!(r"\\{HOST}\{share}");
+    let remote = format!(r"\\{}\{share}", cable::HEADSET);
     // open already, by us or by the user's own hand: that one
     for c in 'D'..='Z' {
         let (mut name, mut n) = ([0u16; 260], 260u32);
@@ -418,7 +402,7 @@ fn unmount(at: &str, gone: bool) -> bool {
 
 #[cfg(target_os = "macos")]
 fn mount(share: &str, user: &str, password: &str) -> Res<String> {
-    let at = sys::mount_share(&share_url(None, share), user, password).map_err(disk)?;
+    let at = sys::mount_share(&share_url(cable::way(SMB), None, share), user, password).map_err(disk)?;
     let _ = std::fs::write(mounted(), &at);
     Ok(at)
 }
@@ -439,7 +423,7 @@ pub fn open_shell(who: &str) -> Res<()> {
 /// it that neither shows it in the list of processes nor opens KDE's wallet first (both tried, 2026-12-24).
 #[cfg(not(any(windows, target_os = "macos")))]
 fn mount(share: &str, user: &str, password: &str) -> Res<String> {
-    let url = share_url(Some(user), share);
+    let url = share_url(cable::way(SMB), Some(user), share);
     let missing = || Fault::Told("err-no-smb", vec![smb_package(&std::fs::read_to_string("/etc/os-release").unwrap_or_default()).into()]);
     let ready = |e: String| if no_smb(&e) { missing() } else { disk(e) };
     let mut at = None;
@@ -642,7 +626,7 @@ pub fn to_bootloader(who: &str) {
         // (the real headset's rescue shell would take it: it restarts to its bootloader)
         return super::fake::telnet(&command);
     }
-    if let Ok(mut s) = TcpStream::connect_timeout(&format!("{HOST}:23").parse().unwrap(), Duration::from_secs(3)) {
+    if let Ok(mut s) = cable::connect(23, Duration::from_secs(3)) {
         std::thread::sleep(Duration::from_millis(500)); // its greeting first: what comes before the shell is lost
         let _ = s.write_all(format!("{command}\n").as_bytes());
         std::thread::sleep(Duration::from_secs(2));
@@ -719,31 +703,11 @@ mod tests {
     }
 
     #[test]
-    fn something_else_with_the_headsets_address_is_not_the_headset() {
-        let by = |a: &str| by_cable(a.parse().unwrap());
-        assert!(by("192.168.77.2"));
-        // a virtual network whose host is this very PC, a router's, one behind the router, a proxy that takes every connection
-        for a in ["192.168.77.1", "192.168.77.100", "192.168.1.20", "198.18.0.1"] {
-            assert!(!by(a), "{a}");
-        }
-        // of these, the ones that say before an installation that the addresses are taken
-        let taken = |a: &str| taken(a.parse().unwrap());
-        assert!(taken("192.168.77.1") && taken("192.168.77.100"));
-        assert!(!taken("192.168.77.2") && !taken("192.168.1.20") && !taken("198.18.0.1") && !taken("::1"));
-        // what the headset gives, in each of the systems that give it
-        for (file, line) in [
-            (include_str!("../../../initrd/init"), "\nend 192.168.77.2\n"),
-            (include_str!("../../../installer/micro-init"), "\nend 192.168.77.2\n"),
-            (include_str!("../../../device/native-setup.sh"), "\nPoolOffset=2\nPoolSize=1\n"),
-        ] {
-            assert!(file.replace('\r', "").contains(line), "{line}");
-        }
-    }
-
-    #[test]
     fn a_shares_address() {
-        assert_eq!(share_url(Some("steamos"), "Oculus Quest"), "smb://steamos@192.168.77.1/Oculus%20Quest");
-        assert_eq!(share_url(None, "Oculus Quest"), "smb://192.168.77.1/Oculus%20Quest");
+        let (there, door) = ((cable::HEADSET, SMB).into(), "127.0.0.1:50123".parse().unwrap());
+        assert_eq!(share_url(there, Some("steamos"), "Oculus Quest"), "smb://steamos@192.168.77.1/Oculus%20Quest");
+        assert_eq!(share_url(there, None, "Oculus Quest"), "smb://192.168.77.1/Oculus%20Quest");
+        assert_eq!(share_url(door, Some("steamos"), "Oculus Quest"), "smb://steamos@127.0.0.1:50123/Oculus%20Quest");
     }
 
     #[test]

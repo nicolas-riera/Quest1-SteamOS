@@ -1,0 +1,70 @@
+What the changed mimalloc needs of its caller, and a word in the log when a game wrote into memory that it had freed (cmake/mimalloc.patch).
+
+diff --git a/src/runtime/core/guest_heap.cpp b/src/runtime/core/guest_heap.cpp
+--- a/src/runtime/core/guest_heap.cpp
++++ b/src/runtime/core/guest_heap.cpp
+@@ -10,6 +10,8 @@
+ #include <algorithm>
+ #include <array>
+ #include <atomic>
++#include <bit>
++#include <cerrno>
+ #include <cstring>
+ #include <mutex>
+ #include <unordered_map>
+@@ -46,17 +48,31 @@
+   mi_collect(true);
+   return allocate();
+ }
++// Encore: what a free block holds (cmake/mimalloc.patch) has its place in each
++constexpr std::uint64_t kLeast = 16;
++// A game wrote into memory that it had freed. On Android's own malloc nobody notices, and here it goes on too.
++void tell_of_written_blocks() {
++  mi_register_error([](int error, void*) {
++    if (error != EFAULT) return;
++    static std::atomic<std::uint32_t> found{0};
++    const auto count = found.fetch_add(1, std::memory_order_relaxed) + 1;
++    if (count <= 2 || std::has_single_bit(count)) log::warn("memory", "The game wrote into memory that it had freed: {} so far", count);
++  }, nullptr);
++}
+ }  // namespace
+ void* allocate64(std::uint64_t n, std::uint64_t alignment) {
++  n = std::max(n, kLeast);
+   if (auto* p = mi_malloc_aligned(n, alignment)) return p;
+   return retry_refused(n, "guest malloc", [&] { return mi_malloc_aligned(n, alignment); });
+ }
+ void* zero_allocate64(std::uint64_t count, std::uint64_t n, std::uint64_t alignment) {
++  if (count < kLeast && n < kLeast && count * n < kLeast) count = 1, n = kLeast;
+   if (auto* p = mi_calloc_aligned(count, n, alignment)) return p;
+   if (n && count > UINT64_MAX / n) return nullptr;
+   return retry_refused(count * n, "guest calloc", [&] { return mi_calloc_aligned(count, n, alignment); });
+ }
+ void* reallocate64(void* old, std::uint64_t n, std::uint64_t alignment) {
++  if (n) n = std::max(n, kLeast);
+   if (auto* p = mi_realloc_aligned(old, n, alignment); p || !n) return p;
+   return retry_refused(n, "guest realloc", [&] { return mi_realloc_aligned(old, n, alignment); });
+ }
+@@ -80,6 +96,7 @@
+ void select64() {
+   static std::once_flag once;
+   std::call_once(once, [] {
++    tell_of_written_blocks();
+     // Address space only: mimalloc commits and purges its own pages. First-fit
+     // arena search (arena.c) keeps live memory at the low end.
+     constexpr std::uint64_t window = 4ull << 30, size = 32ull << 30;
+@@ -140,6 +157,7 @@
+ mi_heap_t* current() {
+   auto& a = arena();
+   std::call_once(a.once, [&] {
++    tell_of_written_blocks();
+     // Real private reservation inside the placeholder arena, initially
+     // uncommitted. Mimalloc owns commit/decommit of its 4 KiB pages.
+     auto p = low32::allocate(arena_size, kProtNone, "[A32 mimalloc arena]", segment_alignment);
+@@ -255,6 +273,7 @@
+ void* allocate(std::uint64_t n, std::uint64_t alignment, bool zero) {
+   if (n >= arena_size || !alignment || (alignment & (alignment - 1)) || alignment > segment_alignment)
+     return nullptr;
++  n = std::max(n, kLeast);
+   mi_heap_t* h;
+   try {
+     h = current();

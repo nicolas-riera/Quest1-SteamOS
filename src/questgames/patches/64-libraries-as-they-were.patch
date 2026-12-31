@@ -1,0 +1,31 @@
+A game's libraries are read for their sum at a start only when something about their files changed (encore/known_answer.h).
+
+diff --git a/src/runtime/core/process.cpp b/src/runtime/core/process.cpp
+--- a/src/runtime/core/process.cpp
++++ b/src/runtime/core/process.cpp
+@@ -20,6 +20,7 @@
+ #include <nlohmann/json.hpp>
+ #include <miniz.h>
+ #include "encore/crc32.h"
++#include "encore/known_answer.h"
+ #include <algorithm>
+ #include <array>
+ #include <chrono>
+@@ -307,7 +308,16 @@
+       log::info("mods", "Using replacement library {}", basename);
+       continue;
+     }
+-    if (std::filesystem::is_regular_file(path) && std::filesystem::file_size(path) == stat.m_uncomp_size && file_crc(path) == stat.m_crc32) {
++    // Encore: read again only when something about the file changed since its sum was last right (encore/known_answer.h)
++    const auto sum_is_right = [&] {
++      const auto file = paths::utf8(path);
++      const encore::KnownAnswer known(config.native_lib_dir.parent_path() / (config.abi + "-" + std::string(basename) + ".known"), std::to_string(stat.m_crc32), {file});
++      if (known.answer()) return true;
++      if (file_crc(path) != stat.m_crc32) return false;
++      known.keep({0, {}}, file, file);
++      return true;
++    };
++    if (std::filesystem::is_regular_file(path) && std::filesystem::file_size(path) == stat.m_uncomp_size && sum_is_right()) {
+       note_wrong_slice(path);
+       continue;
+     }

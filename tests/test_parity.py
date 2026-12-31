@@ -139,3 +139,13 @@ def test_the_report_exits_as_it_says(capsys):
     lines = ["opt/a/b/c/d/%d: why" % i for i in range(20)]
     assert parity.folded(lines) == ["opt/a/b/c/d/ (20 files): why"]
     capsys.readouterr()
+
+
+def test_what_newer_installs_leave_out_of_the_frame_is_not_missing(root):
+    """A headset first installed before 2026-12-26 has them in its list of the Frame's files, and no longer on its disk (2026-12-30)."""
+    sys.path.insert(0, os.path.join(str(root), "installer"))
+    import parts
+    for p in ("etc/skel/Desktop/Return.desktop", "etc/xdg/plasma-workspace/env/set-return-icon.sh"):
+        assert p.startswith(parts.Context.KDE_SKIP)
+        assert parity.allowed(p)
+    assert not parity.allowed("etc/xdg/plasma-workspace/env/other.sh")

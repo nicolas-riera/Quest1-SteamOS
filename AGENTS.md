@@ -186,7 +186,7 @@ does and why, page by page). What a change there needs:
 - **Words**: every string is a key of `app/lang/en.json`, in all 35 files (`cargo test` compares them). No sentence that
   explains a title, no warning that talks down to the user. The logs are in English whatever the language.
 - **A feature of the headset** that comes, changes or goes: its tip (`tip-1`... in `app/lang`, shown during an installation) and the
-  website (`site/`, all languages; `site/assets/app` holds the gallery's pictures).
+  website (`site/`, all languages; `site/assets/app` holds the gallery's pictures), on the branch `docs/next-release` (section 7).
 - The engine (`app/src/engine`) knows no window: `gui.rs` and `cli.rs` both drive it. Its counterpart on the headset is
   `installer/agent.py` during an installation and `quest1-pc` / `quest1-update` over ssh afterwards ([docs/pc-access.md](docs/pc-access.md)).
 
@@ -341,10 +341,13 @@ measurement, and say what you checked and what you didn't.
   the issues current: something left open is a new issue, a fix closes its issue (`Fixes #N` in the commit body).
 - **A new feature adds its line to [docs/release-notes.md](docs/release-notes.md)**, in the words of somebody who uses the headset; a fix of something that they could
   meet adds one under "Fixes" there. The next release's text shows the lines that came since the last one, and nobody writes it by hand.
+- **The README and the website describe the latest release** (2026-12-30): what a new feature changes in `README.md` and `site/` (all languages) goes to
+  the maintainer's branch `docs/next-release`, which is merged when the release is made. In a pull request, say in the description what they should say.
 - **Issues** (`gh issue create`, templates in `.github/ISSUE_TEMPLATE/`): title `type: what` (`fix`, `feat`, `perf`,
   `test`, `chore`, `refactor`), then a body with `**Area:** ... · **Type:** ... · **Priority:** P1-P4` and the sections
   of its template (bug, feature or task), always with a "Done when" and the doc page with the measurements. Issues
   are public: the rules of section 3 apply. Keep each issue's status current as the work moves (Backlog, In progress, In review, Done).
+  Assign the issue to whoever works on it as the work starts (an agent: to the person it works for), so that nobody takes it up twice.
 - **Commits**: small and frequent. Subject line `area: what changed`, then a body that explains the cause, the fix
   and what was checked on the headset (see `git log`). Don't commit build outputs (`.gitignore` lists them).
 - **`main` is the maintainer's** (2026-12-20, as other contributors join): only the maintainer (`nicolas-riera`)

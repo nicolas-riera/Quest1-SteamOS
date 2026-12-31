@@ -10,8 +10,14 @@
 // the keyed picture (q1d_stream_half's `room`). The eyes hold the panels, the controllers and the laser, as without a room view. The draw is the
 // same, with the same uniforms, through a twin of its pipeline: no depth, another render pass, the viewport halved.
 //
+// Over a game that runs on the headset itself the room is drawn as SteamVR does, and the game under it is left out instead (qs_room_over). Tried there on
+// 2026-12-29 and slower: the room in this picture, in the place of the game's. Gorilla Tag had 54 pictures a second for 67, as Monado's warp took 27 % of the GPU for 16:
+// a picture beside the frame costs it more than the room's draw at half the size saves.
+//
 // Not when the stream has no key, when something was drawn before it, or while its buffers are not there: drawn as SteamVR does then.
 // "fullroom" in /tmp/quest1-layer turns it off.
+
+_Static_assert(QD_MAX_IMAGES <= sizeof(qs_room_over), "a place for each image");
 
 static struct
 {
@@ -144,6 +150,7 @@ static void qrv_reserved(int idx)
 	pthread_mutex_lock(&qrv.lock);
 	qrv.drawn[idx] = 0;
 	pthread_mutex_unlock(&qrv.lock);
+	atomic_store(&qs_room_over[idx], 0);
 }
 
 //! A new connection to Monado: the buffers go to it again.
@@ -181,11 +188,31 @@ static VkRenderPass qrv_pass(struct device *d, VkDevice device)
 	return r;
 }
 
+//! Before an indexed draw in an eye's passes, no stream: notes the room view over a game of the headset's own (qs_room_over).
+static void qrv_over(VkCommandBuffer cb)
+{
+	if (!qs_pictured() || qs_streaming() || qrv_is_off)
+		return;
+	pthread_mutex_lock(&qs_cbst_lock);
+	const typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
+	const bool run = e && e->in_run && e->redirect && e->compose && e->own && !e->hud_open && e->idx >= 0 && e->idx < QD_MAX_IMAGES && e->eye >= 0 && e->eye <= 1;
+	const VkPipeline pipe = run ? (VkPipeline)e->pipe : VK_NULL_HANDLE;
+	const int idx = run ? e->idx : -1, eye = run ? e->eye : 0;
+	pthread_mutex_unlock(&qs_cbst_lock);
+	const char *name = pipe && !qs_covered(idx, 1u << eye) ? qd_pipeline_name(pipe) : NULL;
+	if (name && strncmp(name, "tracked_camera_reprojection", 27) == 0)
+		atomic_fetch_or(&qs_room_over[idx], (uint8_t)(1u << eye));
+}
+
 //! Before an indexed draw in an eye's passes: true when it was the room view, and went into its own picture.
 static bool qrv_draw(VkCommandBuffer cb, uint32_t n, uint32_t ic, uint32_t fi, int32_t vo, uint32_t fin, PFN_vkCmdDrawIndexed next)
 {
-	if (!qs_scene_w || !qcp_stream_keyed())
+	if (!qs_scene_w)
 		return false;
+	if (!qcp_stream_keyed()) {
+		qrv_over(cb);
+		return false;
+	}
 	pthread_mutex_lock(&qs_cbst_lock);
 	const typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
 	const bool run = e && e->in_run && e->redirect && e->compose && !e->own && e->part && !e->hud_open && !e->nother && !e->pg_none && e->have_vp &&

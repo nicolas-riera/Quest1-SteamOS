@@ -1,9 +1,7 @@
 #!/bin/sh
 # Passthrough pieces on the headset (docs/passthrough.md). Run as root: sh holo-passthrough.sh install
-#  - persistent camtap drop-in (LD_PRELOAD libq1camtap into android-trackingservice: camera ring /dev/shm/quest1-cameras)
-#  - q1-camoverlay.service: head-locked camera view overlay, started with SteamVR (binary /usr/local/bin/q1-camoverlay,
-#    built by src/camtap/build_overlay.sh; libq1camtap.so from src/camtap/build.sh in /data/local/tmp)
-#  - /usr/local/bin/q1-passthrough on|off|toggle
+#  - persistent camtap drop-in (LD_PRELOAD libq1camtap into android-trackingservice: camera ring /dev/shm/quest1-cameras;
+#    libq1camtap.so from src/camtap/build.sh in /data/local/tmp)
 #  - SteamVR's own camera view (the dashboard's Room View and eye button, the room setup's passthrough): driver_quest1 in
 #    "props" mode (/etc/quest1-camera) and q1-ptprovider.service, the frame provider (binary /usr/local/bin/q1-ptprovider,
 #    built by src/camtap/build_probe.sh)
@@ -20,33 +18,6 @@ ExecStart=
 ExecStart=/bin/sh -c 'P=; for L in /data/local/tmp/libq1camtap.so /data/local/tmp/libq1jedi.so; do [ -s \$\$L ] && P=\$\$P:\$\$L; done; if [ -n "\$\$P" ]; then set -- LD_PRELOAD=\$\${P#:}; fi; exec /usr/bin/env "\$\$@" /system/bin/trackingservice' sh
 SyslogIdentifier=trackingservice
 EOT
-cat > /etc/systemd/system/q1-camoverlay.service <<EOT
-[Unit]
-Description=Passthrough: head-locked camera view overlay (shown while /tmp/quest1-passthrough exists)
-After=quest1-steamvr.service quest1-vrsession.service
-BindsTo=quest1-steamvr.service
-
-[Service]
-User=steamos
-Environment=XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/steamos
-ExecStart=/usr/local/bin/q1-camoverlay
-Restart=always
-RestartSec=5
-Nice=5
-EOT
-cat > /usr/local/bin/q1-passthrough <<'EOT'
-#!/bin/sh
-# q1-passthrough [on|off|toggle]: show/hide the head-locked camera view
-f=/tmp/quest1-passthrough
-systemctl is-active -q q1-camoverlay || systemctl start q1-camoverlay
-case "$1" in
-on) runuser -u steamos -- touch $f ;;
-off) rm -f $f ;;
-*) if [ -e $f ]; then rm -f $f; else runuser -u steamos -- touch $f; fi ;;
-esac
-[ -e $f ] && echo on || echo off
-EOT
-chmod 755 /usr/local/bin/q1-passthrough
 echo props > /etc/quest1-camera
 cat > /etc/systemd/system/q1-ptprovider.service <<EOT
 [Unit]
@@ -61,9 +32,10 @@ Environment=XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/steamos
 Environment=LD_PRELOAD=/opt/hybris/lib/libbionictls.so
 Environment=LD_LIBRARY_PATH=/usr/local/lib/quest1-vk-steam:/opt/hybris/lib QUEST1_STEAMVR_COMPAT=1
 ExecStart=/usr/local/bin/q1-ptprovider
+# its pictures before a game's realtime threads (ptprovider.cpp, BeforeTheGame)
+LimitRTPRIO=2
 Restart=always
 RestartSec=5
 EOT
 systemctl daemon-reload
-systemctl add-wants quest1-steamvr.service q1-camoverlay.service
 systemctl add-wants quest1-steamvr.service q1-ptprovider.service

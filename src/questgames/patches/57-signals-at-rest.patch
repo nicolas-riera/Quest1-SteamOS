@@ -1,0 +1,112 @@
+A signal to a thread that is outside the game's code is served all the same (core/at_rest.h).
+
+diff --git a/src/runtime/core/thread.h b/src/runtime/core/thread.h
+--- a/src/runtime/core/thread.h
++++ b/src/runtime/core/thread.h
+@@ -10,6 +10,7 @@
+ #include <mutex>
+ #include <span>
+ 
++#include "core/at_rest.h"
+ #include "core/guest.h"
+ #include "core/shutdown_trace.h"
+ #include "core/mutex_watch.h"
+@@ -143,6 +144,16 @@
+   // snapshots pair its guest stack with its host stack.
+   std::atomic<std::uint32_t> host_tid{0};
+   void request_shutdown_sample();
++  // Its guest side between two calls into the game (core/at_rest.h). serve_at_rest: runs its pending signals on a borrower if nobody is inside.
++  encore::AtRest at_rest;
++  void serve_at_rest();
++  bool signal_waits() const { return (pending_signals.load() & ~signal_mask_snapshot.load()) != 0; }
++  struct Inside {
++    explicit Inside(GuestThread& t) : place(t.at_rest), thread(t) {}
++    ~Inside() { if (place.last()) thread.serve_at_rest(); }
++    encore::AtRest::Place place;
++    GuestThread& thread;
++  };
+ 
+   explicit GuestThread(std::int32_t tid);
+   ~GuestThread();
+diff --git a/src/runtime/core/thread.cpp b/src/runtime/core/thread.cpp
+--- a/src/runtime/core/thread.cpp
++++ b/src/runtime/core/thread.cpp
+@@ -135,6 +135,7 @@
+   RegistryLock lock(registry_mutex); resources.emplace(this, Resources{});
+ }
+ GuestThread::~GuestThread() {
++  at_rest.close();
+   hot_spots::detach(*this);
+   process_image::thread_detached(*this);
+   if (current_thread == this && cpu_) {
+@@ -228,6 +229,7 @@
+   }
+ }
+ void GuestThread::detach_from_current_host_thread() {
++  at_rest.close();
+   if (wait_unwind_counts && cpu_ && cpu_->isa() == GuestIsa::a32)
+     log::info("wait-unwind", "tid={} total_occurrences={} total_instructions={}", tid_, wait_unwind_occurrences, wait_unwind_instructions);
+   guest_heap::DetachedThreadHeap retired_heap;
+@@ -257,6 +259,23 @@
+   // Allocator collection can be slow. Both registry and CPU locks are released
+   // before destroying the heap; completion still follows the full cleanup.
+ }
++void GuestThread::serve_at_rest() {
++  if (!signal_waits() || !at_rest.lend()) return;
++  static std::atomic<int> told{0};
++  if (told.fetch_add(1) < 3)
++    log::info("signals", "tid={} \"{}\" is at rest outside the game: another thread runs its handler, pending={:#x}", tid_,
++              encore::thread_name(host_tid.load()), pending_signals.load());
++  at_rest.borrow([this] {
++    platform::prepare_crash_stack();
++    auto* const own = std::exchange(current_thread, this);
++    ++call_depth_;  // what the handler calls is not an outermost call
++    try { signals::deliver_pending(*this); }
++    catch (const std::exception& e) { log::error("signals", "a handler at rest ended by an exception, tid={}: {}", tid_, e.what()); }
++    catch (...) { log::error("signals", "a handler at rest left its thread, tid={}", tid_); }
++    --call_depth_;
++    current_thread = own;
++  }, [this] { return signal_waits(); });
++}
+ GuestCallResult GuestThread::call(GuestAddr fn, const GuestCallArgs& args) {
+   return (this->*call_impl_)(fn, args);
+ }
+@@ -274,6 +293,7 @@
+   if (os_quit::requested()) throw ProcessExit(0);
+   if (current_thread != this || !cpu_) throw std::runtime_error("guest call on wrong host thread");
+   if (!fn) throw std::runtime_error("null guest call");
++  const Inside inside(*this);
+   CpuState32 saved(*cpu_);
+   ++call_depth_;
+   try {
+@@ -302,6 +322,7 @@
+   if (os_quit::requested()) throw ProcessExit(0);
+   if (current_thread != this || !cpu_) throw std::runtime_error("guest call on wrong host thread");
+   if (!fn) throw std::runtime_error("null guest call");
++  const Inside inside(*this);
+   CpuState saved(*cpu_);
+   ++call_depth_;
+   try {
+diff --git a/src/runtime/core/signals.cpp b/src/runtime/core/signals.cpp
+--- a/src/runtime/core/signals.cpp
++++ b/src/runtime/core/signals.cpp
+@@ -628,7 +628,10 @@
+       if (!(thread.pending_signals.load() & bit(info.signo))) states[&thread].infos[info.signo] = info;
+       thread.pending_signals.fetch_or(bit(info.signo));
+     }
+-    if (!(thread.signal_mask_snapshot.load() & bit(info.signo))) thread.interrupt();
++    if (!(thread.signal_mask_snapshot.load() & bit(info.signo))) {
++      thread.interrupt();
++      thread.serve_at_rest();
++    }
+   });
+   return result;
+ }
+@@ -643,6 +646,7 @@
+ }
+ void deliver_synchronous(GuestThread& thread, const Info& info) { deliver(thread, info, true); }
+ bool deliver_pending(GuestThread& thread) {
++  const GuestThread::Inside inside(thread);  // (an audio callback's thread looks between two of its calls)
+   bool ran = false;
+   last_restart = false;
+   if (process_stopped.load()) wait_stopped(thread);

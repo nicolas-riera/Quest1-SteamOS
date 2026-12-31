@@ -1,7 +1,8 @@
 # What each release brings
 
 One line for each thing that somebody can use since then, and under "Fixes" one for each fault that they could meet and that is gone, added with the change that brings it, in the
-words of somebody who uses the headset. A release's text shows the lines that the release before did not have
+words of somebody who uses the headset. The list above "Fixes" is what makes somebody want the release: the biggest first, what it gives them in bold, a measured number where there is one,
+and small things that belong together in one line. A release's text shows the lines that the release before did not have
 (`tools/ci/releases.py`), and its maintainer edits it on GitHub. Lines already released stay as they are: a changed one would be shown again.
 
 - **Steam and SteamVR on the headset**, with the Steam Frame's interface
@@ -18,20 +19,35 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - **Filters in Encore's library**: all the games, the installed ones or the others
 - **Encore shows that it is loading**, with something that turns, until the library, a game's page or a game is there
 - **A downloads page in Encore**: what is being downloaded, and what was installed or failed since Encore was opened
-- **Several downloads in Encore**: ask for the next game while one is downloading, they are installed one after the other
 - **Performance reports in Encore**: with your yes, how your games ran is sent without your name, and a game's page shows how it runs for others
 - **What each update brings**, in Steam's settings: ours for SteamOS, Valve's for Steam itself
 - **UwU+**, a language of the PC app
-- **Curse of Ra**, a language of the PC app, in hieroglyphs
 - **PlayStation VR2 Sense controllers**, paired over Bluetooth and tracked by the headset's cameras
 - **Dark passthrough**: a switch in the settings shows the room dark, with the lights of your controllers shining in it
 - **The PC app's own versions**, stable or test, chosen in its settings apart from the headset's
 - **The PC app says when it was updated**, and to which version
-- **Encore runs the oldest Quest games too**, those made in 32-bit, such as Oculus First Contact
-- **More room for games and menus**: what the headset does by itself to keep the picture still as you turn your head takes a quarter less of the graphics chip in a game
+- **Your Quest games run faster**: Beat Saber's hardest songs have about 58 pictures a second instead of 48, games start sooner, and the view stays steady at 80, 90 and 104 Hz
+- **Many more Quest games run**: the oldest ones, made in 32-bit, such as Oculus First Contact, and Pistol Whip, POKER VR, V-Speedway and VR Warmup. They start in the language that Steam is in, when they have it
+- **PC games on the headset itself, without a PC** (experimental): install a small Windows game from your Steam library and press Play, what it needs is set by itself. Few games were tried, and large ones do not fit
+- **OpenGL games on the graphics chip**: Geometry Dash went from 24 to 59 pictures a second. It is so for everything in Steam and in Desktop mode; if a game looks wrong, `QUEST1_FREEDRENO=0 %command%` in its launch options goes back
+- **About 400 MB more memory for your games**, out of the headset's 4 GB, and a game that is too large for them is closed and says why, where the headset froze and started again
+- **The Steam Frame's own performance overlay**: the levels of Steam's quick menu show the same numbers and graphs as on a Frame, over VR and on the window of a flat game
+- **Several downloads in Encore**: ask for the next game while one is downloading, they are installed one after the other
+- **More of the graphics chip for games**: what the headset does by itself to keep the picture still as you turn your head takes a quarter less of it
+- **Curse of Ra**, a language of the PC app, in hieroglyphs
+- **For Unity games on the headset**: `QUEST1_SNDSIM=1 %command%` in a game's launch options lets its Steam Audio simulation rest, which took nearly a whole core; Budget Cuts' lobby went from 22 to 24-26 pictures a second
 
 ## Fixes
 
+- Encore: older games made with Unity, such as POKER VR, no longer stay black as they start
+- Encore: games that open many files load faster: Pistol Whip is at its menu after 80 seconds instead of 110
+- Encore: a game no longer stands still for half a second or more right after its first picture (found by kd00r)
+- Encore: every game starts a few seconds sooner: Beat Saber shows its first picture after about 20 seconds instead of 25
+- A PC game that sets up its graphics more than once no longer crashes as it starts (Beat Saber with "Proton with DXVK-Sarek")
+- The black edge at the corners of the view no longer trembles as the head turns, and a game that is late no longer has the side of the view go black at once
+- What a quick turn of the head uncovers at the edge of the view is no longer half as bright as the rest, in games, in a stream and in SteamVR
+- No more thin dark lines on Steam's page in the dashboard that came, went and slid along as the head turned, and no faint bright ones on SteamVR's settings
+- Recentring the view with the dashboard open no longer fills the whole view with blue for half a second
 - The play area's walls no longer stay almost invisible while the headset knows where it is
 - Pulling the USB cable during a stream no longer freezes and restarts the headset
 - A Windows Mixed Reality controller that was put down for a while is followed again when it is picked up, instead of standing still with only its buttons working
@@ -56,13 +72,14 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - PC app: on Windows, it no longer asks for the headset's driver again and again when it is there
 - PC app: a headset that restarts into another system than expected is found again
 - PC app: something else on your network that has the headset's address is no longer taken for a headset with SteamOS
+- PC app: an installation that was interrupted, after which the headset had started Meta's system, begins again instead of stopping at "Fitting it to the Oculus Quest" at every try
 - PC app: a headset on an old Horizon OS is offered its update first, as SteamOS had no tracking on it
 - Less memory is lost at each restart of SteamVR: Steam kept pictures of windows that were gone, about 40 MB each time, now less than half of that
 - Encore: a slow game moves more evenly, its pictures are no longer passed over or held for too long
 - A game that was closed no longer stays in the menu as if it was still running
 - The performance overlay shows how long the GPU really works on each picture: in a Quest game it said nearly nothing
 - No more small black dots in the sky while the PC's picture comes in, as a stream begins
-- PC app: before an installation it says when another network of your PC has the headset's addresses, and what to do
+- PC app: the headset is reached even when another network of your PC has the same addresses; where that cannot work, it says so before anything is erased
 - The headset no longer freezes and starts again while a game takes more memory than there is: the game is ended, and Encore says why
 - Encore: a game started within seconds after another one no longer runs with SteamVR's menu open over it, much slower than it should
 - The picture behind SteamVR's menu is darker again while the menu is open, over a stream and over a Quest game
@@ -87,7 +104,7 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - The headset no longer stands still for good, until it is switched off, when a game leaves it without memory for a moment
 - The colours and the dark parts of the picture stay the same at 60, 72, 80, 90 and 104 Hz (Samsung screens)
 - Steam shows what an update brings again when a newer version came out since it was found
-- A PC game started on the headset has more memory for itself: Steam's and SteamVR's menus stand still while it runs, and go on at a press of the menu's button
+- A game on the headset, a Quest game or a PC game, has more memory and more of the processor for itself: Steam's and SteamVR's menus stand still while it runs, and go on at a press of the menu's button
 - Encore: heavy games run faster, Beat Saber's hardest songs have about 58 pictures a second instead of 48: SteamVR gave them only every second frame as soon as the headset was busy
 - Encore: VR Warmup runs, and with it games made with Godot 3, which ended as they started
 - The headset no longer stands still when a Quest game keeps its processors busy without enough memory, and such a game is ended sooner
@@ -99,5 +116,32 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - The dashboard no longer stays over every game, with nothing that closes it, when Steam came back without its page in VR: Steam is then started again
 - Encore: a game started right after its installation starts, instead of stopping at once now and then
 - Encore: what a game unpacks as it loads is unpacked faster
+- Encore: after an update of the headset, games started from Steam's library have what the update brought too, without opening Encore first
+- Encore: a game that writes into memory it no longer owns goes on, as on Horizon OS, instead of ending now and then (Oculus First Contact)
 - An update no longer says that the network's own file, `/etc/resolv.conf`, is one of yours that it kept
 - More memory for everything: Steam's and SteamVR's menus, and a program of ours that keeps watch, held some that they never used
+- SteamVR no longer ends now and then, back at its start, as a game starts while another application closes
+- During a game, Steam's notifications (a low battery's too), the sign that somebody watches, floating windows, the volume's bar and the distance between the lenses show again, and SteamVR's "Next up" no longer stays over a game that has started
+- Encore: large broken blocks in the picture for a moment after a game has stood still are rarer; Gorilla Tag still shows some
+- No more small black dots in the sky as SteamVR's home gives way to a game
+- Encore: a large game started right after another one, such as Gorilla Tag, is no longer ended for lack of memory as it loads
+- Encore: the view no longer trembles in games while the screens run at 80, 90 or 104 Hz, above all as they load
+- The room view over a game follows the head better, and the game under it keeps its speed; the play area's walls show over it
+- Encore: the sound of games such as Gorilla Tag no longer crackles
+- Encore: Phantom: Covert Ops starts faster
+- Encore: games are in the language that Steam is in, when they have it, instead of English
+- Encore: texts of some games, such as Phantom: Covert Ops' while it loads, are no longer too far to the side in the right eye
+- The performance overlay no longer fills the headset's memory while it is shown, near 2 GB in an hour
+- When memory is full and no application is left to end, SteamVR starts again by itself, where the headset stayed frozen until it was turned off
+- Programs made for newer chips no longer read, very rarely, half of an old value and half of a new one
+- Encore: games draw their picture for where the head is going to be, no longer for where it was: less of a black edge on the side one turns to, and what is near follows the head's movements better
+- PC app: an installation no longer stops at "holo.tar.zst: timed out" on a network whose IPv6 does not work
+- SteamVR no longer ends now and then as Steam restarts, after an update of Steam for example
+- The performance overlay lies on the window of a flat game and tells of that game, and shows elsewhere in VR only when "Show Perf Overlay in VR" is on
+- A PC game that runs on the headset no longer has a second, black window beside its own
+- PC games made with XNA, such as Terraria, show their picture on the headset itself, where they stopped before their window came
+- PC app: it starts on a Windows where no other program brought Visual C++'s runtime ("VCRUNTIME140.dll was not found")
+- Games with thousands of files in one folder, such as Terraria, stay at "Preallocating" for much less long before their download begins
+- Encore: games built with older tools, ports of old PC games and some games played with others no longer end at a call of Android that was missing
+- A PC game that tracks hands no longer takes a hand that holds a controller for a free one each time a finger moves
+- With the hands, menus and windows scroll: pinch the thumb and the middle finger, then move up or down; let go while moving and the page goes on, any pinch stops it

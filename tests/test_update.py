@@ -3,6 +3,7 @@ updates that keep what the user did, interruptions at every point, a version tha
 
 The machinery is the real one (overlays, chroots, hard links, the boot selector run by sh); what comes from Valve's and
 Meta's servers is replaced by a few files. Needs Linux and root (mounts); CI runs it with sudo."""
+import contextlib
 import json
 import os
 import shutil
@@ -117,8 +118,12 @@ class World:
         os.makedirs(self.parts)
         base_system(str(tmp / "base"))
         self.user = {}
+        import parts
+        self.frame_image, parts.frame_image = parts.frame_image, lambda *a, **kw: contextlib.nullcontext((FrameImage, None))
 
     def close(self):
+        import parts
+        parts.frame_image = self.frame_image
         for _ in range(5):
             m = [l.split()[4] for l in open("/proc/self/mountinfo") if l.split()[4].startswith(self.tmp)]
             if not m:
@@ -136,7 +141,7 @@ class World:
         return head + k.ljust(4096, b"\0") + rd.ljust(4096, b"\0")
 
     def no_network(self, src):
-        """What the installer fetches and goes on without (parts.py, charger_font and sense_models): files of ours. From their real servers each of
+        """What the installer fetches and goes on without (parts.py, LATER): files of ours. From their real servers each of
         these tests downloaded 8.5 MB again and again, and a slow answer left them out of one of two installs that must be the same (2026-12-28)."""
         import hashlib
         import zipfile
@@ -150,6 +155,9 @@ class World:
             with open(f, "rb") as g:
                 data = g.read()
             src[key].update(url="file://" + f, mirrors=[], size=len(data), sha256=hashlib.sha256(data).hexdigest())
+        for f in src["frame_hud"]["files"]:
+            data = FrameImage.read_file("/" + f["from"])
+            f.update(size=len(data), sha256=hashlib.sha256(data).hexdigest())
 
     def release(self, v, recipe=None, scripts=None):
         """Version v of our sources and binaries; returns the arguments update.py takes."""
@@ -263,6 +271,14 @@ ls %s/N/var/lib/pacman/local | tr '\\n' ' '; echo
         for s in ("a", "b"):
             with open(os.path.join(self.parts, "boot_" + s), "wb") as f:
                 f.write(self.boot_image("v%s" % v).ljust(1 << 20, b"\0"))
+
+
+class FrameImage:
+    """The Steam Frame's system, for the files that the installer takes out of it one by one."""
+
+    @staticmethod
+    def read_file(path):
+        return path.encode()
 
 
 def fake_context(world, valve, fail=None):
@@ -526,8 +542,12 @@ def test_what_an_install_went_on_without_comes_later(world, monkeypatch):
             raise parts.Error("503")
         return real(urls, dest, *rest)
     monkeypatch.setattr(parts, "fetch_any", one_is_away)
+    hud = "usr/lib/quest1/mangoapp"
+    shutil.rmtree(r(hud))
     with pytest.raises(parts.Error, match="still missing: sense_models"):
         update.complete(a)
+    assert read(r(hud, "mangoapp")) == "/usr/bin/mangoapp" and read(r(hud, "lib/libfmt.so.12")) == "/usr/lib/libfmt.so.12.1.0"
+    assert os.stat(r(hud, "mangoapp")).st_mode & 0o777 == os.stat(r(hud, "lib/ld-linux-aarch64.so.1")).st_mode & 0o777 == 0o755
     assert read(r("usr/lib/quest1/charger.ttf")) == "a font" and not os.path.exists(r(models))
     monkeypatch.setattr(parts, "fetch_any", real)
     update.complete(a)
@@ -1102,6 +1122,39 @@ def test_a_half_made_install_that_android_started_on_begins_again(tmp_path, andr
         assert os.path.exists(str(d / "quest1/roots/1-a1a1a1a/etc/hostname")) == (not android)
         assert "security.selinux" not in os.listxattr(str(d))
         unmount(d)
+    finally:
+        subprocess.run(["umount", str(d)], stderr=subprocess.DEVNULL)
+        subprocess.run(["losetup", "-d", loop])
+
+
+@pytest.mark.parametrize("started", [None, "started", "seed", "legacy"])
+def test_a_whole_install_that_android_started_on_is_installed_again(tmp_path, started):
+    """Its boot image was never written: with that image alone it would start, and no update of it would pass "ours"
+    (errno 95). One that has run is the user's: it stays "steamos", so that nothing offers to erase it."""
+    import update
+    from sysroot import Sysroot
+    img, d = str(tmp_path / "userdata.img"), tmp_path / "top"
+    d.mkdir()
+    with open(img, "wb") as f:
+        f.truncate(64 << 20)
+    loop = subprocess.run(["losetup", "-f", "--show", img], capture_output=True, text=True, check=True).stdout.strip()
+    try:
+        update.format_device(loop)
+        subprocess.run(["mount", loop, str(d)], check=True)
+        sr = Sysroot(str(d))
+        write(sr.path("1-a1a1a1a") + "/usr/lib/systemd/systemd", "")
+        sr.complete("1-a1a1a1a")
+        sr.set("default", "1-a1a1a1a")
+        if started == "started":
+            sr.set("started", "a")
+        elif started:  # (from before that mark: it has run too)
+            write(str(d) + {"seed": "/var/lib/systemd/random-seed", "legacy": "/usr/lib/systemd/systemd"}[started], "")
+        unmount(d)
+        assert update.look(loop)[0] == "steamos"
+        subprocess.run(["mount", loop, str(d)], check=True)
+        os.setxattr(str(d), "security.selinux", b"u:object_r:system_data_file:s0\0")
+        unmount(d)
+        assert update.look(loop)[0] == ("steamos" if started else "partial")
     finally:
         subprocess.run(["umount", str(d)], stderr=subprocess.DEVNULL)
         subprocess.run(["losetup", "-d", loop])

@@ -1,0 +1,12 @@
+{
+	"file_format_version": "1.0.0",
+	"api_layer": {
+		"name": "XR_APILAYER_QUEST1_head_ahead",
+		"library_path": "/usr/local/lib/libquest1_xr_ahead.so",
+		"api_version": "1.0",
+		"implementation_version": "1",
+		"description": "The head as it will be when a game's picture is seen (quest1_head_ahead.h)",
+		"enable_environment": "QUEST1_HEAD_AHEAD",
+		"disable_environment": "QUEST1_HEAD_AHEAD_OFF"
+	}
+}

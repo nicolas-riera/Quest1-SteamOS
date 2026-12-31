@@ -27,6 +27,7 @@
 #include <linux/futex.h>
 #include <sys/syscall.h>
 #include <fcntl.h>
+#include <sched.h>
 #include <signal.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -509,6 +510,17 @@ static void WriteYuv(Img &im, Luma luma, Red red)
 		}
 }
 
+//! The threads that a picture waits for go before a game's. Its main and render threads are realtime at the lowest priority (src/questgames, patch 21):
+//! this program needs 9 % of a CPU and waited for one 16 to 19 % of the time beside Gorilla Tag, up to 120 ms for one picture. At their side of the
+//! priorities, by turns in one run: 22 ms of our own work at the worst before, 2 to 4 now (2026-12-29). The unit allows it (LimitRTPRIO, holo-passthrough.sh).
+static void BeforeTheGame()
+{
+	sched_param p = {};
+	p.sched_priority = 2;
+	if (sched_setscheduler(0, SCHED_FIFO | SCHED_RESET_ON_FORK, &p))
+		perror("ptprovider: no realtime priority");
+}
+
 int main()
 {
 	signal(SIGTERM, OnSig);
@@ -701,10 +713,12 @@ int main()
 		}
 	};
 	std::thread follow(FollowRoomView);
+	BeforeTheGame();
 	// A thread of its own: the frames' waits for the depth and the GPU, and that wait is what makes a picture late.
 	std::atomic<bool> enabled{false}, shows{false};
 	std::thread again([&] {
 		pthread_setname_np(pthread_self(), "q1 keep picture");
+		BeforeTheGame();
 		while (!g_quit) {
 			if (enabled && keep.Again(NowNs()))
 				lateness.again++;
@@ -737,6 +751,7 @@ int main()
 	};
 	std::thread publisher([&] {
 		pthread_setname_np(pthread_self(), "q1 publish");
+		BeforeTheGame();
 		std::unique_lock<std::mutex> l(flights);
 		for (;;) {
 			left.wait(l, [&] { return g_quit || !flying.empty(); });

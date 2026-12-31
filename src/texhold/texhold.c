@@ -19,6 +19,9 @@
 // dup() fails, and vrcompositor logs that it could not share a semaphore. HELD objects of 88 to 240 bytes are kept, the
 // oldest is freed as one more comes.
 //
+// 3. ReleaseTexture takes no lock, and two threads were in it at once (release_turn.h): the clients' threads leave theirs to the render thread,
+//    which does them before its own and at each picture it presents (quest1_texhold_turn, called by the Vulkan layer).
+//
 // They are recognised by the code around the call for the textures, by their class's RTTI name for the others
 // (shared_objects.h): another build of vrcompositor without them gets the plain operator delete.
 #define _GNU_SOURCE
@@ -26,7 +29,9 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/prctl.h>
 
+#include "release_turn.h"
 #include "shared_objects.h"
 
 #define HELD 16384 // 4 MB at most
@@ -34,6 +39,31 @@
 static _Atomic(void *) held[HELD];
 static atomic_uint next_held;
 static uintptr_t data_lo, data_hi, all_lo, all_hi; // the program's writable segment (its vtables), all of it; 0: not vrcompositor
+
+static struct release_turn turn = {.lock = PTHREAD_MUTEX_INITIALIZER};
+static atomic_int turn_state; // 0: the renderer not seen yet, 1: being taken, 2: taken
+
+static bool render_thread(void)
+{
+	char name[16] = "";
+	return prctl(PR_GET_NAME, name) == 0 && !strcmp(name, "RenderThread");
+}
+
+static void release_texture(void *renderer, void **texture)
+{
+	if (renderer == turn.renderer && !render_thread() && turn_wait(&turn, texture))
+		return;
+	if (renderer == turn.renderer && render_thread())
+		turn_come(&turn);
+	turn.release(renderer, texture);
+}
+
+//! On the render thread, between two pictures (src/vklayer-steamvr, vkQueuePresentKHR).
+__attribute__((visibility("default"))) void quest1_texhold_turn(void)
+{
+	if (atomic_load(&turn_state) == 2 && render_thread())
+		turn_come(&turn);
+}
 
 static int segments(struct dl_phdr_info *info, size_t size, void *arg)
 {
@@ -108,5 +138,19 @@ static enum kept kind_of(const void *p, size_t size, const void *ra)
 
 __attribute__((visibility("default"))) void _ZdlPvm(void *p, size_t size) // operator delete(void *, size_t)
 {
+#ifdef __aarch64__
+	if (size == TEXTURE_SIZE && p && data_lo && !atomic_load_explicit(&turn_state, memory_order_relaxed)) {
+		void *x28; // the caller's: this function has not touched it yet
+		__asm__ volatile("mov %0, x28" : "=r"(x28));
+		const uint32_t *ra = __builtin_return_address(0);
+		const char *own = texture_release(ra, p, size) ? release_start(ra, x28, data_lo, data_hi) : NULL;
+		int none = 0;
+		if (own && atomic_compare_exchange_strong(&turn_state, &none, 1)) {
+			turn_take(&turn, x28, (release_fn)(uintptr_t)own, release_texture, data_lo, data_hi);
+			atomic_store(&turn_state, 2);
+			fprintf(stderr, "quest1_texhold: the clients' textures wait for the render thread\n");
+		}
+	}
+#endif
 	delete_or_hold(p, p && data_lo ? kind_of(p, size, __builtin_return_address(0)) : KEPT_NO);
 }

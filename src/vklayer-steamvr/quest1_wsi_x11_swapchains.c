@@ -98,6 +98,7 @@ static void *present_thread(void *arg)
 {
 	struct swapchain *sc = arg;
 	struct dev *d = sc->d;
+	wsi_thread_alloc_init();
 	pthread_mutex_lock(&sc->m);
 	for (;;) {
 		while (sc->head == sc->tail && !sc->quit) {

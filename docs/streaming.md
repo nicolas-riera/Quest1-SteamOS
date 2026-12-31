@@ -2828,6 +2828,37 @@ The same test with it: 45 rounds, 0 crashes, the same process all along, and 55 
 in vrcompositor.txt: the uses too many, turned into errors. A first version that kept the textures only still crashed at the 8th
 round.
 
+### 2026-12-28: two threads in the renderer's release (issue #292)
+
+vrcompositor also died as a Quest game started while another one closed, twice in a day, at other places: a jump into the GPU driver
+with nothing at 0x410, then `malloc(): smallbin double linked list corrupted`. The second dump, read on the headset: `RenderThread` was in
+ReleaseTexture (`+0x2deaa0`, slot 31 of the renderer's vtable), which takes the texture out of the renderer's lists, and was moving the
+rest of a vector of 392-byte elements down, from element 170 of the 170 that were left: a move of 2^64 - 392 bytes. That function takes no
+lock. The stack of another thread, one of those that serve a client (`Connection - N`), still held the addresses of the same function, called at
+`+0x76f7c`: it had taken an element of the same vector out an instant before. A client that goes gives its textures back that way.
+So it is Valve's, and the first of the two dumps has the same circumstances; that it is the same fault is likely, not proven.
+
+**The remedy** (`src/texhold/release_turn.h`): the renderer gets a copy of its vtable with a release of ours in slot 31, as
+`q1engines_head.c` does for Meta's hand tracker; nothing of vrcompositor is changed. On another thread than `RenderThread` the texture is put in
+a queue, and `RenderThread` gives it back itself: before its own next one, or between two pictures (our layer's `vkQueuePresentKHR`). The
+renderer is recognised by the instructions around its `operator delete` and by that very function being in slot 31: another build of
+vrcompositor keeps its own release, as it is.
+
+`test_release_turn.c`: four clients and a render thread, 100,000 textures, each given back once and never two at a time.
+
+On the headset: the release is taken as SteamVR starts, and the threads `Connection - N` give 3 to 15 textures back as an application goes, most
+with no other reference: those now wait. 14 rounds of four of our overlays killed and started again, four Quest games one after the other, then
+ten changes of game with the next started 0.3 to 2.5 s after the end of the one before was asked for, six of them while it was still there: the
+same vrcompositor all along. The crash was not reproduced on purpose without it either, so what proves the cause is the dump.
+
+2026-12-30, version a6ef3144 with its kernel (`kgsl-addr-sleep.patch`), beside Steam, panels lit at their lowest, unworn: two runs of nine minutes, in each
+21 Quest games started one over another. The next one (Oculus First Contact every second time, else Phantom, Pistol Whip, Space Slurpies or Beat
+Saber) was asked for while the one before ran, whose end was asked for 0 to 3 s later. The least memory available was 143 and 139 MB as read once
+a second in the test, 47 MB in the log of `/proc/meminfo`. All 42 started; vrcompositor and vrserver were the same processes from the first to the last game of each run, and there was no
+crash dump. Two starts took 18 s to have their engine in place of 4 to 10, both of First Contact over Space Slurpies.
+That was Steam, not Encore: the test asked for them some 20 s into Space Slurpies' loading, when it takes the most (1230 MB available down to 47 in 15 s,
+1 GB written to the swap), and Steam handed on the start and the end of the other game some 10 s late. Asked, the engine ended in 0.4 s.
+
 ## 2026-12-22: SteamVR no longer ends when Steam does (vrserver)
 
 20 Steam restarts in a row with SteamVR running: at the last one vrserver died (signal 11), and vrcompositor, the dashboard and
@@ -2839,6 +2870,11 @@ right away.
 The remedy is `src/steamhold`, preloaded into vrserver by `steamvr-q1`: before a `dlclose` of `steamclient.so` it waits 100 ms,
 in the thread that asked, so that a call that was under way returns first. Valve's binaries are not changed, every other library
 is closed as before. `test_steamhold.c` plays the two threads with a library of its own: it crashes with glibc's `dlclose`.
+
+**The objects go before the library does** (2026-12-30). vrserver still died at 3 of 15 Steam restarts, as it handed SteamVR's statistics of a session that ends to
+Steam: a call through an object of Steam's (vrserver `+0x116bb8`) that `SteamAPI_Shutdown` had taken back on the other thread, which stood in the wait above. The dumps
+showed another place, a jump into some library: the handler of the signal was Steam's too, and gone. `SteamAPI_Shutdown` is now held for 300 ms before it does anything.
+Steam restarted 30 times in a row after that, on the headset: the same vrserver all along. The test has a thread that still uses the object as another one shuts Steam down.
 
 **The wait has to be in the caller.** A first version returned at once and closed 3 s later from a thread. vrserver looks for the
 new Steam every 0.5 s: it got the old library again, with its old state, instead of a fresh copy, and one of Steam's worker
@@ -3897,6 +3933,9 @@ Real starts of a stream over Wi-Fi, the headset on the table, the sky above the 
 | with the twin, one start | 18 at most in any of its 167 pictures; in the middle of the fade the stars are light on the PC's sky |
 
 Not seen worn yet.
+
+**The same beside a game on the headset** (worn, 2026-12-29: "many small black artefacts" as the home fades back to Pistol Whip after a pause of the game). Its picture lies under the frame's buffer as the PC's does, and the twin was
+only for a stream. It is drawn over any picture now (`qs_pictured`).
 
 The first try was the shader `motes`, by its name: it is never drawn, and nothing changed.
 

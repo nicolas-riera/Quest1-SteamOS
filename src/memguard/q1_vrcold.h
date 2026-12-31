@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// q1_vrcold.h: what SteamVR holds and does not touch is packed beside a PC game.
+// q1_vrcold.h: what SteamVR holds and does not touch is packed beside a game.
 //
 // vrcompositor has 167 MB of its own and touched 6 of them in 90 s beside a game, vrserver 3 of 28 (clear_refs, 2026-12-27). The rest is
 // what was left over from its start, the most of it empty: 146 MB took 11 MB in zram. The kernel never packed it, since the unit is

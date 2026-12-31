@@ -227,11 +227,13 @@ def mounted(a):
 
 
 @contextlib.contextmanager
-def lock(sr):
+def lock(sr, wait=False):
+    """wait: for who has no second try (confirm). complete() holds it while it puts its files in place, about when a new version's first minutes
+    are over: refused there, the version stayed on trial, and one that ran well went back to the one before after three starts."""
     os.makedirs(sr.p(Q), exist_ok=True)
     with open(sr.p(Q, "lock"), "w") as f:
         try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(f, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
         except OSError:
             raise Error("an update is already in progress")
         yield
@@ -411,8 +413,18 @@ def android_started(dev):
     its overlayfs cannot copy a labelled folder up, and "ours" stopped at its first mkdir with errno 95, at every Resume
     (2026-12-27, a user's headset)."""
     with looked_at(dev) as sr:
-        return sr is not None and any("security.selinux" in os.listxattr(p) for p in
-                                      [sr.top, sr.p(Q), *glob.glob(sr.p(Q, "roots", "*")), *glob.glob(sr.p(Q, "roots", "*", "etc"))])
+        return sr is not None and labelled(sr)
+
+
+def labelled(sr):
+    return any("security.selinux" in os.listxattr(p) for p in
+               [sr.top, sr.p(Q), *glob.glob(sr.p(Q, "roots", "*")), *glob.glob(sr.p(Q, "roots", "*", "etc"))])
+
+
+def never_ran(sr):
+    """No system of ours has started from here: what is on it is nobody's yet. "started" came on 2026-12-24, and an older
+    installation may hold a user's files without it: systemd leaves its random seed at each start of any of them."""
+    return not sr.get("started") and not sr.valid(LEGACY) and not os.path.exists(sr.p("var/lib/systemd/random-seed"))
 
 
 def format_device(dev, guarded=True, replace=False):
@@ -465,9 +477,15 @@ def half_made(dev):
 
 
 def look_with_layout(dev):
-    """Look at DEV once for both the /info system state and layout marker: (kind, more, layout)."""
+    """Look at DEV once for both the /info system state and layout marker: (kind, more, layout).
+    What userdata holds: "steamos", "partial" (an install that was interrupted), or None; and the versions.
+    A whole version that no system of ours has started, on a file system that Android labelled, is "partial" too: its boot
+    image was never written and Android started instead. With the boot image alone (what the app does for "steamos") it
+    would start, and every update of it would stop at errno 95 (android_started); "partial" has it installed again."""
     with looked_at(dev) as sr:
         cur = sr.current() if sr else None
+        if cur and never_ran(sr) and labelled(sr):
+            return "partial", {}
         if cur:
             return "steamos", {"version": cur, "commit": sr.info(cur).get("commit"), "release": sr.info(cur).get("release"),
                                "previous": previous(sr)}, "whole"
@@ -911,7 +929,7 @@ def confirm(a):
             f = sr.get("failed")
             if f and f[0] != me:
                 log("version %s was not kept: %s" % (f[0], " ".join(f[1:])))
-                with lock(sr):
+                with lock(sr, wait=True):
                     slot = bootimg.cmdline_slot()
                     # both slots start this version again; the one in use last. One that does not hold our image is left as it is:
                     # Meta's, with a system started from a PC (ready()), and an error here kept the failed version for good
@@ -949,7 +967,7 @@ def confirm(a):
 
 def keep(sr, me):
     """The version on trial becomes the one in use; both slots now hold its boot image."""
-    with lock(sr):
+    with lock(sr, wait=True):
         old, t = sr.current(), sr.get("try")
         if t[:1] != [me]:
             return

@@ -157,6 +157,10 @@ limit: each tunnel took four files, and one whose headset side had ended kept th
 open after 50 downloads, no tunnel came any more and nothing said why. Now a tunnel takes two, both are closed as the headset closes (12 files
 after 200 downloads), the app asks the system for 8192 as it starts, and what keeps a tunnel from coming is in its log (`app/src/engine/agent.rs`).
 
+A server's addresses are asked side by side, IPv6 and IPv4 in turn, 0.3 s apart, and the first that answers is taken (2026-12-30, #301). They were asked one by one,
+15 s each, and the headset gives a download up after 20 s without a byte: on a network whose IPv6 leads nowhere, `holo.tar.zst`, whose server has two IPv6 addresses
+before its IPv4 ones, timed out at every try, while GitHub, which has none, answered. With IPv6 turned off in their Windows, the reporter's installation went on.
+
 ## Beside Horizon OS (draft)
 
 The draft in `feat/dual-boot-selector` (issue #72) keeps Horizon OS's userdata intact and puts SteamOS in
@@ -369,6 +373,13 @@ headset is concluded from it, not seen. The virtual machine's kernel does not sh
 The installer image's `update.py` now formats a half made install that carries a label, and begins again: the downloads are lost, nothing
 else was there. The image is the chosen version's own, so an installation of 0.1.1 does not have this. "Factory Reset" in the bootloader's menu
 (power and volume down) and a new install get through there.
+
+**2026-12-29, the same with a whole install:** a second report of errno 95 (0.1.1) matches the above: its log shows the headset in Android
+before an interrupted install was gone on with. Reading the code showed one case left. When the install ended on the headset and its boot
+image was never written (the cable or the flashing failed), Android starts and labels it too, and the app, which saw "steamos", wrote the
+boot image alone: that system would start, and every update would stop at the same place. `update.py`'s `look` now says "partial" for a
+labelled file system whose version no system of ours has started (`quest1/started`), so it is installed again. One that has run stays
+"steamos": nothing offers to erase what the user did. Checked with a test on a loop device; not seen on a headset.
 
 ## The app
 

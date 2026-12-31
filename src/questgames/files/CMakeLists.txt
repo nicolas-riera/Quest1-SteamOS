@@ -76,8 +76,11 @@ foreach(off MI_BUILD_SHARED MI_BUILD_TESTS MI_BUILD_OBJECT MI_OVERRIDE)
   set(${off} OFF CACHE BOOL "" FORCE)
 endforeach()
 set(MI_NO_OPT_ARCH ON CACHE BOOL "" FORCE)
+# A game that writes into memory it has freed goes on (docs/quest-games.md). The patch's hash is in the archive's name: another one unpacks it anew
+file(SHA256 "${PROJECT_SOURCE_DIR}/cmake/mimalloc.patch" mimalloc_patch)
 from_github(mimalloc microsoft/mimalloc/archive/fbd8b99c2b828428947d70fdc046bb55609be93e.tar.gz
-  083ea3a867ce85d0f552b2333f3629c10f86e29edfdaa944c35e3e0051375b99)
+  083ea3a867ce85d0f552b2333f3629c10f86e29edfdaa944c35e3e0051375b99
+  DOWNLOAD_NAME "mimalloc-${mimalloc_patch}.tar.gz" PATCH_COMMAND patch -p1 -i "${PROJECT_SOURCE_DIR}/cmake/mimalloc.patch")
 set(UTF8PROC_INSTALL OFF CACHE BOOL "" FORCE)
 set(UTF8PROC_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
 from_github(utf8proc JuliaStrings/utf8proc/archive/a1b99daa2a3393884220264c927a48ba1251a9c6.tar.gz
@@ -164,6 +167,17 @@ add_custom_command(OUTPUT "${gen}/guest_a32.inc"
     -fno-unwind-tables -fomit-frame-pointer -c "${guest_a32_sort}" -o "${gen}/guest_a32_sort.o"
   COMMAND Python3::Interpreter "${tools}/a32_routines.py" "${gen}/guest_a32.inc" "${gen}/guest_a32.o" "${gen}/guest_a32_sort.o"
   DEPENDS "${guest_a32}" "${guest_a32_sort}" "${tools}/a32_routines.py" VERBATIM)
+# and a 64-bit game's
+set(guest_a64 "${PROJECT_SOURCE_DIR}/src/runtime/hle/libc/guest_a64.S")
+set(guest_a64_math "${PROJECT_SOURCE_DIR}/src/runtime/hle/libc/guest_a64_math.c")
+set(guest_a64_ld "${PROJECT_SOURCE_DIR}/src/runtime/hle/libc/guest_a64.ld")
+add_custom_command(OUTPUT "${gen}/guest_a64.inc"
+  COMMAND "${CMAKE_C_COMPILER}" --target=aarch64-none-linux-gnu -c "${guest_a64}" -o "${gen}/guest_a64.o"
+  COMMAND "${CMAKE_C_COMPILER}" --target=aarch64-none-linux-gnu -O2 -mcpu=cortex-a73 -mcmodel=tiny -ffixed-x18 -ffreestanding -fno-math-errno -ffp-contract=on
+    -fno-pic -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -nostdlib -static -fuse-ld=lld "-Wl,-T,${guest_a64_ld}" -Wl,--build-id=none
+    -Wl,-e,0 "${guest_a64_math}" -o "${gen}/guest_a64_math.elf"
+  COMMAND Python3::Interpreter "${tools}/a32_routines.py" "${gen}/guest_a64.inc" "${gen}/guest_a64.o" "--whole=${gen}/guest_a64_math.elf"
+  DEPENDS "${guest_a64}" "${guest_a64_math}" "${guest_a64_ld}" "${tools}/a32_routines.py" VERBATIM)
 set(shader_outputs)
 function(shader source name)  # source name [glslang arguments...]
   cmake_path(GET source PARENT_PATH dir)
@@ -214,7 +228,7 @@ file(GLOB_RECURSE sources CONFIGURE_DEPENDS RELATIVE "${PROJECT_SOURCE_DIR}" src
   src/common/*.cpp)
 # build.sh has deleted what cut.txt names; what follows is there but is another program, or not for this host
 list(FILTER sources EXCLUDE REGEX "^src/jit/|/platform/(win32|android)/|src/runtime/(layoutlib|hle/steam|java/framework)/")
-list(FILTER sources EXCLUDE REGEX "ovrplatform/probe\\.cpp|java/tool_main\\.cpp|tooling_agent\\.cpp|sha256_portable\\.cpp|low_memory_startup\\.cpp|guest_a32\\.S|guest_a32_sort\\.c")
+list(FILTER sources EXCLUDE REGEX "ovrplatform/probe\\.cpp|java/tool_main\\.cpp|tooling_agent\\.cpp|sha256_portable\\.cpp|low_memory_startup\\.cpp|guest_a32\\.S|guest_a64\\.S|guest_a32_sort\\.c|guest_a64_math\\.c")
 # what the engine and encore-cli share: Meta's store and account, the downloads, the answers to the game's platform calls
 set(shared ${sources})
 list(FILTER shared INCLUDE REGEX "^src/(common|runtime/hle/ovrplatform)/|platform/posix/ovrplatform_locale\\.cpp")
@@ -225,7 +239,7 @@ add_library(encore_shared STATIC ${shared})
 set_source_files_properties(src/common/stall_record.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 add_executable(encore-cli src/encore/cli.cpp)
 add_executable(encore-engine ${sources} ${shader_outputs} ${vk_outputs} "${gen}/gl_dispatch.cpp" "${gen}/egl_dispatch.inc"
-  "${gen}/egl_a32_adapters.inc" "${gen}/guest_a32.inc")
+  "${gen}/egl_a32_adapters.inc" "${gen}/guest_a32.inc" "${gen}/guest_a64.inc")
 find_package(OpenSSL REQUIRED)
 find_package(Threads REQUIRED)
 foreach(target encore_shared encore-cli encore-engine)

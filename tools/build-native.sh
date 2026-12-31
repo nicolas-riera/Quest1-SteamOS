@@ -12,6 +12,8 @@
 # Contents (paths in the image):
 #   /opt/hybris        libhybris (+ android-headers) and libbionictls.so (src/bionictls)
 #   /opt/monado        Monado @ MONADO_COMMIT + src/monado/quest1-monado.patch
+#   /opt/quest1-freedreno   Mesa's OpenGL for the Adreno, for Desktop mode (src/freedreno-mesa)
+#   /usr/local/share/quest1/dxvk-sarek, games   Direct3D (DXVK-Sarek + dxvk/quest1.patch) and what a PC game gets (src/steamgames)
 #   /opt/quest1-steamvr/quest1   driver_quest1 (src/steamvr-quest1) and its resources
 #   /usr/local/lib     libVkLayer_quest1_steamvr_compat.so (src/vklayer-steamvr),
 #                      libquest1_v4l2.so and libquest1_vlcfix.so (src/v4l2shim), libquest1_rpspectator.so, libquest1_gamescopeid.so,
@@ -27,7 +29,7 @@
 #   /usr/local/lib/quest1-vk, quest1-vk-steam   the Vulkan shim (vrcompositor; Steam's webhelper + vkredirect)
 #   /usr/local/lib/q1track/q1trackd, /data/local/tmp/{libq1camtap,libq1wmrhal,libq1jedi,libq1pmclient}.so   bionic tools (src/q1track, src/camtap, src/q1pmclient)
 #   /usr/local/lib/q1track/q1engines.so, q1hexagon.so                   the v72 hands (src/q1track)
-#   /usr/local/lib/q1splash/q1splash, /usr/local/bin/{ovrstub,q1black,xscreen,q1-camoverlay,q1screencast,
+#   /usr/local/lib/q1splash/q1splash, /usr/local/bin/{ovrstub,q1black,xscreen,q1screencast,
 #   q1-ptprovider,q1-perfhud,q1-pairing,vrdash,q1desktop,q1apps}, /usr/local/libexec/q1-pair-hal (src/q1pairing), /usr/local/libexec/q1wmrd (src/q1wmr)
 # To check against the development headset (built by hand there, recipe not recorded until now):
 #   the libhybris commit, Monado's CMake options, the vrcompositor shim (here the same build as Steam's).
@@ -39,6 +41,7 @@ HYBRIS=https://github.com/libhybris/libhybris;           HYBRIS_COMMIT=7079712a4
 AHEADERS=https://github.com/Halium/android-headers;     AHEADERS_COMMIT=217a38e92cc64a96b4d1ac7469f30827d84485d3 # halium-11.0
 MONADO=https://gitlab.freedesktop.org/monado/monado.git; MONADO_COMMIT=cfa6078b8d7f368fa5296f540a436d59833e496c
 OPENVR=https://github.com/ValveSoftware/openvr;          OPENVR_TAG=v2.15.6
+SAREK=https://github.com/pythonlover02/DXVK-Sarek;       SAREK_COMMIT=7c76eed915ee4b9f88039adf3afd7723a5c6eea8 # v1.15.0
 # exFAT and NTFS drives through FUSE (Linux 4.4 has neither driver): release tarballs, checked
 EXFAT_VER=1.4.0; EXFAT=https://github.com/relan/exfat/releases/download/v$EXFAT_VER/fuse-exfat-$EXFAT_VER.tar.gz
 EXFAT_SHA256=a1cfedc55e0e7a12c184605aa0f0bf44b24a3fb272449b20b2c8bbe6edb3001e
@@ -47,6 +50,9 @@ NTFS3G_SHA256=f20e36ee68074b845e3629e6bced4706ad053804cbaf062fbae60738f854170c
 # fastfetch, for the terminal (the owner, 2026-12-24): MIT, not in Holo's repositories; their arm64 build (glibc), 2.6 MB
 FASTFETCH_VER=2.73.1; FASTFETCH=https://github.com/fastfetch-cli/fastfetch/releases/download/$FASTFETCH_VER/fastfetch-linux-aarch64.tar.gz
 FASTFETCH_SHA256=3bec241616475d39bc98d1e039e6e01ebc5ed108a990f5daedd0f7f35159c9d6
+# Mesa Freedreno (FD540) over KGSL for host OpenGL / GLES (docs/freedreno-kgsl.md)
+MESA_VER=25.2.7; MESA=https://archive.mesa3d.org/mesa-$MESA_VER.tar.xz
+MESA_SHA256=b40232a642011820211aab5a9cdf754e106b0bce15044bc4496b0ac9615892ad
 
 step() { echo "@step {\"step\": \"$1\"}"; echo "== $1"; }
 # Five tries for each download: a fetch from github.com failed now and then on the CI runners (2026-12-18, twice for
@@ -123,10 +129,15 @@ cc -fPIC -shared -fvisibility=hidden -Wextra -Wno-missing-field-initializers -Wn
 	-o $D/usr/local/lib/libVkLayer_quest1_steamvr_compat.so vklayer-steamvr/quest1_compat.c -lpthread -lm -ldl -Wl,-z,defs
 # -z nodelete: Chromium unloads Vulkan after probing it and loads it again for ANGLE
 cc -fPIC -shared -fvisibility=hidden -Wl,-soname,libvulkan.so.1 -Wl,-z,nodelete \
-	-o $D/usr/local/lib/quest1-vk-steam/libvulkan.so.1 vklayer-steamvr/quest1_vkshim.c vklayer-steamvr/quest1_wsi_x11.c \
+	-o $D/usr/local/lib/quest1-vk-steam/libvulkan.so.1 vklayer-steamvr/quest1_vkshim.c vklayer-steamvr/quest1_vkshim_bc.c \
+	vklayer-steamvr/quest1_wsi_x11.c \
 	-ldl -lpthread -lxcb -lxcb-shm
 cp $D/usr/local/lib/quest1-vk-steam/libvulkan.so.1 $D/usr/local/lib/quest1-vk/libvulkan.so.1
 cc -fPIC -shared -o $D/usr/local/lib/quest1-vk-steam/libquest1_vkredirect.so vklayer-steamvr/quest1_vkredirect.c -ldl
+# FEX drops LD_PRELOAD and keeps LD_AUDIT. This library is that audit interface, and it
+# stays inert unless the executable is FEX.
+cc -std=gnu11 -O2 -Wall -fPIC -shared -o $D/usr/local/lib/libquest1_fextls.so fextls/quest1_fextls.c \
+	-ldl -lpthread
 # Hardware video on msm_vidc behind the mainline V4L2 API: Steam's Remote Play encoder (preloaded by steam-q1) and
 # the decoder for FFmpeg's v4l2m2m decoders (q1-hwdec)
 cc -fPIC -shared -fvisibility=hidden -Wextra -o $D/usr/local/lib/libquest1_v4l2.so v4l2shim/quest1_v4l2.c \
@@ -264,14 +275,13 @@ done < wmr-models.txt
 install -d $V/resources/rendermodels; python3 mkwmrmodel.py $S/wmr-models $V/resources/rendermodels
 g++ -std=c++17 -O2 -o $D/usr/local/bin/vrdash vrdash.cpp $OVR
 cd "$R/src/camtap"
-g++ -std=c++17 -O2 -o $D/usr/local/bin/q1-camoverlay camoverlay.cpp $OVR
 g++ -std=c++17 -O3 -fno-math-errno -fno-trapping-math -o $D/usr/local/bin/q1-ptprovider ptprovider.cpp $OVR -ldl
 # the dashboard's camera test, preloaded into vrwebhelper (device/holo-steamvr.sh)
 # (headers only: it takes the real VR_GetGenericInterface with dlsym(RTLD_NEXT), it must not link libopenvr_api)
 g++ -std=c++17 -O2 -fPIC -shared -o $D/usr/local/lib/libq1trackedcam.so q1_trackedcam_shim.cpp -I$S/openvr/headers -ldl
 # Steam's Performance Overlay Level as a head-locked overlay (device/holo-frame-perf.sh)
 cd "$R/src/q1perfhud"
-g++ -std=c++17 -O2 -Wall -o $D/usr/local/bin/q1-perfhud q1perfhud.cpp $OVR
+g++ -std=c++17 -O2 -Wall -o $D/usr/local/bin/q1-perfhud q1perfhud.cpp $OVR -ldl -lX11 -lXext
 # Steam's Add controllers page for the Touch controllers (device/holo-pairing.sh)
 cd "$R/src/q1pairing"
 g++ -std=c++17 -O2 -Wall -o $D/usr/local/bin/q1-pairing q1pairing.cpp $OVR
@@ -309,6 +319,8 @@ if [ -n "${ENCORE:-}" ]; then
 	cd "$R/src/encore"
 	g++ -std=c++17 -O2 -Wall -o $D/usr/local/lib/encore/encore-app main.cpp view.cpp picture.cpp \
 		$(pkg-config --cflags --libs pangocairo cairo-xlib x11 libwebp libturbojpeg)
+	# the head as it will be when a game's picture is seen: an OpenXR layer in the games' process (device/holo-encore.sh has its manifest)
+	g++ -std=c++17 -O2 -Wall -fPIC -shared -fvisibility=hidden -o $D/usr/local/lib/libquest1_xr_ahead.so "$R/src/xr-ahead/xr_ahead.cpp"
 fi
 
 step monado
@@ -319,6 +331,21 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_P
 	-DBUILD_TESTING=OFF -DBUILD_DOC=OFF >/dev/null
 ninja -C build -j$J >/dev/null
 DESTDIR=$D cmake --install build >/dev/null
+
+step freedreno
+curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors -o "$S/mesa-$MESA_VER.tar.xz" "$MESA"
+echo "$MESA_SHA256  $S/mesa-$MESA_VER.tar.xz" | sha256sum -c --quiet
+rm -rf "$S/mesa-$MESA_VER"; tar -xf "$S/mesa-$MESA_VER.tar.xz" -C "$S"
+cd "$S/mesa-$MESA_VER"
+patch -p1 < "$R/src/freedreno-mesa/quest1-mesa-kgsl.patch" >/dev/null
+meson setup build --prefix=/opt/quest1-freedreno -Dbuildtype=release \
+	-Dgallium-drivers=freedreno -Dfreedreno-kmds=kgsl -Dvulkan-drivers= \
+	-Dplatforms=x11,wayland -Dglx=dri -Degl=enabled -Dgles1=disabled -Dgles2=enabled \
+	-Dgbm=enabled -Dllvm=disabled -Dglvnd=enabled -Dvideo-codecs= \
+	-Dgallium-va=disabled -Dgallium-vdpau=disabled -Dintel-rt=disabled -Dandroid-libbacktrace=disabled >/dev/null
+ninja -C build -j$J >/dev/null
+DESTDIR=$D ninja -C build install >/dev/null
+ln -sf libdril_dri.so $D/opt/quest1-freedreno/lib/dri/swrast_dri.so
 
 step drives
 # USB drives in exFAT and NTFS (device/holo-desktop.sh links them as mount.exfat / mount.ntfs for udisks)
@@ -346,8 +373,19 @@ step locales
 Q1_LOCALE_ROOT=$D sh "$R/device/holo-locale.sh" install
 rm -f $D/etc/locale.gen; rmdir $D/etc 2>/dev/null || true
 
+step dxvk
+# Direct3D for the PC games that Steam starts, x86 libraries: 7 min on 6 CPUs
+fetch $SAREK $SAREK_COMMIT $S/dxvk-sarek
+C=$D/usr/local/share/quest1/games
+install -d $C
+JOBS=$J "$R/src/steamgames/dxvk/build.sh" $S/dxvk-sarek $D/usr/local/share/quest1/dxvk-sarek >/dev/null
+install -m755 "$R/src/steamgames/q1-proton" $C/
+cc -fPIC -shared -fvisibility=hidden -Wextra -o $C/libquest1_games.so "$R/src/steamgames/quest1_games.c" -ldl
+# Steam Audio's simulation thread, paused beside a game (device/holo-steam-session.sh, q1-proton)
+cc -std=gnu11 -O2 -Wall -Wextra -o $C/q1-sndsim "$R/src/steamgames/q1_sndsim.c"
+
 step package
-rm -rf $D/usr/local/include $D/usr/local/lib/pkgconfig $D/usr/local/lib/cmake $D/opt/monado/include
+rm -rf $D/usr/local/include $D/usr/local/lib/pkgconfig $D/usr/local/lib/cmake $D/opt/monado/include $D/opt/quest1-freedreno/include $D/opt/quest1-freedreno/lib/pkgconfig
 find $D -name '*.a' -delete; find $D -name '*.la' -delete
 # no debug info in the image (Monado alone: 475 MB with it). An "if", not "&&": with "&&" a batch whose last file is
 # not an ELF ends with status 1, find returns it and set -e stopped the build here without a message (2026-12-15, the
@@ -357,9 +395,9 @@ mkdir -p $D/usr/lib
 cat >$D/usr/lib/quest1-native.json <<EOF
 {"repo": "$(git -c safe.directory='*' -C "$R" rev-parse HEAD 2>/dev/null || echo unknown)",
  "libhybris": "$HYBRIS_COMMIT", "android-headers": "$AHEADERS_COMMIT", "monado": "$MONADO_COMMIT",
- "openvr": "$OPENVR_TAG",
+ "openvr": "$OPENVR_TAG", "dxvk-sarek": "$SAREK_COMMIT",
  "fuse-exfat": "$EXFAT_VER", "ntfs-3g": "$NTFS3G_VER",
- "fastfetch": "$FASTFETCH_VER"}
+ "fastfetch": "$FASTFETCH_VER", "mesa": "$MESA_VER"}
 EOF
 mkdir -p "$(dirname "$OUT")"
 tar -C $D --numeric-owner --owner=0 --group=0 -cf - . | zstd -19 -T0 -q -f -o "$OUT"

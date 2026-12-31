@@ -4,7 +4,7 @@ use crate::engine::backup::System;
 use crate::engine::meta::{self, Need, Versions};
 use crate::engine::saves::{self, Back, Sum};
 use crate::engine::work::{self, Course, Facts, Work};
-use crate::engine::{self, Event, Fault, Stop, Tell, backup, headset, scan, web};
+use crate::engine::{self, Event, Fault, Stop, Tell, backup, cable, headset, scan, web};
 use crate::lang::{self, bytes, en, t, tf};
 use crate::settings::{self, Known, Running, Settings, Updating};
 use crate::ui::{App, CheckLine, Choice, Device, Headset, Known as Row, Look, Main, Pad, Page, Part, Stop as StopKind, T, Theme};
@@ -819,7 +819,7 @@ impl State {
             // (asked again as long as it is old: someone may be updating it by hand)
             let meta = if peek || old { meta::versions(&d) } else { None };
             let rates = if peek { work::rates(&d) } else { &[] };
-            let taken = headset::addresses_taken();
+            let others = cable::others();
             let net = online.join().ok();
             post(move |s| {
                 s.free = free;
@@ -828,7 +828,7 @@ impl State {
                     return;
                 }
                 s.facts.battery = battery.or(s.facts.battery);
-                s.facts.taken = taken;
+                s.facts.others = others;
                 // (read before an update that ran meanwhile, it would bring the old versions back)
                 if meta.is_some() && s.job.is_none() && s.page != Page::Confirm {
                     s.facts.meta = meta;
@@ -3423,6 +3423,7 @@ pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
     a.set_channel(s.test_versions as i32);
     a.set_app_channel(crate::update::tests(&s) as i32);
     APP_CHANNEL.store(crate::update::tests(&s), Ordering::Relaxed);
+    a.set_app_by_winget(crate::update::winget().is_some());
     if crate::update::is_new(kept, &s.app_ran, crate::VERSION) {
         a.set_app_updated(tf("app-updated", &[crate::update::name()]).into());
         a.set_app_told(true);
@@ -3545,6 +3546,19 @@ static APP_CHANNEL: AtomicBool = AtomicBool::new(false);
 /// The app becomes the one of its channel, if it is not. `back`: to where it was, when it could not.
 fn update_app(settings: Settings, back: impl FnOnce(&mut State) + Send + 'static) {
     std::thread::spawn(move || {
+        if let Some(p) = crate::update::winget() {
+            if let Some(v) = crate::update::at_winget(&p) {
+                logs::line(&format!("app update: winget has {v} of {p}"));
+                post(move |s| {
+                    let ui = s.ui();
+                    let a = ui.global::<App>();
+                    a.set_app_updated(tf("app-update-winget", &[&v, &format!("winget upgrade {p}")]).into());
+                    a.set_app_told(true);
+                    a.set_app_current(false);
+                });
+            }
+            return;
+        }
         let Some(r) = crate::update::wanted(&settings) else { return };
         let tag = r.name();
         // GitHub may answer half a minute later: something may run on the headset by then, and the app would end under it

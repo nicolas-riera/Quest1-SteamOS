@@ -17,6 +17,8 @@ export LD_LIBRARY_PATH=/usr/local/lib/quest1-vk-steam:/opt/hybris/lib:/opt/steam
 export QUEST1_STEAMVR_COMPAT=1 QUEST1_VKSHIM_EMULATE=1
 # the system's own file leads to Monado (device/holo-monado.sh)
 export XR_RUNTIME_JSON=/opt/steamvr/steamxr_linuxarm64.json
+# the head as it will be when the game's picture is seen, not as it is in vrcompositor's frame of now (src/xr-ahead)
+export QUEST1_HEAD_AHEAD=1
 # what the game would have on Horizon OS, in MB: q1-memguard makes room in the interfaces nobody sees meanwhile
 W=$XDG_RUNTIME_DIR/encore-wants-mb
 echo 1500 > "$W"

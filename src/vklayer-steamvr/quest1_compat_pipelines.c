@@ -374,7 +374,7 @@ static VkResult create_graphics_pipelines(VkDevice device, VkPipelineCache cache
                                          const VkGraphicsPipelineCreateInfo *ci, const VkAllocationCallbacks *alloc,
                                          VkPipeline *out);
 
-#include "quest1_twin.h" // ... and the stars of SteamVR's home, with any stream (issue #271)
+#include "quest1_twin.h" // ... and the stars of SteamVR's home, over any picture (issue #271)
 
 #define QD_ROOM_PIPES 128
 static struct
@@ -383,7 +383,7 @@ static struct
 	enum q1_twin kind;
 } qd_room_pipes[QD_ROOM_PIPES];
 static _Atomic unsigned qd_room_count;
-static bool qs_streaming(void); // quest1_scanout.c
+static bool qs_pictured(void); // quest1_scanout.c
 
 static VkRenderPass qrv_pass(struct device *d, VkDevice device); // quest1_roomview.c
 
@@ -503,18 +503,18 @@ static VkPipeline qd_room_pipeline(VkPipeline p)
 {
 	if (!atomic_load(&qd_room_count))
 		return p;
-	const bool keyed = qcp_stream_keyed(), streaming = qs_streaming();
+	const bool keyed = qcp_stream_keyed(), pictured = qs_pictured();
 	static _Atomic int was = -1;
 	if (atomic_exchange(&was, keyed) != keyed)
 		LOG("room view: %s\n", keyed ? "the stream is keyed: the room view drawn without alpha, under it"
 		                             : "the stream is not keyed: the room view drawn as SteamVR does");
-	if (!keyed && !streaming)
+	if (!keyed && !pictured)
 		return p;
 	VkPipeline r = p;
 	pthread_mutex_lock(&g_lock);
 	for (unsigned i = 0; i < QD_ROOM_PIPES; i++)
 		if (qd_room_pipes[i].pipe == p) {
-			if (q1_twin_drawn(qd_room_pipes[i].kind, keyed, streaming))
+			if (q1_twin_drawn(qd_room_pipes[i].kind, keyed, pictured))
 				r = qd_room_pipes[i].under;
 			break;
 		}

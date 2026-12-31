@@ -58,6 +58,9 @@ holds one; `libquest1_smblinks.so`, preloaded into smbd, lets the links go with 
 `tools/q1pc.py` does all of it. The app must run as the user, not as administrator: a drive made by an elevated program is not in the
 user's Explorer.
 
+`192.168.77.1` below is the cable's: a PC with another network at these addresses needs more to get there
+([app.md](app.md#another-network-with-the-headsets-addresses-2026-12-30-issue-276)).
+
 **The first time** (or when ssh answers "Permission denied" or "Host key verification failed"; not ssh again before: after a few
 refused keys sshd turns the PC away for 20 s and more):
 

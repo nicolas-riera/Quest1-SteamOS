@@ -193,7 +193,7 @@ EOF
 mkdir -p /etc/systemd/system/system.slice.d
 printf '[Slice]\nMemoryLow=8G\n' >/etc/systemd/system/system.slice.d/quest1-memory.conf
 for u in quest1-steamvr:700M quest1-frame-dashboard:400M monado:150M android-trackingservice:150M \
-	android-sensors-hal:64M android-q1trackd:32M android-ovrstub:16M q1-ptprovider:64M q1-camoverlay:64M q1-perfhud:16M \
+	android-sensors-hal:64M android-q1trackd:32M android-ovrstub:16M q1-ptprovider:64M q1-perfhud:16M \
 	systemd-journald:16M; do
 	mkdir -p /etc/systemd/system/${u%%:*}.service.d
 	printf '[Service]\nMemoryLow=%s\n' "${u#*:}" >/etc/systemd/system/${u%%:*}.service.d/quest1-memory.conf
@@ -296,7 +296,8 @@ on)
 	for q in $B/sd[a-z]/queue/read_ahead_kb; do keep "$q" 16; done
 	grep -q "^$F " $P/swaps && exit 0
 	rm -f "$F" # (left by a headset that was switched off meanwhile)
-	mkdir -p "${F%/*}" && fallocate -l 1000M "$F" && chmod 600 "$F" && mkswap "$F" > /dev/null && swapon -p 200 "$F" || rm -f "$F"
+	# (500 MB stay free at least: the game writes its saves there)
+	mkdir -p "${F%/*}" && [ "$(df -Pk "${F%/*}" | awk 'NR == 2 { print $4 }')" -ge 1536000 ] && fallocate -l 1000M "$F" && chmod 600 "$F" && mkswap "$F" > /dev/null && swapon -p 200 "$F" || rm -f "$F"
 	;;
 off)
 	while read -r f v; do echo "$v" > "$f"; done < "$S"
@@ -308,6 +309,10 @@ off)
 esac
 EOF2
 chmod 755 /usr/local/sbin/quest1-gameswap
+# A headset that goes off or starts again in such a game leaves the file. Nothing took it away until the next game that needs one: 1 GB of the user's
+# storage, for good for who plays no other
+mkdir -p /etc/tmpfiles.d
+echo 'r! /var/swap/games' > /etc/tmpfiles.d/quest1-gameswap.conf
 
 [ -x /usr/local/sbin/q1-memguard ] && systemctl enable q1-memguard.service ||
 	echo "holo-perf: /usr/local/sbin/q1-memguard missing (tools/build-native.sh, or MGSRC=)" >&2

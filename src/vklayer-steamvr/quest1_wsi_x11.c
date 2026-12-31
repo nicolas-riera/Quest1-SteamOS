@@ -345,6 +345,19 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_QueueBindSparse(VkQueue q, uint32_t n
 }
 
 #include "quest1_wsi_x11_surfaces.c"
+
+// FEX exports its own malloc. A thread started from a Vulkan call can exit before that
+// allocator has set the thread up, and the exit destructor then faults. One allocation the
+// compiler cannot drop initializes the thread. Harmless when the process is not under FEX.
+static void wsi_thread_alloc_init(void)
+{
+	void *p = malloc(64);
+	if (p) {
+		*(volatile char *)p = 1;
+		free(p);
+	}
+}
+
 #include "quest1_wsi_x11_frames.c"
 #include "quest1_wsi_x11_swapchains.c"
 #include "quest1_wsi_x11_trace.c"

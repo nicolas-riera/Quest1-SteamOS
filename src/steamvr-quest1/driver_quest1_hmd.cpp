@@ -73,6 +73,7 @@ public:
 			Log("quest1: proximity component: %d (%s)\n", (int)ie, proximitySent ? "worn" : "not worn");
 		}
 		OpenHmdPose();
+		OpenAheadPage();
 		poseThreadRunning = true;
 		poseThread = std::thread([this] {
 			pthread_setname_np(pthread_self(), "quest1 poses");
@@ -123,6 +124,7 @@ public:
 		if (mm < 55.0f || mm > 75.0f || fabsf(mm / 1000.0f - xr.ipd) < 0.0003f)
 			return;
 		xr.ipd = mm / 1000.0f;
+		menuhold_wake_panel(); // (SteamVR's page shows the distance, and stands still beside a game: q1_menuhold.h)
 		VRProperties()->SetFloatProperty(VRProperties()->TrackedDeviceToPropertyContainer(id), Prop_UserIpdMeters_Float,
 		                                 xr.ipd);
 		Log("quest1: IPD slider: %.1f mm\n", mm);
@@ -184,12 +186,44 @@ public:
 		std::lock_guard<std::mutex> lock(poseMutex);
 		lastPose = p;
 		VRServerDriverHost()->TrackedDevicePoseUpdated(id, p, sizeof(p));
+		WriteAhead(p.poseIsValid);
 		if (hmdPose) {
 			timespec ts;
 			clock_gettime(CLOCK_MONOTONIC, &ts);
 			__atomic_store_n(&hmdPose->publish_ns, (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec, __ATOMIC_RELEASE);
 		}
 	}
+
+	//! How the head goes on from the pose just given, for the headset's own games (quest1_head_ahead.h)
+	void WriteAhead(bool valid)
+	{
+		if (!aheadPage)
+			return;
+		timespec ts;
+		clock_gettime(CLOCK_MONOTONIC, &ts);
+		const int64_t now = (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec;
+		const bool asked = now - __atomic_load_n(&aheadPage->reader_ns, __ATOMIC_RELAXED) < 1000000000ll;
+		if (!asked && !aheadPage->valid)
+			return;
+		const uint32_t seq = __atomic_load_n(&aheadPage->seq, __ATOMIC_RELAXED) & ~1u;
+		__atomic_store_n(&aheadPage->seq, seq | 1, __ATOMIC_RELAXED);
+		__atomic_thread_fence(__ATOMIC_RELEASE);
+		aheadPage->valid = asked && valid && xr.aheadValid;
+		aheadPage->when_ns = xr.lastWhenNs;
+		memcpy(aheadPage->vel, xr.aheadVel, sizeof(aheadPage->vel));
+		memcpy(aheadPage->ang, xr.aheadAng, sizeof(aheadPage->ang));
+		__atomic_store_n(&aheadPage->seq, seq + 2, __ATOMIC_RELEASE);
+	}
+	void OpenAheadPage()
+	{
+		const int fd = open(Q1_AHEAD_PATH, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+		void *m = fd >= 0 && ftruncate(fd, sizeof(q1_ahead_page)) == 0 ? mmap(nullptr, sizeof(q1_ahead_page), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)
+		                                                               : MAP_FAILED;
+		if (fd >= 0)
+			close(fd);
+		aheadPage = m == MAP_FAILED ? nullptr : (q1_ahead_page *)m;
+	}
+	q1_ahead_page *aheadPage = nullptr;
 
 	//! vrlink's pose (quest1_hmd_pose.h)
 	void OpenHmdPose()

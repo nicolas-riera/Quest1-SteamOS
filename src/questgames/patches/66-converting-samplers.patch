@@ -1,0 +1,15 @@
+A sampler is made through the layers below: hle/vulkan/bound_sets.cpp has to know which convert from YCbCr (#294).
+
+diff --git a/src/runtime/hle/vulkan/hardware_buffer.cpp b/src/runtime/hle/vulkan/hardware_buffer.cpp
+--- a/src/runtime/hle/vulkan/hardware_buffer.cpp
++++ b/src/runtime/hle/vulkan/hardware_buffer.cpp
+@@ -672,7 +672,8 @@ VkResult VKAPI_CALL create_sampler(VkDevice d, const VkSamplerCreateInfo* info,
+     unlink(&copy, VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_INFO);
+   // The device has samplerAnisotropy whenever the level is set (host_texture_features).
+   if (const auto physical = device_physical(d)) gfx::raise_anisotropy(copy, guest_anisotropy(physical));
+-  return device_fn<PFN_vkCreateSampler>(d, "vkCreateSampler")(d, &copy, alloc, out);
++  // Encore: bound_sets.cpp has to know the samplers that convert
++  return next_fn<PFN_vkCreateSampler, "vkCreateSampler">(d)(d, &copy, alloc, out);
+ }
+ VkResult VKAPI_CALL create_conversion(VkDevice d, const VkSamplerYcbcrConversionCreateInfo* info,
+                                       const VkAllocationCallbacks* alloc, VkSamplerYcbcrConversion* out) {

@@ -579,9 +579,13 @@ static bool qkd_picture(int64_t shown)
 	static const float still[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
 	for (uint32_t i = 0; i < l.n; i++) {
 		const struct qk_part *p = &l.p[i];
+		float ray[12];
+		const bool face = p->kind == QK_BEAM && have[p->hand] && q1k_seen(head, (const float[3]){0, 0, 0}, hand[p->hand], p->model, ray) && q1k_in_face(ray, eye);
+		if (face)
+			qk_face("the layer's picture", ray);
 		for (int e = 0; e < 2; e++) {
 			float u[48] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, rect[4];
-			drawn[i][e] = have[p->hand] && q1k_seen(head, eye[e], p->kind == QK_DOT ? still : hand[p->hand], p->model, u);
+			drawn[i][e] = !face && have[p->hand] && q1k_seen(head, eye[e], p->kind == QK_DOT ? still : hand[p->hand], p->model, u);
 			memcpy(u + 32, l.proj[e], 16 * sizeof(float));
 			drawn[i][e] = drawn[i][e] && q1k_clip(l.proj[e], u, clip[i][e]) && qbd_rect(u, p->lo, p->hi, rect);
 			if (drawn[i][e]) {

@@ -49,6 +49,7 @@ EMAIL_OK = re.compile(r"(noreply|no-reply)@|@users\.noreply\.github\.com|@exampl
 # a licence notice's author line (Copyright ..., @author ...): kept as upstream wrote it in vendored code
 NOTICE_LINE = re.compile(r"\bCopyright\b|@author\b", re.I)
 STEAMID = re.compile(r"\b7656119\d{10}\b")
+WEBHOOK = re.compile(r"/webhooks/\d{15,}/[\w-]{20,}")
 MAC = re.compile(r"\b[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}\b")
 MAC_OK = {"00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff"}
 HOME = re.compile(r"(/home/|/Users/|[A-Za-z]:[\\/]+Users[\\/]+)([A-Za-z0-9._-]+)")
@@ -87,6 +88,8 @@ def scan_added_lines(base, head):
                 report("error", path, lineno, "an e-mail address (personal data, AGENTS.md section 3): %s" % m.group(0))
         if STEAMID.search(text):
             report("error", path, lineno, "a Steam ID (personal data, AGENTS.md section 3)")
+        if WEBHOOK.search(text):
+            report("error", path, lineno, "a webhook's address, which is its password: a secret of the repository (tools/ci/discord.py)")
         for m in MAC.finditer(text):
             if m.group(0).lower() not in MAC_OK:
                 report("error", path, lineno, "a MAC or Bluetooth address (personal data, AGENTS.md section 3)")

@@ -90,6 +90,17 @@ def test_a_message_that_was_not_sent_is_not_waited_for():
     assert "q1_fail" not in patch  # the failures made on purpose stay out
 
 
+def test_a_buffer_of_the_gpu_waits_for_memory():
+    """A small buffer was refused when the atomic reserve was empty for an instant: Qualcomm's Vulkan driver writes to what it did not get, and SteamVR
+    is gone (2026-12-28, issue #292). Nothing of the GPU's own notes is allocated under its lock any more, and each kind of mapping tries again."""
+    build = open("%s/tools/build-boot.sh" % ROOT, encoding="utf-8").read()
+    assert build.index('apply "$P/kernel/sec-$s.patch"') < build.index('apply "$P/kernel/kgsl-addr-sleep.patch"')
+    patch = open("%s/kernel/kgsl-addr-sleep.patch" % ROOT, encoding="utf-8").read()
+    assert patch.count("\n+\tnew = kmem_cache_alloc(addr_entry_cache, GFP_KERNEL);") == 2 and patch.count("\n+\t\tkmem_cache_free(addr_entry_cache, new);") == 2
+    assert "\n-\t\tkmem_cache_alloc(addr_entry_cache, GFP_ATOMIC);" in patch
+    assert open("%s/kernel/kgsl-map-retry.patch" % ROOT, encoding="utf-8").read().count("\n+\t\tgoto retry;") == 2
+
+
 def test_no_memory_is_kept_for_protected_video():
     """156 MB that only new anonymous pages could use stood empty while the headset ran out of memory (2026-12-27, issue #211)."""
     build = open("%s/tools/build-boot.sh" % ROOT, encoding="utf-8").read()

@@ -12,6 +12,7 @@ import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -65,7 +66,7 @@ def shim(tmp_path_factory):
     out = str(tmp_path_factory.mktemp("vkshim"))
     r = subprocess.run([cc, "-std=gnu11", "-O2", "-w", "-fPIC", "-shared", "-fvisibility=hidden", "-Wl,-soname,libvulkan.so.1",
                         "-Wl,-z,nodelete", "-I" + HEADERS + "/include", "-I" + D + "/../monado/src/xrt/compositor/main",
-                        "-I" + D + "/../monado/src/xrt/compositor/main/msm", "-o", out + "/libvulkan.so.1", D + "/quest1_vkshim.c",
+                        "-I" + D + "/../monado/src/xrt/compositor/main/msm", "-o", out + "/libvulkan.so.1", D + "/quest1_vkshim.c", D + "/quest1_vkshim_bc.c",
                         D + "/quest1_wsi_x11.c", "-ldl", "-lpthread", "-lxcb", "-lxcb-shm"], capture_output=True, text=True, timeout=300)
     if r.returncode and re.search(r"xcb/\w+\.h|cannot find -lxcb", r.stderr):
         pytest.skip("no xcb headers")
@@ -146,3 +147,56 @@ def test_windows_that_show_nothing(shim, tmp_path, name):
         screen.wait(20)
     assert r.returncode == 0 and "FAIL" not in r.stdout, r.stdout + r.stderr
     assert r.stdout.count(", ok") == (7 if name == "steamwebhelper" else 5), r.stdout
+
+
+def test_bc_calls(tmp_path):
+    """The BC textures' part against a driver that only notes what reaches it (test_bc_calls.c)."""
+    cc = find_compiler("c")
+    if not sys.platform.startswith("linux") or not cc or not HEADERS:
+        pytest.skip("needs Linux, a C compiler and Q1_SDK_DIR")
+    exe = str(tmp_path / "bc_calls")
+    r = subprocess.run([cc, "-std=gnu11", "-O2", "-Wall", "-I" + HEADERS + "/include", "-o", exe, D + "/test_bc_calls.c", "-pthread"],
+                       capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stderr[-3000:]
+    r = subprocess.run([exe], capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0 and r.stdout.splitlines()[-1] == "ok", r.stdout + r.stderr
+
+
+def test_device_from_its_own_instance(shim, tmp_path):
+    """vkCreateDevice goes to the instance of the physical device, not to the latest one, destroyed or not."""
+    cc, out = shim
+    fake, exe = str(tmp_path / "fake.so"), str(tmp_path / "instances")
+    for args in (["-DFAKE_DRIVER", "-fPIC", "-shared", "-o", fake], ["-o", exe]):
+        r = subprocess.run([cc, "-std=gnu11", "-O2", "-Wall", "-I" + HEADERS + "/include", *args, D + "/test_instances.c",
+                            "-ldl"], capture_output=True, text=True, timeout=300)
+        assert r.returncode == 0, r.stderr[-3000:]
+    env = dict(os.environ, QUEST1_VKSHIM_NEXT=fake, QUEST1_VKSHIM_LAYER="none")
+    env.pop("QUEST1_VKSHIM_WSI", None)
+    r = subprocess.run([exe, out + "/libvulkan.so.1"], env=env, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0 and r.stdout.splitlines()[-1] == "ok", r.stdout + r.stderr
+
+
+def test_bc_texture_mapped_with_map_memory2(shim, tmp_path):
+    """Wine maps with vkMapMemory2: the BC part must see that mapping, or the texture goes to the GPU as it is."""
+    cc, out = shim
+    fake, exe = str(tmp_path / "fake.so"), str(tmp_path / "bc_map")
+    for args in (["-DFAKE_DRIVER", "-fPIC", "-shared", "-o", fake], ["-o", exe]):
+        r = subprocess.run([cc, "-std=gnu11", "-O2", "-Wall", "-I" + HEADERS + "/include", *args, D + "/test_bc_map.c", "-ldl"],
+                           capture_output=True, text=True, timeout=300)
+        assert r.returncode == 0, r.stderr[-3000:]
+    env = dict(os.environ, QUEST1_VKSHIM_NEXT=fake, QUEST1_VKSHIM_LAYER="none", QUEST1_VKSHIM_BC="1", QUEST1_VKSHIM_PLACED="1")
+    env.pop("QUEST1_VKSHIM_WSI", None)
+    r = subprocess.run([exe, out + "/libvulkan.so.1"], env=env, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0 and r.stdout.splitlines()[-1] == "ok", r.stdout + r.stderr
+
+
+def test_both_builds_take_the_same_sources():
+    """tools/build-native.sh makes the shim for a version, device/holo-steam-session.sh (VKSRC=) on the headset: the second left out
+    quest1_vkshim_bc.c until 2026-12-30, and its library had an undefined symbol."""
+    root = Path(ROOT)
+    made = []
+    for script in ("tools/build-native.sh", "device/holo-steam-session.sh"):
+        text = (root / script).read_text(encoding="utf-8").replace("\\\n", " ")
+        line = next(x for x in text.splitlines() if "libvulkan.so.1" in x and "quest1_vkshim.c" in x)
+        made.append(set(re.findall(r"(quest1_\w+\.c)\b", line)))
+    assert made[0] == made[1] and "quest1_vkshim_bc.c" in made[0]

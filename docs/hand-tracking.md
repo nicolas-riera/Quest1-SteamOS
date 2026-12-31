@@ -69,7 +69,7 @@ setting that does exist already gives the nearest thing, hands when the controll
 ## 5. SteamVR side (driver_quest1)
 
 * Each Touch device gets a skeleton component `/input/skeleton/left|right` (`/skeleton/hand/left|right`, base pose
-  `/pose/raw`, full tracking level, 31 bones). With controllers: a hand holding the controller, fingers curled from
+  `/pose/raw`, 31 bones; partial tracking level, and full on the free hand's own device, since 2026-12-30: last section). With controllers: a hand holding the controller, fingers curled from
   trigger, grip and thumb touches. With a tracked hand: Meta's joints retargeted onto Valve's 31-bone skeleton
   (`/opt/steamvr/resources/skeletons/vr_glove_*_skeleton.glb`, read at run time): the frame change is derived from the
   two bind poses (wrist, index/middle/pinky knuckles), so no hard-coded axes. Index/middle/ring metacarpals follow the
@@ -1413,3 +1413,93 @@ after 250 ms of disagreement: the laser stayed behind, then jumped. In the log t
 
 The driver now tells the layer of no drawable device while the pointer is a hand's (`q1_ctrl_drawable`, quest1_ctrl_pose.h): vrcompositor draws that laser,
 at its own rate, as before that night. Read from the code and the log, with a test of the rule (`test_ctrl_pose.c`); not seen worn yet.
+
+## 2026-12-30 A device for the free hand, another for the controller (#288)
+
+A held controller was, for a moment after each finger's move, a free hand to a game that tracks hands (docs/quest-games.md, "The thumbstick's
+click"). One device was both, and its skeleton was declared `VRSkeletalTracking_Full`.
+
+**Why the level decides.** Read in SteamVR's OpenXR runtime on the PC (`vrclient_x64.dll`, `version.txt` 1796954977) **[V]**: each `xrLocateHandJointsEXT`
+asks the skeletal tracking level of the hand. Full gives `XR_HAND_TRACKING_DATA_SOURCE_UNOBSTRUCTED_EXT`; Estimated, Partial and an unknown one give
+`CONTROLLER_EXT`. A tracker that did not ask for that source gets `isActive` false. That the headset's `vrclient.so` does the same, and that the
+level asked for is the hand's connected device's at that moment, is **[I]**. A game that names no source gets the hand in both cases, as with every
+SteamVR controller that has a skeleton.
+
+**What the driver API allows.**
+
+- Two skeletons of different levels on one device: no. `CreateSkeletonComponent` takes the level, and the name "must" be `/input/skeleton/left` or
+  `/input/skeleton/right` ([Valve's driver documentation](https://github.com/ValveSoftware/openvr/blob/master/docs/Driver_API_Documentation.md)), so a hand has one name.
+  The input profile and the bindings have no field for a level.
+- A level that changes: no. `UpdateSkeletonComponent` takes the motion range and the bones, and there is no property for it (`openvr_driver.h`).
+  [VRChat's guide for SteamVR drivers](https://creators.vrchat.com/platforms/pc/steamvr-drivers/) says too that it cannot be changed once the component is made, and asks for a separate
+  virtual controller for the hands, the devices taking turns through `poseIsValid` and `deviceIsConnected`.
+- What others do: [ALVR](https://github.com/alvr-org/ALVR/blob/master/alvr/server_openvr/cpp/alvr_server/alvr_server.cpp) declares its controllers Partial, and Estimated beside separate hand trackers, which are Full;
+  [OpenVR-CloudXR](https://github.com/mbucchia/OpenVR-CloudXR/blob/main/driver_cloudxr/HandDriver.cpp) has hand devices with vrlink's profile and type (`svl_hand_interaction_augmented`), Full, preferred by
+  `Prop_ControllerHandSelectionPriority_Int32`. Valve's documentation gives the Index controllers as the example of Partial.
+
+**Now** each hand has two devices (`hand_device.h`): `QUEST1-Touch-*`, Partial as our Sense, and `QUEST1-Hand-*`, Full, one connected at a time, as the WMR
+controllers already take a Touch's place. The one device had a reason: every game can be played without controllers. It holds: the free hand's device has
+the Touch's type, profile, bindings and model name, so a pinch is still the trigger, and no render model, by which Encore knows it. It is no hand
+tracker of vrlink's type for that same reason. It is given to SteamVR the first time the hands come, and stays the connected one while a hand is out of sight.
+The press that ends the hands' mode goes to the controller alone: on both devices it would open and close the dashboard.
+
+What it costs: a second device for each hand in SteamVR's list, off while the other is in use; and a game that keeps the device number it found at its start, as
+some made before SteamVR Input do, loses that hand when the player goes from one to the other, as between a Touch and a WMR controller.
+
+**No model, but not from the start.** The first driver gave the free hand's device no render model as it came. Worn, 2026-12-30: SteamVR's own `generic_controller` in both hands
+(vrcompositor's log loads it as the device comes). A model taken away later leaves nothing, as with the one device before. So the device comes with the Touch's model, its pose not valid, loses
+it after 0.4 s and is seen 0.2 s later, once in a SteamVR session (`ModelTakenAway`). With a made-up hand: `generic_controller` is no longer loaded.
+
+**Checked**: `test_hand_device.cpp` has the rule. Worn, 2026-12-30: from the controllers to the hands and back works. **Not run yet**, `tools/headset-dev/handsource.cpp`:
+
+| | Before | Must be |
+| --- | --- | --- |
+| `handsource held`, buttons pressed all along | FAIL | PASS, with frames counted as "controller" |
+| `handsource free`, controllers put down, hands seen | PASS | PASS |
+
+NOTHING SEEN says nothing either way. If "held" passes and "free" fails, SteamVR kept the level of the first device: the free hand is then to be tried with
+a higher hand priority. And by hand: the change both ways, the dashboard opened by the press that brings a controller back, the pinch, the fingers around a
+controller, Steam Link VR's hands, the Test Controller page.
+
+## 2026-12-30 Scrolling with the hands (#220)
+
+Worn, 2026-12-26: a pinch and drag scrolls neither the dashboard's pages nor windows. The gesture chosen by the maintainer is [UmeFrame](https://github.com/Minty245/UmeFrame)'s, hand
+tracking for the Steam Frame (MIT; read at 43296a2): **the thumb and the middle finger pinched, moved up or down, scroll; let go while moving and the page goes on by itself; any pinch
+stops it.** The index finger's pinch stays the click and the grab. The code is ours (`src/steamvr-quest1/hand_scroll.h`); from theirs come the gesture, the hand's
+speed that is a full stick (0.45 m/s at 1 m), the glide's 0.25 s, the laser that stays in place, and that the pinch that stops the page is no click.
+
+**How each menu scrolls** (read in the PC's SteamVR, `version.txt` 1796954977, and the PC's Steam client; the headset's arm64 ones are **[I]** the same):
+
+- vrcompositor reads two actions for the hand that has the laser, `/actions/scroll_smooth/in/Scroll` and `/actions/scroll_discrete/in/Scroll`, and sends the overlay
+  under the laser `VREvent_ScrollSmooth` or `VREvent_ScrollDiscrete`, as its flags ask **[V]**. A drag of the laser is a mouse drag, no more.
+- **Steam's page**: smooth. Steam's browser gives its page a wheel of `delta * viewport scale * 0.1 * page height`, cut to whole pixels at each event **[V]**.
+- **SteamVR's settings**: smooth, through its own web helper **[V]**. Some of its lists also follow a pressed mouse, so the index pinch and drag may already have moved them **[I]**.
+- **Desktop mode's windows and Encore**: discrete, as notches of a mouse's wheel (`q1overlay.h`) **[V]**.
+- All of it comes from the stick, by the bindings' mode "scroll" (`vrclient_x64.dll`): `deflection * 20 * time` for the smooth one, dead zone 0.01; for the discrete one the
+  deflection past 0.1, times 20, is added up at each picture and a notch goes out past 120 **[V]**.
+- Valve's own binding for tracked hands (Steam Link's, `vrcompositor_bindings_svl_hand_interaction_augmented.json`) has the index pinch as the click, the little finger's as the
+  right click, and nothing that scrolls **[V]**. No hand tracking of Valve's own on a Steam Frame was found to compare with **[G]**: UmeFrame is what brings hands to it.
+
+So the free hand's device moves its own `/input/joystick/y`, and every menu scrolls by the binding that is there already. The stick's bench had shown that it does (#220).
+
+**Why the trackpad of 2026-12-27 scrolled nothing.** At its start vrserver makes the controller type `oculus_touch` from Valve's `{oculus}/input/touch_profile.json`; the profile of a device
+whose type exists already is not looked at again **[V]**. Our `/input/trackpad` was in ours alone, so the binding's source had no type. The same holds for any new input: UmeFrame has one
+of its own (`/input/middle_pinch_scroll`) because its hands are a controller type of their own, which ours must not be (#288: games know the Touch).
+
+**More than a full stick.** 20 units a second is where a stick ends, a hand at 26 degrees a second at the scale taken from UmeFrame. In Steam's library #220 measured 180 pixels a second there, 2 to 3 pixels at each picture, and
+nothing at a deflection of 0.2: the cut to whole pixels explains those figures; why the library gets a sixth of what the store gets is not known. vrserver cuts a value to -1..1
+for the unit "two sided" and takes that of an unknown unit as it comes **[V]**, so the free hand's stick has one and goes to 3. If the headset's vrserver cuts it all the same, a fast drag scrolls less far. Slow drags
+never give less than 0.4, by turns, so that whole pixels and the discrete dead zone leave something of them.
+
+**The pinch.** Middle finger under 22 mm from the thumb, apart over 30 mm (the index finger: 22 and 28), each seen in two samples in a row, with the index finger further than 28 mm and 6 mm further
+than the middle one, and the palm not towards the user (the floating button's pinch). The index finger wins as long as nothing has scrolled, and no middle pinch starts within 0.15 s of a click. The way is the unfiltered ray's
+elevation: nothing below 1.5 degrees, then what stays within 0.5 is no move (a still hand's samples step 0.2 to 0.3). A hand not seen for a moment
+goes on from where it comes back; lost, or the dashboard closed, everything stops. Sideways scrolls nothing.
+
+**In games nothing is new**: all of this needs the dashboard open, as the index pinch's trigger does. Before, the middle, ring and little fingers' pinches were only bits of Steam Link VR's
+hand message for the PC (sections 21-22), and they still are. The headset's own menus have no right click by the little finger.
+
+**Checked**: `test_hand_scroll.cpp`, 40 made-up hands of each kind with the tracker's noise (a tremble of 10 s, a click, a slider, slow and fast drags both ways, let go while moving, stopped by each pinch, one wrong
+sample, a hand lost for 0.25 s), through a copy of SteamVR's formulas; the driver compiles for the headset. On the headset, 2026-12-30: a made-up hand scrolled Steam's page (the stick went to 3, so vrserver does not cut it), and worn it works. Still to be tuned, should somebody find it
+wrong: how the tracker sees a middle pinch
+(the driver logs each: "middle pinch: ... closest 17 mm (index 41), moved 23 deg, stick up to 1.40, let go"), the scale (`kFullRadS`), the glide, and whether an index pinch with the middle finger close by ever scrolls.

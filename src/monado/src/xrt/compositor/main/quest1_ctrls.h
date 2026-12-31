@@ -52,35 +52,34 @@ q1_ctrls_h(const float from[4], const float to[4], const float tan[4], float h[9
 	}
 }
 
-//! Of the grid's cells (`grid` a side; six indices each: a, b, c, b, d, c), those that show something of it, into idx. Returns how many indices.
+//! Of the warp's cells (`list`, count indices, six each: a, b, c, b, d, c), those that show something of it, into idx. Returns how many indices.
 //! `at`: the vertices' places in this eye's part of the picture (0..1), of w x h pixels
 static inline uint32_t
-q1_ctrls_cells(const struct q1_soa *at, const uint64_t cells[Q1D_CELL_ROWS], float w, float h, int grid, uint16_t *idx)
+q1_ctrls_cells(const struct q1_soa *at, const uint64_t cells[Q1D_CELL_ROWS], float w, float h, const uint16_t *list, uint32_t count, uint16_t *idx)
 {
 	uint32_t n = 0;
-	for (int j = 0; j < grid; j++) {
-		for (int i = 0; i < grid; i++) {
-			const int a = j * (grid + 1) + i, v[4] = {a, a + 1, a + grid + 1, a + grid + 2};
-			float u0 = 1e9f, v0 = 1e9f, u1 = -1e9f, v1 = -1e9f;
-			for (int k = 0; k < 4; k++) {
-				u0 = at->u0[v[k]] < u0 ? at->u0[v[k]] : u0, u1 = at->u1[v[k]] > u1 ? at->u1[v[k]] : u1;
-				v0 = at->v0[v[k]] < v0 ? at->v0[v[k]] : v0, v1 = at->v1[v[k]] > v1 ? at->v1[v[k]] : v1;
-			}
-			if (u0 < -5.0f || v0 < -5.0f || u1 < 0 || v1 < 0 || u0 > 1 || v0 > 1 || !q1_cells_any(cells, u0 * w, v0 * h, u1 * w, v1 * h)) {
-				continue; // (behind the eye, beside the picture, or nothing there)
-			}
-			idx[n] = (uint16_t)v[0], idx[n + 1] = (uint16_t)v[1], idx[n + 2] = (uint16_t)v[2];
-			idx[n + 3] = (uint16_t)v[1], idx[n + 4] = (uint16_t)v[3], idx[n + 5] = (uint16_t)v[2];
-			n += 6;
+	for (uint32_t i = 0; i < count; i += 6) {
+		const uint16_t *q = list + i;
+		const int v[4] = {q[0], q[1], q[2], q[4]};
+		float u0 = 1e9f, v0 = 1e9f, u1 = -1e9f, v1 = -1e9f;
+		for (int k = 0; k < 4; k++) {
+			u0 = at->u0[v[k]] < u0 ? at->u0[v[k]] : u0, u1 = at->u1[v[k]] > u1 ? at->u1[v[k]] : u1;
+			v0 = at->v0[v[k]] < v0 ? at->v0[v[k]] : v0, v1 = at->v1[v[k]] > v1 ? at->v1[v[k]] : v1;
 		}
+		if (u0 < -5.0f || v0 < -5.0f || u1 < 0 || v1 < 0 || u0 > 1 || v0 > 1 || !q1_cells_any(cells, u0 * w, v0 * h, u1 * w, v1 * h)) {
+			continue; // (behind the eye, beside the picture, or nothing there)
+		}
+		memcpy(idx + n, q, 6 * sizeof(*q));
+		n += 6;
 	}
 	return n;
 }
 
 //! The places in this eye's part to places in the whole picture: half 0 above half 1
 static inline void
-q1_ctrls_half(struct q1_soa *at, int half, int n)
+q1_ctrls_half(struct q1_soa *restrict at, int half, int n)
 {
+	n &= ~3;
 	for (int k = 0; k < 3; k++) {
 		for (int i = 0; i < n; i++) {
 			at->v[k][i] = 0.5f * (at->v[k][i] + (float)half);

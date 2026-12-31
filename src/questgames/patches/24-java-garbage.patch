@@ -1,12 +1,14 @@
-The garbage of the start is collected at the first frame, not in the first song (docs/quest-games.md, "Memory").
+The garbage of the start is collected while the game loads, neither at its first picture nor in the first song (docs/quest-games.md, "Memory").
 
 diff --git a/src/runtime/java/gc_clock.cpp b/src/runtime/java/gc_clock.cpp
 --- a/src/runtime/java/gc_clock.cpp
 +++ b/src/runtime/java/gc_clock.cpp
-@@ -6,11 +6,13 @@
+@@ -6,11 +6,18 @@
  #include <jvmti.h>
  #include <atomic>
  #include <chrono>
++#include <condition_variable>
++#include <mutex>
 +#include <thread>
  
  namespace venture::java {
@@ -14,45 +16,69 @@ diff --git a/src/runtime/java/gc_clock.cpp b/src/runtime/java/gc_clock.cpp
  std::atomic<bool> counting{false};
  std::atomic<std::int64_t> total{0}, began{0};  // began: 0 outside a collection
 +jvmtiEnv* tools = nullptr;
++std::mutex start_lock;
++std::condition_variable start_done;
++bool start_runs = false;  // the start's collection is under way
  std::int64_t now_ns() {
    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
  }
-@@ -44,7 +46,23 @@
+@@ -44,9 +51,41 @@
      return;
    }
    // The environment lives as long as the VM: its callbacks must stay registered.
 +  tools = ti;
    counting.store(true);
-+}
-+
+ }
+ 
 +void collect_start_garbage() {
 +  static std::atomic<bool> once{false};
 +  if (!counting.load() || once.exchange(true)) return;
++  {
++    std::lock_guard lock(start_lock);
++    start_runs = true;
++  }
 +  std::thread([] {
 +    JNIEnv* env = nullptr;
 +    JavaVMAttachArgs args{JNI_VERSION_1_6, const_cast<char*>("start garbage"), nullptr};
-+    if (host_vm()->AttachCurrentThreadAsDaemon(reinterpret_cast<void**>(&env), &args) != JNI_OK) return;
-+    const auto before = now_ns();
-+    const auto error = tools->ForceGarbageCollection();
-+    log::info("jvm", "The start's garbage collected in {:.0f} ms{}", (now_ns() - before) / 1e6,
-+              error == JVMTI_ERROR_NONE ? "" : ": refused");
-+    host_vm()->DetachCurrentThread();
++    if (host_vm()->AttachCurrentThreadAsDaemon(reinterpret_cast<void**>(&env), &args) == JNI_OK) {
++      const auto before = now_ns();
++      const auto error = tools->ForceGarbageCollection();
++      log::info("jvm", "The start's garbage collected in {:.0f} ms{}", (now_ns() - before) / 1e6,
++                error == JVMTI_ERROR_NONE ? "" : ": refused");
++      host_vm()->DetachCurrentThread();
++    }
++    std::lock_guard lock(start_lock);
++    start_runs = false;
++    start_done.notify_all();
 +  }).detach();
- }
- 
++}
++
++void await_start_garbage() {
++  std::unique_lock lock(start_lock);
++  if (!start_runs) return;
++  const auto before = now_ns();
++  const bool done = start_done.wait_for(lock, std::chrono::seconds(3), [] { return !start_runs; });
++  log::info("jvm", "The first picture waited {:.0f} ms for the start's garbage{}", (now_ns() - before) / 1e6, done ? "" : ", in vain");
++}
++
  std::int64_t gc_ns() {
+   if (!counting.load(std::memory_order_relaxed)) return -1;
+   const auto start = began.load(std::memory_order_relaxed);
 diff --git a/src/runtime/java/gc_clock.h b/src/runtime/java/gc_clock.h
 --- a/src/runtime/java/gc_clock.h
 +++ b/src/runtime/java/gc_clock.h
-@@ -7,6 +7,11 @@
+@@ -7,6 +7,14 @@
  // Starts counting through a JVMTI environment of its own (GC start/finish
  // events, a clock read each). Call once on a thread attached to the JVM.
  void start_gc_clock();
-+// Encore: collects what the start left, once, on a thread of its own: at the first frame, where nobody sees the pause. The framework's
-+// and the app's classes and resources leave 110 MB behind of which 37 live. It lay there until the young generation was full, a minute
-+// later and as the first song of Beat Saber began; meanwhile it had gone to zram, and the collector read 100 MB of it back, 24,000
-+// pages, with the Java machine stopped for 1.4 s (2026-12-24).
++// Encore: collects what the start left, once, on a thread of its own. The framework's and the app's classes and resources leave 110 MB
++// behind of which 37 live. It lay there until the young generation was full, a minute later and as the first song of Beat Saber began;
++// meanwhile it had gone to zram, and the collector read 100 MB of it back, 24,000 pages, with the Java machine stopped for 1.4 s
++// (2026-12-24). Called as the session begins: a game loads for seconds from there on. Until 2026-12-30 it was called at the first
++// picture, and that one then stood still for 0.4 to 2.5 s (Beat Saber, Pistol Whip; Kingspray, measured by kd00r).
 +void collect_start_garbage();
++// Before the first picture is handed over, by a thread that holds no lock: waits for that collection if it still runs, 3 s at most.
++void await_start_garbage();
  // Nanoseconds spent in GC so far, including one in progress; -1 when unknown.
  std::int64_t gc_ns();
  }  // namespace venture::java
@@ -80,11 +106,28 @@ diff --git a/src/runtime/xr/session.cpp b/src/runtime/xr/session.cpp
  #include "common/first_frame_progress.h"
  #include "common/injected_modules.h"
  #include "common/startup_progress.h"
-@@ -1428,6 +1429,7 @@
-       injected_modules::log_loaded();
-       // Encore: the dashboard the game was started from, out of its way (once in this process)
-       encore::close_dashboard_once();
-+      java::collect_start_garbage();
+@@ -761,7 +762,7 @@
+   if (!handle) return XR_ERROR_HANDLE_INVALID;
+   auto result = xrBeginSession(handle, info);
+   if (XR_SUCCEEDED(result))
+-    log::info("xr", "Host xrBeginSession result={}", int(result));
++    log::info("xr", "Host xrBeginSession result={}", int(result)), java::collect_start_garbage();
+   else
+     // The session never runs and the game waits for frames that never come
+     // (Monado whose compositor could not start). Say so instead of idling.
+@@ -1230,6 +1231,15 @@
+       info = &ahead_info;
      }
-     startup_diagnostics::note_frame_submitted();
-     if (profile::enabled) {
+   }
++  // Encore: the first picture is not to stand still under the collection of the start's garbage
++  if (!frame_index) {
++    mutex.unlock();
++    java::await_start_garbage();
++    mutex.lock();
++    if (XR_FAILED(lost)) return lost;
++    if (!running) return XR_ERROR_SESSION_NOT_RUNNING;
++    if (phase != Phase::begun) return XR_ERROR_CALL_ORDER_INVALID;
++  }
+   // A host Begin deferred to the waiter runs before this End.
+   if (host_waiter && host_waiter->begin_owed()) {
+     const auto waiter = host_waiter;
