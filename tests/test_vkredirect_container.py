@@ -253,3 +253,10 @@ def test_steam_starts_whatever_the_sarek_tool_does():
     m = re.fullmatch(r"ExecStartPre=-\+/usr/bin/timeout -k (\d+) (\d+) /usr/local/bin/quest1-sarek-tool", lines[0])
     assert m, lines[0]
     assert int(m[1]) + int(m[2]) < 90
+
+
+def test_proton_gets_steamvr_as_the_openxr_runtime():
+    """Beat Saber (Windows OpenXR under Proton) failed with XR_ERROR_RUNTIME_UNAVAILABLE: the native Khronos loader in
+    Steam's pressure-vessel container has no active runtime manifest unless XR_RUNTIME_JSON is set."""
+    src = (ROOT / "src/steamgames/q1-proton").read_text(encoding="utf-8")
+    assert '"XR_RUNTIME_JSON": "/opt/steamvr/steamxr_linuxarm64.json"' in src

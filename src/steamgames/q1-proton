@@ -30,6 +30,9 @@ def settings(free_mb):
     return {
         "QUEST1_VK_REDIRECT": in_container(SHIM + "libvulkan.so.1"),
         "QUEST1_VKSHIM_WSI": "1",
+        # SteamVR is the OpenXR runtime for Windows VR games run through Proton: the native Khronos loader in
+        # the container otherwise finds no active_runtime.json (Beat Saber: XR_ERROR_RUNTIME_UNAVAILABLE).
+        "XR_RUNTIME_JSON": "/opt/steamvr/steamxr_linuxarm64.json",
         # PC textures, and none larger than this (src/vklayer-steamvr/quest1_vkshim_bc.c)
         "QUEST1_VKSHIM_BC": "1",
         "QUEST1_VKSHIM_BC_MAX": "1024" if free_mb >= 1200 else "512",
