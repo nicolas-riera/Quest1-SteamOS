@@ -114,34 +114,69 @@ def local_manifest(folder, commit):
 
 
 @contextlib.contextmanager
-def _mounted_image(image):
+def _mounted_image(image, ro=False):
     t = tempfile.mkdtemp(prefix="quest1-image-")
     loop = subprocess.run(["losetup", "-f", "--show", image], capture_output=True, text=True)
     if loop.returncode:
         with contextlib.suppress(OSError):
             os.rmdir(t)
         raise Error("cannot attach %s: %s" % (image, loop.stderr.strip()))
+    mounted = False
     try:
-        run("mount", "-t", "ext4", "-o", "noatime", loop.stdout.strip(), t)
-        try:
-            yield Sysroot(t)
-        finally:
+        opts = "ro,noload" if ro else "noatime"
+        run("mount", "-t", "ext4", "-o", opts, loop.stdout.strip(), t)
+        mounted = True
+        yield Sysroot(t)
+    finally:
+        if mounted:
             for _ in range(20):
                 if subprocess.run(["umount", t], stderr=subprocess.DEVNULL).returncode == 0:
                     break
                 time.sleep(0.5)
             else:
                 run("umount", "-l", t)
+        with contextlib.suppress(OSError):
             os.rmdir(t)
-    finally:
         subprocess.run(["losetup", "-d", loop.stdout.strip()], stderr=subprocess.DEVNULL)
 
 
 @contextlib.contextmanager
 def mounted(a):
     """The file system that holds the versions, as a Sysroot."""
+    if getattr(a, "beside", False):
+        # Create or reuse the file-backed image inside the still-mounted outer Horizon OS userdata, and run
+        # update.py on that image while the outer mount stays alive.
+        size = getattr(a, "size", None) or 24.0
+        if a.top:
+            img = beside_image(a.top, size)
+            with _mounted_image(img) as sr:
+                sr.dual = True
+                yield sr
+            return
+        if a.device:
+            outer = tempfile.mkdtemp(prefix="quest1-beside-")
+            run("mount", "-t", "ext4", "-o", "noatime", a.device, outer)
+            try:
+                img = beside_image(outer, size)
+                with _mounted_image(img) as sr:
+                    sr.dual = True
+                    yield sr
+            finally:
+                for _ in range(20):
+                    if subprocess.run(["umount", outer], stderr=subprocess.DEVNULL).returncode == 0:
+                        break
+                    time.sleep(0.5)
+                else:
+                    run("umount", "-l", outer)
+                with contextlib.suppress(OSError):
+                    os.rmdir(outer)
+            return
+        raise Error("--beside needs --device or --top")
     if getattr(a, "image", None):
-        yield from _mounted_image(a.image)
+        with _mounted_image(a.image, ro=getattr(a, "ro", False)) as sr:
+            if getattr(a, "dual", False):
+                sr.dual = True
+            yield sr
         return
     if a.top:
         yield Sysroot(a.top)
@@ -156,6 +191,7 @@ def mounted(a):
                 if dual_layout(outer) is not None:
                     img = dual_image(outer)
                     with _mounted_image(img) as sr:
+                        sr.dual = True
                         yield sr
                     return
         finally:
@@ -269,6 +305,13 @@ def dual_layout(top):
     return {"image": DUAL_IMAGE, "size": info.get("size") or st.st_size}
 
 
+def file_backed(sr):
+    """Whether sr is the file-backed SteamOS image of a dual-boot headset (the selector runs it from boot_<slot>)."""
+    if getattr(sr, "dual", False):
+        return True
+    return sr.top == "/sysroot" and dual_layout("/userdata") is not None
+
+
 def is_whole_steamos(dev):
     """Whether DEV is itself a SteamOS file system, as opposed to Horizon OS's userdata or an unknown medium."""
     return label(dev) == LABEL
@@ -288,11 +331,12 @@ def has_dual_layout(dev):
             os.rmdir(t)
 
 
-def guarded_format(dev):
+def guarded_format(dev, replace=False):
     """An ordinary fresh install has the user's --accept-wipe for Horizon OS, but must not erase a dual-boot headset:
-    that one needs a deliberate decision, not the old whole-device path."""
+    that one needs a deliberate decision, not the old whole-device path. `replace`: the user deliberately changes the
+    install type from beside Horizon OS to SteamOS only, which formats userdata (Horizon OS's data is lost)."""
     lbl = label(dev)
-    if lbl not in (LABEL, "") and has_dual_layout(dev):
+    if not replace and lbl != LABEL and has_dual_layout(dev):
         raise Error("%s holds both SteamOS and Horizon OS; refusing to format it (use a deliberate replace flow)" % dev)
 
 
@@ -332,13 +376,18 @@ def detect_layout(dev, top=None):
                     return "both", {"version": cur, "commit": sr.info(cur).get("commit"),
                                     "release": sr.info(cur).get("release"), "previous": previous(sr),
                                     "dual": True, "image": DUAL_IMAGE, "size": layout["size"]}
-                partial = bool(sr and State(sr).d.get("fresh") and sr.current() is None)
+                # A valid marker and ext4 image with nothing installed yet is a fresh install that was cut before
+                # its first version appeared (or before State.save(fresh=True)); it is resumable, not foreign data.
+                partial = bool(sr)
                 return ("both-partial" if partial else "horizon"), {
                     "dual": partial, "image": DUAL_IMAGE, "size": layout["size"]}
         # marked dual dir without a valid image: never call it SteamOS, and tell that something unexpected is there
         if marker:
-            return "horizon", {"dual": False, "unexpected_steamos": True}
-        return "horizon", {}
+            return "horizon", {"dual": False, "unexpected_steamos": True, "layout": "horizon"}
+        # A mounted ext4 with data/files is Horizon OS's userdata; a brand-new empty ext4 has lost+found only.
+        entries = [n for n in os.listdir(t) if n != "lost+found"] if share else []
+        return ("horizon" if entries or os.path.isdir(os.path.join(t, "data")) or os.path.isfile(os.path.join(t, "build.prop")) else None,
+                {"layout": "horizon" if entries or os.path.isdir(os.path.join(t, "data")) or os.path.isfile(os.path.join(t, "build.prop")) else "unknown"})
     finally:
         if mounted:
             subprocess.run(["umount", t], stderr=subprocess.DEVNULL)
@@ -366,11 +415,12 @@ def android_started(dev):
                                       [sr.top, sr.p(Q), *glob.glob(sr.p(Q, "roots", "*")), *glob.glob(sr.p(Q, "roots", "*", "etc"))])
 
 
-def format_device(dev, guarded=True):
+def format_device(dev, guarded=True, replace=False):
     """DEV as an empty file system for the versions. A half made install on it is kept: it goes on, unless Android has been
-    on it since. guarded: an ordinary fresh install may only format blank media or one of ours."""
+    on it since. guarded: an ordinary fresh install may only format blank media or one of ours. replace: the deliberate
+    change from beside Horizon OS to SteamOS only."""
     if guarded:
-        guarded_format(dev)
+        guarded_format(dev, replace=replace)
     if label(dev) == LABEL and half_made(dev):
         if not android_started(dev):
             log("going on with the install that was interrupted")
@@ -414,22 +464,28 @@ def half_made(dev):
         return sr is not None and State(sr).d.get("fresh") is True and sr.current() is None
 
 
-def look(dev):
-    """What userdata holds: "steamos", "partial" (an install that was interrupted), "both" (Horizon OS's userdata with a
-    file-backed SteamOS), "both-partial" (that image is still being installed), or None; and the versions."""
-    # Preserve the long-standing path first: an unlabelled whole-device SteamOS is mounted once without journal
-    # replay to find out, then again with it, exactly as before.
+def look_with_layout(dev):
+    """Look at DEV once for both the /info system state and layout marker: (kind, more, layout)."""
     with looked_at(dev) as sr:
         cur = sr.current() if sr else None
         if cur:
             return "steamos", {"version": cur, "commit": sr.info(cur).get("commit"), "release": sr.info(cur).get("release"),
-                               "previous": previous(sr)}
+                               "previous": previous(sr)}, "whole"
         if sr and State(sr).d.get("fresh"):
-            return "partial", {}
+            return "partial", {}, "whole"
     kind, more = detect_layout(dev)
     if kind in ("both", "both-partial"):
-        return kind, more
-    return None, {}
+        return kind, more, "file"
+    if kind == "horizon":
+        return None, {"layout": "horizon"}, "horizon"
+    return None, {}, "unknown"
+
+
+def look(dev):
+    """What userdata holds: "steamos", "partial" (an install that was interrupted), "both" (Horizon OS's userdata with a
+    file-backed SteamOS), "both-partial" (that image is still being installed), or None; and the versions."""
+    kind, more, _ = look_with_layout(dev)
+    return kind, more
 
 # --- making a version -----------------------------------------------------------------------------------------------
 
@@ -532,6 +588,8 @@ def start(a, fresh):
         cmd += ["--parts", a.parts] if a.parts else []
         cmd += ["--live"] if not (a.top or a.device) else []
         cmd += ["--whole"] if a.whole else []
+        if file_backed(sr):
+            cmd += ["--dual"]
         p = subprocess.Popen(cmd)
         for s in (signal.SIGTERM, signal.SIGINT):
             signal.signal(s, lambda n, f: p.send_signal(signal.SIGTERM))
@@ -545,6 +603,8 @@ def start(a, fresh):
 def build(a):
     """The new version, component by component, in the tree of that version (see start)."""
     sr = Sysroot(a.top)
+    if getattr(a, "dual", False):
+        sr.dual = True
     with open(a.manifest) as f:
         man = json.load(f)
     st, cur = State(sr), None if a.fresh else sr.current()
@@ -665,10 +725,24 @@ def make(a, sr, st, ctx, keys, have, todo):
 
 
 def result(sr, vid, slot=None):
-    """What the app needs to end the work: the boot image to flash (path from the top of the file system)."""
+    """What the app needs to end the work: the boot image to flash (path from the top of the file system). On a
+    file-backed dual-boot headset the app may flash the selector image: the version's own if it holds the selector,
+    else the selector already in the active boot slot (the agent reads that one)."""
     img = os.path.join(sr.path(vid), OWN, "boot.img")
-    event("result", id=vid, commit=sr.info(vid).get("commit"), slot=slot,
-          boot=os.path.relpath(img, sr.top) if os.path.exists(img) else None)
+    boot = None
+    if os.path.exists(img):
+        with open(img, "rb") as f:
+            ours = bootimg.has_selector(f.read())
+        if not file_backed(sr):
+            boot = os.path.relpath(img, sr.top)
+        elif ours:
+            boot = os.path.relpath(img, sr.top)
+        else:
+            s = slot or bootimg.cmdline_slot() or "a"
+            part = bootimg.partition("boot_" + s)
+            if part and bootimg.has_selector(bootimg.read(part, 64 << 20)):
+                boot = os.path.relpath(img, sr.top)
+    event("result", id=vid, commit=sr.info(vid).get("commit"), slot=slot, boot=boot)
 
 
 def clean(sr):
@@ -718,6 +792,9 @@ def ready(sr, vid, cur, no_boot):
     is started at the next restart, at most TRIES times until it confirms itself."""
     slot, img = bootimg.cmdline_slot() or "a", boot_file(sr, vid)
     written = None
+    if file_backed(sr) and img and not bootimg.has_selector(img):
+        log("dual-boot headset: the new version has no selector boot image; keeping the selector in boot_%s" % slot)
+        no_boot = True
     if not no_boot:
         part, other = bootimg.partition("boot_" + slot), bootimg.partition("boot_" + ("b" if slot == "a" else "a"))
         if not part or not bootimg.is_ours(bootimg.read(part, 64 << 20)):
@@ -805,7 +882,7 @@ def restore_boot(sr, slot):
     img = boot_file(sr, sr.current())
     if img is None:  # the first installer's system: its image is in the other slot (ready())
         img = bootimg.read(bootimg.partition("boot_" + ("b" if slot == "a" else "a")))
-    if bootimg.is_ours(img):
+    if bootimg.is_ours(img) and (not file_backed(sr) or bootimg.has_selector(img)):
         bootimg.write(bootimg.partition("boot_" + slot), img)
 
 
@@ -881,7 +958,7 @@ def keep(sr, me):
         sr.set("default", me)
         sr.unset("try")
         img = boot_file(sr, me)
-        if t[2:] and t[2] in ("a", "b") and img:
+        if t[2:] and t[2] in ("a", "b") and img and (not file_backed(sr) or bootimg.has_selector(img)):
             for s in ("a", "b"):
                 p = bootimg.partition("boot_" + s)
                 if p and bootimg.is_ours(bootimg.read(p, 64 << 20)):
@@ -941,7 +1018,7 @@ def go_back(a):
         sr.set("default", old)
         sr.set("previous", cur)
         sr.unset("try")
-        if img and not a.no_boot and bootimg.partition("boot_" + slot):
+        if img and not a.no_boot and bootimg.partition("boot_" + slot) and (not file_backed(sr) or bootimg.has_selector(img)):
             for s in ("b" if slot == "a" else "a", slot):
                 if bootimg.is_ours(bootimg.read(bootimg.partition("boot_" + s), 64 << 20)):
                     bootimg.write(bootimg.partition("boot_" + s), img)
@@ -1095,6 +1172,11 @@ def complete(a):
         rmtree(dl)
 
 
+def posix_fallocate(fd, size):
+    """Reserve the whole file on the outer file system, so Horizon OS cannot use the room SteamOS was promised."""
+    os.posix_fallocate(fd, 0, size)
+
+
 def beside_image(top, size_gib):
     """Create (or reuse) the allocated ext4 image inside a mounted Horizon OS userdata. Nothing outside the image's
     parent directory is touched; a marker is written last."""
@@ -1120,6 +1202,7 @@ def beside_image(top, size_gib):
     os.makedirs(d, mode=0o755, exist_ok=True)
     with open(image + ".new", "wb") as f:
         f.truncate(size)
+        posix_fallocate(f.fileno(), size)
         f.flush()
         os.fsync(f.fileno())
     run(*MKFS, image + ".new")
@@ -1151,7 +1234,8 @@ def main():
     ap.add_argument("--parts", help="tests: a folder with files boot_a and boot_b instead of the partitions")
     ap.add_argument("--beside", action="store_true", help="fresh: install SteamOS in a file on existing userdata, keeping Horizon OS")
     ap.add_argument("--size", type=float, help="fresh --beside: size of the SteamOS image in GiB (default: 24)")
-    ap.add_argument("--image", help=argparse.SUPPRESS)
+    ap.add_argument("--replace", action="store_true", help="fresh: replace a dual-boot layout with SteamOS only (formats userdata)")
+    ap.add_argument("--dual", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--reboot", action="store_true", help="install: restart when it is ready")
     ap.add_argument("--timeout", type=int, default=420, help="confirm: seconds to run well")
     ap.add_argument("--steady", type=int, default=60, help="confirm: seconds in a row")
@@ -1167,39 +1251,29 @@ def main():
             if getattr(a, "beside", False):
                 if a.accept_wipe:
                     raise Error("--beside keeps Horizon OS and does not accept --accept-wipe")
-                if a.top:
-                    a.image = beside_image(a.top, a.size or 24.0)
-                elif a.device:
-                    t = tempfile.mkdtemp(prefix="quest1-beside-")
-                    run("mount", "-t", "ext4", "-o", "noatime", a.device, t)
-                    try:
-                        a.image = beside_image(t, a.size or 24.0)
-                    finally:
-                        for _ in range(20):
-                            if subprocess.run(["umount", t], stderr=subprocess.DEVNULL).returncode == 0:
-                                break
-                            time.sleep(0.5)
-                        else:
-                            run("umount", "-l", t)
-                        os.rmdir(t)
-                    a.top = None
-                else:
+                if a.size is not None and a.size < 16:
+                    raise Error("the SteamOS image must be at least 16 GiB (asked %.1f GiB)" % a.size)
+                a.dual = True
+                a.beside = True
+                if not a.top and not a.device:
                     raise Error("--beside needs --device or --top")
-            if getattr(a, "image", None):
-                # --beside: the outer userdata is never formatted; only the image file is a SteamOS file system
-                pass
+                if a.device and a.replace:
+                    raise Error("--replace changes an existing dual-boot layout to SteamOS only; it does not combine with --beside")
             elif a.device:
                 if not a.accept_wipe:
                     raise Error("this erases %s: --accept-wipe" % a.device)
-                format_device(a.device)
+                format_device(a.device, replace=getattr(a, "replace", False))
             elif not a.top:
                 raise Error("fresh needs --device or --top")
             else:
                 sr = Sysroot(a.top)
                 if sr.current():
                     raise Error("%s already holds a system" % a.top)
-                if label(a.top) not in (LABEL, ""):
-                    raise Error("%s is not a SteamOS file system: refusing to format it; use --beside" % a.top)
+                kind, _ = detect_layout("", top=a.top)
+                if kind in ("steamos", "both", "both-partial", "partial"):
+                    raise Error("%s holds %s, not an empty SteamOS file system" % (a.top, kind))
+                if os.path.isdir(a.top) and any(n not in ("lost+found",) for n in os.listdir(a.top)):
+                    raise Error("%s is not empty: install beside Horizon OS with --beside, or into an empty file system" % a.top)
             start(a, fresh=True)
         elif a.command == "install":
             start(a, fresh=False)

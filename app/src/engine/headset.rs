@@ -260,6 +260,8 @@ pub struct State {
     /// A version that was tried and not kept.
     pub failed: String,
     pub next: String,
+    /// "whole" (SteamOS only), "file" (SteamOS beside Horizon OS), "unknown" on an older system.
+    pub layout: String,
 }
 
 /// How long what is known of it holds. A headset that sleeps is woken up because the page says so: the page must see it then, not up to
@@ -311,6 +313,7 @@ fn read_state(s: &str) -> Res<State> {
         old_pads: serde_json::from_value(v["old_pads"].clone()).unwrap_or_default(),
         failed: t("failed"),
         next: t("next"),
+        layout: t("layout"),
     })
 }
 

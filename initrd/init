@@ -188,10 +188,11 @@ boot_horizon() {
 	if [ ! -e "$SYS" ]; then
 		SYS=/dev/$(grep -l "PARTNAME=system_$slot" /sys/class/block/sd*/uevent 2>/dev/null | head -1 | cut -d/ -f5)
 	fi
-	if [ ! -e "$SYS" ]; then
-		log "horizon: no system_$slot"
+	if [ ! -b "$SYS" ]; then
+		log "horizon: no system_$slot at $SYS"
 		return 1
 	fi
+	log "horizon: system_$slot at $SYS"
 	mkdir -p /newroot
 	if ! mount -t ext4 -o ro,noload "$SYS" /newroot; then
 		log "horizon: cannot mount system_$slot"
@@ -201,6 +202,24 @@ boot_horizon() {
 		log "horizon: system_$slot has no /init"
 		umount /newroot
 		return 1
+	fi
+	# Remove our own USB gadget from configfs: a leftover g1 with its NCM/ACM functions makes Android's own
+	# gadget (and adbd's functionfs) fail to bind. Android creates its own from scratch.
+	G=/sys/kernel/config/usb_gadget/g1
+	if [ -d "$G" ]; then
+		echo "" > "$G/UDC" 2>/dev/null
+		rm -f "$G/os_desc" 2>/dev/null
+		for f in "$G"/configs/*/*; do [ -L "$f" ] && rm -f "$f"; done
+		rmdir "$G"/configs/*/strings/* 2>/dev/null
+		rmdir "$G"/configs/*/strings 2>/dev/null
+		rmdir "$G"/configs/* 2>/dev/null
+		rmdir "$G"/configs 2>/dev/null
+		rmdir "$G"/functions/* 2>/dev/null
+		rmdir "$G"/functions 2>/dev/null
+		rmdir "$G"/strings/* 2>/dev/null
+		rmdir "$G"/strings 2>/dev/null
+		rmdir "$G" 2>/dev/null
+		log "horizon: removed usb gadget"
 	fi
 	# Android sets up its own /dev, /proc, /sys and USB; hand over with them unmounted
 	log "horizon: switching to system_$slot"
@@ -212,26 +231,38 @@ boot_horizon() {
 	exec switch_root /newroot /init
 }
 
-# Is this a headset with both systems on userdata? (layout marker + image)
+# Is this a headset with both systems on userdata? A versioned marker and its ext4 image (installer/update.py dual_layout).
 dual_present() {
-	[ -f "$DUAL_IMG" ] && [ -f "$DUAL_DIR/layout.json" ]
+	[ -f "$DUAL_IMG" ] && [ -f "$DUAL_DIR/layout.json" ] || return 1
+	grep -q '"format"[[:space:]]*:[[:space:]]*1' "$DUAL_DIR/layout.json" 2>/dev/null || return 1
+	grep -q '"image"[[:space:]]*:[[:space:]]*"holo.img"' "$DUAL_DIR/layout.json" 2>/dev/null || return 1
+}
+
+# Does userdata hold a whole-device SteamOS (normal layout or the first installer's legacy root)?
+whole_steamos() {
+	[ -d "$1/quest1" ] || [ -f "$1/usr/lib/systemd/systemd" ] || [ -f "$1/etc/holo-mode" ]
 }
 
 
 # --- dual boot selection (before any root is mounted; nothing is written to partitions) --------------------------
-# Q1_WHOLE_STEAMOS is set when userdata itself is a whole-device SteamOS (old layout, no duel selector).
-Q1_WHOLE_STEAMOS=
+Q1_DUAL=0
 if [ "$MODE" = holo ]; then
-	# userdata is mounted read-write only to read/consume the choice; the menu runs before SteamOS mounts its image
-	UD=/dev/$(grep -l PARTNAME=userdata /sys/class/block/sd*/uevent | head -1 | cut -d/ -f5)
+	# Wait briefly for userdata; the gadget stays bound until boot_horizon() itself hands over.
+	UD=
+	for _ in 1 2 3 4 5 6 7 8 9 10; do
+		UD=/dev/$(grep -l PARTNAME=userdata /sys/class/block/sd*/uevent 2>/dev/null | head -1 | cut -d/ -f5)
+		[ -b "$UD" ] && break
+		sleep 0.5
+	done
 	MOUNTED=
-	if mount -t ext4 -o rw,noatime,lazytime "$UD" /data; then MOUNTED=1; fi
+	if [ -b "$UD" ] && mount -t ext4 -o rw,noatime,lazytime "$UD" /data; then MOUNTED=1; fi
 	# Temporarily on a whole-device SteamOS, Android's future /data is the /data subdirectory of the root.
 	if [ -f /data/data/steamos/layout.json ] && [ -f /data/data/steamos/holo.img ] && [ ! -f /data/steamos/layout.json ]; then
 		DUAL_DIR=/data/data/steamos
 		DUAL_IMG=$DUAL_DIR/holo.img
 	fi
 	if [ -n "$MOUNTED" ] && dual_present; then
+		Q1_DUAL=1
 		CHOICE=$(dual_oneshot)
 		if [ -z "$CHOICE" ]; then
 			CHOICE=$(dual_ask)
@@ -241,28 +272,28 @@ if [ "$MODE" = holo ]; then
 		if [ "$CHOICE" = horizon ]; then
 			log "dual: horizon chosen"
 			umount /data 2>/dev/null
-			echo "" > /sys/kernel/config/usb_gadget/g1/UDC 2>/dev/null
 			if ! boot_horizon; then
-				mount -t ext4 -o rw,noatime,lazytime "$UD" /data 2>/dev/null
+				log "dual: horizon did not start; trying the SteamOS image"
+				Q1_FORCE_IMAGE=1
 			fi
-			log "dual: horizon did not start"
 		else
 			log "dual: steamos chosen"
 			umount /data 2>/dev/null
 			Q1_FORCE_IMAGE=1
 		fi
-	elif [ -n "$MOUNTED" ] && { [ -d /data/quest1/roots ] || [ -f /data/quest1/boot/default ]; }; then
-		# whole-device SteamOS: normal path below
+	elif [ -n "$MOUNTED" ] && whole_steamos /data; then
+		# whole-device SteamOS (or an interrupted install in its tree): normal path below
 		umount /data 2>/dev/null
-	else
+	elif [ -n "$MOUNTED" ]; then
 		# Fresh/blank userdata (Android's first start) or an Android-only headset: start Horizon OS so
 		# vold/init can initialize its own userdata. It never modifies anything but its own partition.
-		[ -n "$MOUNTED" ] && umount /data 2>/dev/null
+		umount /data 2>/dev/null
 		log "dual: fresh userdata, trying horizon"
-		echo "" > /sys/kernel/config/usb_gadget/g1/UDC 2>/dev/null
 		if ! boot_horizon; then
 			log "dual: horizon did not start"
 		fi
+	else
+		log "userdata did not appear: staying out of Horizon OS"
 	fi
 fi
 
@@ -295,6 +326,14 @@ if [ "$MODE" = holo ]; then
 			echo "$Q1_ID" > /run/quest1-root
 			mkdir -p /newroot/userdata
 			mount --move /data /newroot/userdata && ROOT=holo.img
+		fi
+	fi
+	if [ -z "$ROOT" ] && [ "$Q1_FORCE_IMAGE" = 1 ] && [ "$Q1_DUAL" = 1 ]; then
+		# The chosen SteamOS image produced no root: fall back to Horizon OS instead of the debug shell.
+		umount /data 2>/dev/null
+		log "dual: SteamOS image failed, trying horizon"
+		if ! boot_horizon; then
+			log "dual: horizon did not start either; staying in initramfs"
 		fi
 	fi
 	if [ -n "$ROOT" ]; then

@@ -71,6 +71,11 @@ struct State {
     estimate: Option<backup::Size>,
     backup: Option<PathBuf>,
     again: bool, // SteamOS is on the headset, and installed again from the page Help
+    /// 0 whole device, 1 beside Horizon OS; and the beside image's size in GiB.
+    install_type: i32,
+    beside_size: f64,
+    /// The layout the confirmation was opened for: 0 whole, 1 beside; None when unknown.
+    change_from: Option<i32>,
 
     job: Option<(Job, Stop)>,
     course: Course,
@@ -325,6 +330,37 @@ impl State {
         let a = ui.global::<App>();
         a.set_channel(self.settings.test_versions as i32);
         a.set_installs(if self.dev { 2 } else { self.settings.test_versions as i32 });
+        self.show_installs();
+    }
+
+    fn show_installs(&self) {
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        // A dual-boot headset can only be installed as beside (its userdata holds Horizon OS); a
+        // whole-device headset can switch to beside only by starting over from Horizon OS.
+        let layout_whole = self.facts.layout == "whole" || self.known.as_ref().is_some_and(|k| k.layout == "whole");
+        let can_beside = !layout_whole && self.known.as_ref().map_or(true, |k| k.layout != "whole");
+        a.set_can_beside(can_beside);
+        if !can_beside && self.install_type == 1 {
+            a.set_install_type(0);
+        }
+        let sizes = [16u32, 20, 24, 28, 32, 40, 48, 56, 64];
+        a.set_beside_sizes(model(sizes.iter().map(|n| format!("{n} {}", t("unit-gb")).into()).collect()));
+        a.set_beside_size(sizes.iter().position(|n| (*n as f64 - self.beside_size).abs() < 0.5).unwrap_or(2) as i32);
+    }
+
+    fn chosen_size(&self) -> f64 {
+        match self.ui().global::<App>().get_beside_size() {
+            0 => 16.0,
+            1 => 20.0,
+            2 => 24.0,
+            3 => 28.0,
+            4 => 32.0,
+            5 => 40.0,
+            6 => 48.0,
+            7 => 56.0,
+            _ => 64.0,
+        }
     }
 
     // --- pages ---------------------------------------------------------------------------------------------------------------
@@ -348,6 +384,16 @@ impl State {
             return;
         }
         self.page = to;
+        if to != Page::Confirm && to != Page::Installing {
+            self.change_from = None;
+            let ui = self.ui();
+            let a = ui.global::<App>();
+            a.set_replacing_dual(false);
+            if to != Page::Installing {
+                a.set_install_type(0);
+                self.install_type = 0;
+            }
+        }
         if matches!(to, Page::BackingUp | Page::Operation) {
             self.ui().global::<App>().set_cable(self.by_cable()); // (as it comes, and kept while it leaves: nothing jumps)
         }
@@ -395,6 +441,9 @@ impl State {
         self.bars();
         self.walls();
         self.tips();
+        if matches!(to, Page::Confirm | Page::Backup | Page::Checks) {
+            self.show_installs();
+        }
         if matches!(to, Page::Headset | Page::Update | Page::Help) {
             self.asked = None;
             self.headset();
@@ -482,6 +531,19 @@ impl State {
     // --- what is plugged in -----------------------------------------------------------------------------------------------------
 
     fn saw(&mut self, seen: scan::Seen) {
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        if self.page == Page::Confirm {
+            let chosen = a.get_install_type();
+            if chosen != self.install_type {
+                self.install_type = chosen;
+                if chosen == 1 {
+                    self.beside_size = self.chosen_size();
+                }
+            } else if self.install_type == 1 {
+                self.beside_size = self.chosen_size();
+            }
+        }
         let there = |s: &scan::Seen| (s.steamos == headset::Link::On, s.devices.iter().any(|d| d.is_quest() && d.mode == scan::Mode::Bootloader));
         let news = there(&self.seen) != there(&seen);
         let before = self.plugged();
@@ -685,6 +747,7 @@ impl State {
             self.show_saves();
             self.facts = Facts::default();
             self.estimate = None;
+            self.install_type = 0;
         }
         self.facts.storage = d.storage.max(self.facts.storage);
         logs::line(&format!("headset {} GB, {:?}", d.storage, d.mode));
@@ -1489,6 +1552,7 @@ impl State {
     }
 
     fn remember(&self) {
+        let old = settings::running().unwrap_or_default();
         let r = Running {
             serial: self.job_who.clone(),
             test: self.settings.test_versions,
@@ -1499,6 +1563,27 @@ impl State {
             saves: self.saves.clone(),
             begun: false, // (what the engine said of it stays)
             version_known: self.facts.meta.is_some(),
+            beside: old.beside,
+            size: old.size,
+            replace: old.replace,
+        };
+        settings::set_running(Some(&r));
+    }
+
+    fn remember_as(&self, beside: bool, size: f64, replace: bool) {
+        let r = Running {
+            serial: self.job_who.clone(),
+            test: self.settings.test_versions,
+            dev: self.dev,
+            step: self.course.step().into(),
+            percent: (self.course.value() * 100.0) as u32,
+            backup: self.backup.clone(),
+            saves: self.saves.clone(),
+            begun: false,
+            version_known: self.facts.meta.is_some(),
+            beside,
+            size,
+            replace,
         };
         settings::set_running(Some(&r));
     }
@@ -1687,18 +1772,29 @@ impl State {
         if first || saves.is_some() {
             steps.push(("saves", own));
         }
+        let ui0 = self.ui();
+        let a_ui = ui0.global::<App>();
+        let replace = self.change_from.take().is_some();
+        let beside = !replace && a_ui.get_install_type() == 1 && a_ui.get_can_beside();
+        let size = self.chosen_size();
+        let (kind, size, replace) = if replace { (work::InstallType::Whole, 24.0, true) } else if beside { (work::InstallType::Beside, size, false) } else { (work::InstallType::Whole, 24.0, false) };
+        a_ui.set_replacing_dual(replace);
         self.start(Job::Install, &steps);
         let (folder, version) = (self.settings.backups.clone(), self.settings.known().map(|k| k.version.clone()).unwrap_or_default());
         let work = self.work(serial);
-        self.remember();
+        if kind == work::InstallType::Beside {
+            self.remember_as(true, size, false);
+        } else {
+            self.remember_as(false, 24.0, replace);
+        }
         self.cover(covers::steam);
         self.turn(Page::Installing, 1);
         std::thread::spawn(move || {
             let _awake = sys::keep_awake();
-            let kept = if first { some(work.keep_saves(System::SteamOS, &version, &folder)) } else { Ok(saves) };
+            let kept = if first && kind == work::InstallType::Whole { some(work.keep_saves(System::SteamOS, &version, &folder)) } else { Ok(saves) };
             let r = kept.and_then(|saves| {
-                work.install()?;
-                Ok(saves.map(|p| work.give_saves(&p)))
+                work.install_as(kind, size, replace)?;
+                Ok(saves.filter(|_| kind == work::InstallType::Whole).map(|p| work.give_saves(&p)))
             });
             post(move |s| s.installed(r));
         });
@@ -1972,6 +2068,7 @@ impl State {
             swap: k.swap,
             version: name(&k.release, &k.version),
             seen: work::now(),
+            layout: k.layout.clone(),
         };
         self.follow(&before);
         let there = self.plugged();
@@ -2073,6 +2170,16 @@ impl State {
             }
             .into(),
         );
+        let layout = show.as_ref().map(|l| l.layout.as_str()).unwrap_or("");
+        a.set_layout(
+            match layout {
+                "file" if mode == Headset::Usb => t("layout-file"),
+                "whole" if mode == Headset::Usb => t("layout-whole"),
+                _ => String::new(),
+            }
+            .into(),
+        );
+        a.set_dual_boot(layout == "file" && mode == Headset::Usb);
         // what is newer than what it has
         let next = self.release.as_ref().filter(|r| on && !k.version.is_empty() && web::offers(r, &k.release, &k.version));
         a.set_system_next(next.map_or(String::new(), |r| tf("version-next", &[&r.name()])).into());
@@ -2265,6 +2372,22 @@ impl State {
                 }
             });
         });
+    }
+
+    /// Switch a dual-boot headset to a whole-device SteamOS install: this erases Horizon OS and its userdata.
+    fn change_type(&mut self) {
+        if !self.known.as_ref().is_some_and(|k| k.layout == "file") {
+            return self.flash(t("err-change-whole"));
+        }
+        self.change_from = Some(1);
+        self.install_type = 0;
+        self.ui().global::<App>().set_install_type(0);
+        self.ui().global::<App>().set_replacing_dual(true);
+        self.backup = None;
+        self.saves = None;
+        self.show_saves();
+        self.show_backup();
+        self.turn(Page::Confirm, 1);
     }
 
     fn choices(&mut self) {
@@ -2585,6 +2708,13 @@ fn wire(ui: &Main) {
             }
         });
     });
+    a.on_change_type(|| {
+        with(|s| {
+            if !s.at_work() {
+                s.change_type();
+            }
+        });
+    });
     a.on_resume(|| {
         with(State::install);
     });
@@ -2772,6 +2902,8 @@ fn wire(ui: &Main) {
             }
             s.backup = None;
             s.again = true;
+            let dual = s.known.as_ref().is_some_and(|k| k.layout == "file");
+            s.install_type = if dual { 1 } else { 0 };
             // (it says who it is, or it is asked in its bootloader)
             let of = |serial: String| scan::Device { serial, mode: scan::Mode::Bootloader, product: scan::PRODUCT.into(), name: String::new(), storage: 0 };
             let who = s.who();
@@ -3198,6 +3330,9 @@ fn begin(ui: &Main, s: Settings, running: Option<&Running>, dev: bool) {
             back_by: None,
             estimate: None,
             again: false,
+            install_type: 0,
+            beside_size: 24.0,
+            change_from: None,
             job: None,
             course: Course::new(work::INSTALL),
             since: Instant::now(),

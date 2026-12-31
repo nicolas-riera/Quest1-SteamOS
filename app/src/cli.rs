@@ -54,6 +54,12 @@ struct Options {
     release: bool,
     /// The one built on this PC, asked for.
     dev: bool,
+    /// Install type: whole-device (default) or beside Horizon OS in a file.
+    beside: bool,
+    /// Size of the beside image in GiB (default 24).
+    size: f64,
+    /// Deliberately change an existing dual-boot headset to SteamOS only (formats userdata).
+    replace: bool,
     rest: Vec<String>,
 }
 
@@ -83,6 +89,9 @@ pub fn run(args: &[String]) -> ExitCode {
             "--close" => o.close = true,
             "--report" => o.report = true,
             "--yes" => o.yes = true,
+            "--beside" => o.beside = true,
+            "--size" => o.size = it.next().and_then(|s| s.parse::<f64>().ok()).filter(|n| *n >= 16.0).unwrap_or(24.0),
+            "--replace" => o.replace = true,
             "--version" => {
                 println!("{}", crate::VERSION);
                 return ExitCode::SUCCESS;
@@ -157,7 +166,7 @@ fn help() {
         }
         println!();
     }
-    println!("{}  --lang CODE   --channel stable|test|dev   --serial NUMBER   --json   --help", bold(&t("cli-options")));
+    println!("{}  --lang CODE   --channel stable|test|dev   --serial NUMBER   --beside --size GiB   --replace   --json   --help", bold(&t("cli-options")));
 }
 
 /// The program is made the last one before anything else, as the window's; it goes on by itself in the new one.
@@ -269,7 +278,7 @@ impl Cli {
     fn checks(&self) -> engine::Res<(scan::Device, Facts)> {
         let d = self.pick()?;
         let stop = Stop::default();
-        let mut f = Facts { storage: d.storage, battery: work::battery(&d), rates: work::rates(&d), meta: meta::versions(&d), unlocked: None, taken: headset::addresses_taken() };
+        let mut f = Facts { storage: d.storage, battery: work::battery(&d), rates: work::rates(&d), meta: meta::versions(&d), unlocked: None, taken: headset::addresses_taken(), layout: String::new() };
         f.unlocked = Some(work::unlocked(&d, &stop)?);
         let mut last = String::new();
         loop {
@@ -329,25 +338,51 @@ impl Cli {
         title(1, "part-headset");
         let (d, mut f) = self.checks()?;
         self.version_known = f.meta.is_some();
-        title(2, "part-backup");
-        let saves = self.keep_saves(&d.serial, System::Horizon, &f.meta.as_ref().map(|v| v.name.clone()).unwrap_or_default())?;
-        println!("{}\n", bold(&t("backup")));
-        let size = backup::estimate(&d);
-        println!(
-            "  {}  {}   {}",
-            bold("1"),
-            t("backup-yes"),
-            size.map_or(String::new(), |n| format!("{}, {}", tf("at-most", &[&bytes(n.file)]), tf("minutes", &[&(n.seconds() / 60 + 1).to_string()])))
-        );
-        println!("  {}  {}   {}\n", bold("2"), t("backup-no"), t("cli-everything-lost"));
-        let mut kept = None;
-        if !self.o.yes && ask(&t("cli-choice")) == "1" {
-            let folder = self.o.to.clone().unwrap_or(self.set.backups.clone());
-            let other = ask(&tf("cli-folder", &[&folder.to_string_lossy()]));
-            kept = Some(self.save(&d, if other.is_empty() { folder } else { other.into() }, &f.meta.clone().unwrap_or_default())?);
+        if self.o.beside && self.o.replace {
+            return Err(Fault::Other("--beside and --replace cannot be combined".into()));
         }
-        self.meta(&d.serial, &mut f, kept.clone(), saves.clone())?;
-        self.confirm(&d.serial, f.storage, kept, saves)
+        if self.o.beside {
+            // Install beside Horizon OS: keep Horizon OS and its data, no wipe.
+            println!("{}\n", bold(&t("install-beside")));
+            self.confirm_beside(&d.serial, f.storage)
+        } else {
+            title(2, "part-backup");
+            let saves = self.keep_saves(&d.serial, System::Horizon, &f.meta.as_ref().map(|v| v.name.clone()).unwrap_or_default())?;
+            println!("{}\n", bold(&t("backup")));
+            let size = backup::estimate(&d);
+            println!(
+                "  {}  {}   {}",
+                bold("1"),
+                t("backup-yes"),
+                size.map_or(String::new(), |n| format!("{}, {}", tf("at-most", &[&bytes(n.file)]), tf("minutes", &[&(n.seconds() / 60 + 1).to_string()])))
+            );
+            println!("  {}  {}   {}\n", bold("2"), t("backup-no"), t("cli-everything-lost"));
+            let mut kept = None;
+            if !self.o.yes && ask(&t("cli-choice")) == "1" {
+                let folder = self.o.to.clone().unwrap_or(self.set.backups.clone());
+                let other = ask(&tf("cli-folder", &[&folder.to_string_lossy()]));
+                kept = Some(self.save(&d, if other.is_empty() { folder } else { other.into() }, &f.meta.clone().unwrap_or_default())?);
+            }
+            self.meta(&d.serial, &mut f, kept.clone(), saves.clone())?;
+            self.confirm(&d.serial, f.storage, kept, saves)
+        }
+    }
+
+    fn confirm_beside(&mut self, serial: &str, storage: u32) -> engine::Res<()> {
+        title(3, "part-confirm");
+        let size = if self.o.size >= 16.0 { self.o.size } else { 24.0 };
+        println!("{}\n", bad(&t("confirm-beside")));
+        println!("  {}  {}", bad(&t("erased")), t("erased-beside"));
+        println!("  {}  {}", good(&t("kept")), t("kept-text"));
+        println!("  {}  {}", t("beside-size"), format!("{} {}", size, t("unit-gb")));
+        println!("  {}  {}", t("steamos-version"), match self.installs() {
+            web::Channel::Local => format!("{} {}", t("channel-dev"), web::local().map_or(String::new(), |l| l.1)),
+            c => c.name().into(),
+        });
+        println!();
+        self.agree(&t("cli-beside-now"))?;
+        settings::set_running(None);
+        self.go_as(serial, storage, None, None, work::InstallType::Beside, size, false)
     }
 
     /// The games' saves in a file, when there are some and the user wants it: before the headset leaves its system.
@@ -523,18 +558,23 @@ impl Cli {
         self.set.test_versions = r.test;
         self.o.release = !r.dev;
         self.version_known = r.version_known;
-        self.go(&r.serial, 0, r.backup, r.saves)
+        let kind = if r.beside { work::InstallType::Beside } else { work::InstallType::Whole };
+        self.go_as(&r.serial, 0, r.backup, r.saves, kind, if r.size > 0.0 { r.size } else { 24.0 }, r.replace)
     }
 
     fn go(&mut self, serial: &str, storage: u32, kept: Option<PathBuf>, saves: Option<PathBuf>) -> engine::Res<()> {
+        self.go_as(serial, storage, kept, saves, work::InstallType::Whole, 24.0, self.o.replace)
+    }
+
+    fn go_as(&mut self, serial: &str, storage: u32, kept: Option<PathBuf>, saves: Option<PathBuf>, kind: work::InstallType, size: f64, replace: bool) -> engine::Res<()> {
         title(4, "part-install");
         println!("{} {}\n", warn(&t("do-not-unplug")), t("screens-off"));
-        settings::set_running(Some(&Running { serial: serial.into(), test: self.set.test_versions, dev: self.installs() == web::Channel::Local, step: "files".into(), percent: 0, backup: kept.clone(), saves: saves.clone(), begun: false, version_known: self.version_known }));
+        settings::set_running(Some(&Running { serial: serial.into(), test: self.set.test_versions, dev: self.installs() == web::Channel::Local, step: "files".into(), percent: 0, backup: kept.clone(), saves: saves.clone(), begun: false, version_known: self.version_known, beside: kind == work::InstallType::Beside, size, replace }));
         // Ctrl+C would leave a headset half written: it is told so instead
         unsafe { libc::signal(libc::SIGINT, no_stop as *const () as libc::sighandler_t) };
         let _awake = sys::keep_awake();
         let (w, bar) = self.work(serial, work::INSTALL, step_name);
-        let r = w.install();
+        let r = w.install_as(kind, size, replace);
         unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
         bar.end(r.is_ok());
         if let Err(Fault::Told("meta-old", v)) = &r
@@ -673,6 +713,9 @@ impl Cli {
 
     fn restore_steamos(&mut self, p: &std::path::Path) -> engine::Res<()> {
         let serial = self.serial()?;
+        if headset::link() == headset::Link::On && headset::state().map(|k| k.layout == "file").unwrap_or(false) {
+            return Err(Fault::Told("err-restore-dual", Vec::new()));
+        }
         let h = backup::of(p, &serial, System::SteamOS)?;
         println!("{}  {}, {}", bold(&t("restore-steamos")), h.title(), h.made);
         println!("{} {}", bad(&t("confirm")), t("restore-warning"));
@@ -719,7 +762,7 @@ impl Cli {
             let k = k.unwrap_or_default();
             println!(
                 "{}",
-                serde_json::json!({"state": word, "serial": serial, "battery": k.battery, "charging": k.charging, "used": k.used, "size": k.size, "version": k.version, "release": k.release, "previous": k.previous})
+                serde_json::json!({"state": word, "serial": serial, "battery": k.battery, "charging": k.charging, "used": k.used, "size": k.size, "version": k.version, "release": k.release, "previous": k.previous, "layout": k.layout})
             );
             return Ok(());
         }
@@ -749,6 +792,9 @@ impl Cli {
             tf("version", &[&name]),
             next.as_ref().map_or(String::new(), |n| format!(", {}", blue(&tf("version-next", &[n]))))
         );
+        if !k.layout.is_empty() {
+            println!("  {:<11} {}", bold(&t("layout")), t(if k.layout == "file" { "layout-file" } else if k.layout == "whole" { "layout-whole" } else { "layout-unknown" }));
+        }
         if !k.failed.is_empty() {
             println!("\n{}", warn(&tf("reverted-help", &[&crate::words::name("", &k.failed), &name])));
         }
@@ -758,7 +804,7 @@ impl Cli {
         if next.is_some() {
             println!("\n{}", t("cli-to-update"));
         }
-        self.set.saw(Known { serial, storage, battery: k.battery, used: k.used, swap: k.swap, version: name, seen: work::now() });
+        self.set.saw(Known { serial, storage, battery: k.battery, used: k.used, swap: k.swap, version: name, seen: work::now(), layout: k.layout });
         settings::save(&self.set);
         Ok(())
     }
@@ -866,6 +912,9 @@ impl Cli {
 
     fn stock(&mut self) -> engine::Res<()> {
         let from = self.o.backup.clone();
+        if headset::link() == headset::Link::On && headset::state().map(|k| k.layout == "file").unwrap_or(false) {
+            return Err(Fault::Told("err-stock-dual", Vec::new()));
+        }
         let serial = self.serial()?;
         if let Some(p) = &from {
             let h = backup::of(p, &serial, System::Horizon)?;

@@ -56,6 +56,8 @@ pub struct Quest {
     pub seen: usize,
     /// So many starts of the installer end in the system that is there: the cable was out, or its button was held.
     pub strays: usize,
+    /// Install layout: "whole", "file" beside Horizon OS, or "horizon".
+    pub layout: &'static str,
 }
 
 pub type Files = std::collections::BTreeMap<String, (Vec<u8>, u64)>;
@@ -123,6 +125,7 @@ pub fn plug(list: &[(&str, At)]) -> Fake {
         old: false,
         seen: 0,
         strays: 0,
+        layout: if *at == At::SteamOS { "whole" } else { "horizon" },
     });
     *WORLD.lock().unwrap() = Some(World { quests: quests.collect(), ..Default::default() });
     Fake(one)
@@ -345,7 +348,7 @@ pub fn ssh(command: &str) -> Result<String, (i32, String)> {
         }
         let command = command.rsplit("|| exit 78; ").next().unwrap();
         if command.starts_with("quest1-pc state") {
-            return Ok(format!("{{\"battery\": 80, \"used\": 20000000000, \"size\": 56000000000, \"version\": \"1-abcdef0\"}}\n{}\nswap 4294967296\n", q.serial));
+            return Ok(format!("{{\"battery\": 80, \"used\": 20000000000, \"size\": 56000000000, \"version\": \"1-abcdef0\", \"layout\": \"{}\"}}\n{}\nswap 4294967296\n", q.layout, q.serial));
         }
         if command.ends_with("quest1-saves list") {
             if q.old {
@@ -399,7 +402,7 @@ fn answer(what: &str, body: &[u8]) -> (u16, Vec<u8>) {
         let info = |q: &Quest| {
             let system = if q.steamos { json!("steamos") } else if q.job.0 == "restore" { json!("partial") } else { json!(null) };
             let serial = if q.tells { q.serial.as_str() } else { "" };
-            json!({"agent": 2, "serial": serial, "battery": 90, "system": system, "version": "3-abcdef0", "commit": "abcdef0123", "release": "v1.0.0",
+            json!({"agent": 2, "serial": serial, "battery": 90, "system": system, "layout": q.layout, "version": "3-abcdef0", "commit": "abcdef0123", "release": "v1.0.0",
                 "job": q.job.0, "state": q.job.1, "total": 0, "next": 0, "lines": [],
                 "result": {"boot": "x/boot.img", "slot": q.slot}})
         };
@@ -438,7 +441,9 @@ fn answer(what: &str, body: &[u8]) -> (u16, Vec<u8>) {
                 q.done.push(if method == "PUT" { format!("put {}", String::from_utf8_lossy(&body[..body.len().min(q.serial.len())])) } else { path.into() });
                 match path {
                     "/install" | "/repair" | "/rollback" | "/stock" | "/boot" => {
+                        let beside = path == "/install" && String::from_utf8_lossy(body).contains("beside");
                         q.steamos = path != "/stock";
+                        q.layout = if beside { "file" } else if path == "/stock" { "horizon" } else if path == "/boot" { q.layout } else { "whole" };
                         q.job = (path[1..].into(), "done");
                     }
                     "/restore" => (q.steamos, q.job) = (false, ("restore".into(), "copying")),

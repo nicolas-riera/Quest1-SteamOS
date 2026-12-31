@@ -113,6 +113,9 @@ export component Headset-page inherits Body {
         if App.headset == Headset.bootloader : Button { text: T.start-steamos; kind: Kind.primary; clicked => { App.start-steamos(); } }
         if App.headset == Headset.horizon : Button { text: T.install-steamos; kind: Kind.primary; clicked => { App.start(); } }
     }
+    if App.headset == Headset.usb && App.layout != "" : Line {
+        title: App.layout;
+    }
     if App.headset == Headset.usb && App.system-next != "" : Line {
         title: App.update-title;
         Button { text: T.see-news; kind: Kind.primary; clicked => { App.see-update(false); } }
@@ -267,6 +270,7 @@ export component Help-page inherits Body {
             Help-row { name: T.rollback; fate: T.keeps-data; keeps: true; folds: true; enabled: App.previous != "" && !App.at-work; effect: T.rollback-effect; action: T.rollback-do; open: root.open == 2; fold => { root.open = root.open == 2 ? 0 : 2; } acted => { App.rollback(); } }
             Help-row { name: T.restore-steamos; enabled: !App.at-work; fate: T.erases; clicked => { App.go(Page.restore); } }
             Help-row { name: T.reinstall; enabled: !App.at-work; fate: T.erases; clicked => { App.reinstall(); } }
+            if App.dual-boot : Help-row { name: T.change-type; enabled: !App.at-work; fate: T.erases; clicked => { App.change-type(); } }
             Help-row { name: T.to-horizon; enabled: !App.at-work; fate: T.erases; clicked => { App.go(Page.horizon); } }
         }
     }

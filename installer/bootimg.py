@@ -82,18 +82,31 @@ def read(path, n=None):
         return f.read(n) if n else f.read()
 
 
-def is_ours(data):
-    """An Android boot image whose initramfs is ours (it holds /etc/holo-mode, tools/build-boot.sh)."""
-    if data[:8] != b"ANDROID!":
-        return False
+def ramdisk(data):
+    """The decompressed initramfs of an Android boot image (v0 header), or None when it cannot be read."""
+    if len(data) < 4096 or data[:8] != b"ANDROID!":
+        return None
     ksize, _, rsize, _, _, _, _, page = struct.unpack_from("<8I", data, 8)
-    if page not in (2048, 4096, 8192, 16384):
-        return False
+    if page not in (2048, 4096, 8192, 16384) or rsize == 0:
+        return None
     off = page + -(-ksize // page) * page
     try:
-        return b"etc/holo-mode" in gzip.decompress(data[off:off + rsize])
+        return gzip.decompress(data[off:off + rsize])
     except (OSError, EOFError, zlib.error):
-        return False
+        return None
+
+
+def is_ours(data):
+    """An Android boot image whose initramfs is ours (it holds /etc/holo-mode, tools/build-boot.sh)."""
+    rd = ramdisk(data)
+    return rd is not None and b"etc/holo-mode" in rd
+
+
+def has_selector(data):
+    """An image of ours whose initramfs is the dual-boot selector (initrd/init + q1bootmenu). Updates may write it to
+    the boot slots of a dual-boot headset; an older image without the selector must not replace the one that is there."""
+    rd = ramdisk(data)
+    return rd is not None and b"etc/holo-mode" in rd and b"bin/q1bootmenu" in rd and b"dual_saved" in rd
 
 
 def holds(part, image):

@@ -5,6 +5,7 @@ missing inside the container, so vkredirect must fall back to the /run/host copy
 also needs the Android partitions libhybris loads the Adreno driver from.
 """
 from pathlib import Path
+import re
 
 import pytest
 
@@ -95,11 +96,16 @@ def fake_sarek_install(tmp_path):
     (proton / "version").write_text("1\n")
     os.symlink(proton / "files", proton / "files-link")
 
+    # the tool script copies q1-proton as its Proton entry point; give it a stand-in instead of /usr/local/bin/q1-proton
+    shim = tmp_path / "q1-proton"
+    shim.write_text("#!/usr/bin/env python3\n")
+    shim.chmod(0o755)
     tool_script = tmp_path / "quest1-sarek-tool"
     tool_script.write_text(
         script.replace("STEAM=/home/steamos/.local/share/Steam", f"STEAM={steam}")
         .replace("SAREK=/usr/local/share/quest1/dxvk-sarek", f"SAREK={sarek}")
         .replace("chown -R steamos:steamos", "true")
+        .replace("cp /usr/local/bin/q1-proton", f"cp {shim}")
     )
     return tool_script, steam, proton
 
@@ -178,3 +184,14 @@ def test_steam_starts_whatever_the_sarek_tool_does():
     m = re.fullmatch(r"ExecStartPre=-\+/usr/bin/timeout -k (\d+) (\d+) /usr/local/bin/quest1-sarek-tool", lines[0])
     assert m, lines[0]
     assert int(m[1]) + int(m[2]) < 90
+
+
+def test_proton_gets_steamvr_as_the_openxr_runtime():
+    """Beat Saber (Windows OpenXR under Proton) failed with XR_ERROR_RUNTIME_UNAVAILABLE: the native Khronos loader in
+    Steam's pressure-vessel container has no active runtime manifest unless XR_RUNTIME_JSON is set."""
+    m = re.search(r"cat > /usr/local/bin/q1-proton <<'EOF'\n(.*?)\nEOF\n", STEAM, re.S)
+    assert m, "q1-proton is installed by holo-steam-session.sh"
+    src = m.group(1)
+    assert '"XR_RUNTIME_JSON": "/opt/steamvr/steamxr_linuxarm64.json"' in src
+    # the Sarek compatibility tool runs q1-proton instead of copying Proton's own script
+    assert 'cp /usr/local/bin/q1-proton "$TOOL/proton"' in STEAM

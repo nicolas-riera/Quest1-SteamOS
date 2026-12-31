@@ -56,7 +56,12 @@ def test_guarded_format_refuses_a_dual_boot_headset_and_allows_horizon_only(tmp_
     monkeypatch.setattr(update, "has_dual_layout", lambda p: True)
     with pytest.raises(update.Error, match="holds both"):
         update.guarded_format(str(dev))
-    # a Horizon-only userdata is allowed through on --accept-wipe (the PC app's whole-device path)
+    # A stock, unlabelled userdata is refused too: that is what the guard exists to protect.
+    monkeypatch.setattr(update, "label", lambda p: "")
+    with pytest.raises(update.Error, match="holds both"):
+        update.guarded_format(str(dev))
+    # The user's deliberate layout change (replace) formats it; and a Horizon-only userdata is allowed through.
+    update.guarded_format(str(dev), replace=True)
     monkeypatch.setattr(update, "has_dual_layout", lambda p: False)
     update.guarded_format(str(dev))
 
@@ -87,6 +92,8 @@ def test_beside_image_refuses_too_small_and_nonempty_stale_dir(tmp_path, monkeyp
 def test_beside_image_creates_allocated_image_and_marker(tmp_path, monkeypatch):
     monkeypatch.setattr(update, "detect_layout", lambda dev, top=None: ("horizon", {}))
     monkeypatch.setattr(update.sysroot, "free_space", lambda t: 1 << 40)
+    allocated = []
+    monkeypatch.setattr(update, "posix_fallocate", lambda fd, size: allocated.append(size))
     seen = []
 
     def fake_mkfs(*a):
@@ -101,7 +108,7 @@ def test_beside_image_creates_allocated_image_and_marker(tmp_path, monkeypatch):
     path = update.beside_image(str(tmp_path), 16.0)
     assert path == str(tmp_path / "steamos/holo.img")
     assert os.path.getsize(path) == 16 << 30
-    assert seen and seen[0][0] == "mkfs.ext4"
+    assert allocated == [16 << 30] and seen and seen[0][0] == "mkfs.ext4"
     with open(tmp_path / "steamos/layout.json") as f:
         assert '"format": 1' in f.read()
 
@@ -111,7 +118,7 @@ def test_init_selector_has_one_shot_last_choice_and_horizon_handoff():
     assert "dual_oneshot" in init and "dual_save" in init and "boot_horizon" in init
     assert "rm -f \"$DUAL_DIR/boot-next\"" in init
     # the selector runs only in holo mode, before the root is mounted
-    assert init.index('if [ "$MODE" = holo ]; then\n\t# userdata is mounted') < init.index("phase discover-start")
+    assert init.index("# --- dual boot selection") < init.index("phase discover-start")
     # no partition, slot or misc write is in the selector or handoff
     block = init[init.index("# --- dual-boot selector"):init.index("# --- display smoke test")]
     for bad in ("gpt", "fastboot", "set_active"):
@@ -169,6 +176,11 @@ def test_agent_refuses_wipe_on_file_backed_headset_and_accepts_beside(monkeypatc
             ag.json("GET", "/parts")
         assert ag.json("POST", "/install", {"mode": "beside", "size": 20, "logs": "off"})["state"] == "running"
         assert calls and calls[-1][0] == "install" and calls[-1][1][:4] == ("fresh", "--beside", "--size", "20.0")
+        # A deliberate switch from beside to whole-device is accepted with replace=true.
+        agent.state.update(job=None, state="idle", rc=None)
+        agent.system.update(system="both", layout="file")
+        assert ag.json("POST", "/install", {"wipe": True, "replace": True, "logs": "off"})["state"] == "running"
+        assert calls[-1][1][:3] == ("fresh", "--accept-wipe", "--replace")
     finally:
         srv.shutdown()
         srv.server_close()

@@ -205,7 +205,7 @@ done
 [ -n "$PROTON" ] || exit 0
 rm -rf "$TOOL"
 mkdir -p "$TOOL/files/lib/wine/dxvk/aarch64-windows" "$TOOL/files/lib/wine/dxvk/i386-windows"
-cp "$PROTON/proton" "$TOOL/proton"
+cp /usr/local/bin/q1-proton "$TOOL/proton"
 cp "$PROTON/toolmanifest.vdf" "$TOOL/toolmanifest.vdf"
 chmod 755 "$TOOL/proton"
 # A real __pycache__, so Python does not write bytecode into Steam's Proton folder.
@@ -239,6 +239,107 @@ chown -R steamos:steamos "$STEAM/compatibilitytools.d"
 EOF
 chmod 755 /usr/local/bin/quest1-sarek-tool
 rm -f /usr/local/bin/quest1-bind-sarek
+
+# q1-proton: what the PC games of "Proton with DXVK-Sarek" need around Proton. The tool's script is this file;
+# it sets the Vulkan/VR environment and, most importantly for VR titles, the native Linux OpenXR runtime SteamVR
+# provides. Without XR_RUNTIME_JSON the Khronos loader inside Steam's pressure-vessel container finds no active
+# runtime manifest (no /etc/xdg/openxr in the container and no ~/.config/openxr/1/active_runtime.json), so a
+# Windows OpenXR game (Beat Saber, through wineopenxr) fails with XR_ERROR_RUNTIME_UNAVAILABLE. Proton's own
+# PROTON_VR_RUNTIME only serves its OpenVR path, not OpenXR.
+cat > /usr/local/bin/q1-proton <<'EOF'
+#!/usr/bin/env python3
+"""q1-proton: what this headset needs around the PC games of Steam's tool "Proton with DXVK-Sarek" (docs/games-scouting.md).
+
+  q1-proton VERB ARGS...     as Steam calls it, inside Steam's container
+
+quest1-sarek-tool (device/holo-steam-session.sh) makes the tool, puts this script into it and names it in its manifest. It sets what a game
+gets, and Proton's own script beside it does the rest.
+"""
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+SHIM = "/usr/local/lib/quest1-vk-steam/"
+# in this order: Android's thread-local storage before the driver that uses it. In place of what is preloaded already, Steam's overlay
+PRELOAD = ("/opt/hybris/lib/libbionictls.so", SHIM + "libquest1_vkredirect.so", "/usr/local/share/quest1/games/libquest1_games.so")
+# for a game that asks for it (QUEST1_SNDSIM=1): pauses Steam Audio's simulation thread (src/steamgames/q1_sndsim.c)
+HELPER = "/usr/local/share/quest1/games/q1-sndsim"  # in the container: /run/host/...
+
+
+def in_container(path):
+    """The container has a /usr of its own; ours is at /run/host."""
+    return path if os.path.exists(path) else "/run/host" + path
+
+
+def settings(free_mb):
+    """What a game gets unless its launch options say otherwise. free_mb: MemAvailable as it starts."""
+    return {
+        "QUEST1_VK_REDIRECT": in_container(SHIM + "libvulkan.so.1"),
+        "QUEST1_VKSHIM_WSI": "1",
+        # SteamVR is the OpenXR runtime for Windows VR games run through Proton: the native Khronos loader in
+        # the container otherwise finds no active_runtime.json (Beat Saber: XR_ERROR_RUNTIME_UNAVAILABLE).
+        "XR_RUNTIME_JSON": "/opt/steamvr/steamxr_linuxarm64.json",
+        # PC textures, and none larger than this (src/vklayer-steamvr/quest1_vkshim_bc.c)
+        "QUEST1_VKSHIM_BC": "1",
+        "QUEST1_VKSHIM_BC_MAX": "1024" if free_mb >= 1200 else "512",
+        # each eye at the size the driver recommends: SteamVR's automatic one is 1.5 times its pixels
+        "QUEST1_VR_SIZE": "1224x1360",
+        # What the driver layer claims for SteamVR's sake (default_fake in src/vklayer-steamvr/quest1_compat.c) without VK_EXT_shader_viewport_index_layer:
+        # it drops what a shader does with it. Unity then draws both eyes in one go ("single-pass instancing"), one over the other in one eye's
+        # picture, and the other stays black (Budget Cuts, 2026-12-27). Without the claim it draws them one after the other.
+        "QUEST1_COMPAT_FAKE_EXTS": "VK_KHR_timeline_semaphore,VK_EXT_extended_dynamic_state3,VK_KHR_present_id,VK_KHR_present_wait,VK_EXT_display_control",
+        "DXVK_CONFIG": "d3d11.disableMsaa = True;dxvk.numCompilerThreads = 2;dxvk.numShaderCompilerThreads = 2",
+        "PROTON_DXVK_D3D8": "1",
+        # XNA games (Proton runs them on FNA) take SDL's Vulkan first, and Terraria then waits for ever before its window is shown (2026-12-30)
+        "FNA3D_FORCE_DRIVER": "OpenGL",
+        # a helper for launchers' windows: 144 MB beside a game (2026-12-26)
+        "PROTON_USE_XALIA": "0",
+        # two more that a VR game does nothing with: Unity's crash reporter (x86, so with a translator of its own) and the screen keyboard
+        "WINEDLLOVERRIDES": "unitycrashhandler64.exe,unitycrashhandler32.exe,tabtip.exe=d",
+        # glibc raises both by itself after one large picture was freed, and then keeps up to 64 MB free in each of its heaps
+        "MALLOC_MMAP_THRESHOLD_": "1048576",
+        "MALLOC_TRIM_THRESHOLD_": "1048576",
+    }
+
+
+def command(argv, env, free_mb):
+    """The program and its environment."""
+    env = dict(env, LD_PRELOAD=":".join(in_container(p) for p in PRELOAD))
+    # this process's pid is the one q1-sndsim is given: the game carries it in its environment (Steam's container reparents the game)
+    env["QUEST1_SNDSIM_PID"] = str(os.getpid())
+    for k, v in settings(free_mb).items():
+        env.setdefault(k, v)
+    return [sys.executable, os.path.join(HERE, "proton")] + argv, env
+
+
+def start_sndsim(pid):
+    """q1-sndsim pauses Steam Audio's simulation thread (phonon.dll) 95 % of the time: it takes nearly a whole core. It is started only
+    when a game's launch options ask for it, QUEST1_SNDSIM=1: it stops the thread with ptrace, and not every game should be tried on.
+    QUEST1_SNDSIM_ON and QUEST1_SNDSIM_OFF (ms) change how long it runs and rests. Returns the process, or None."""
+    helper = in_container(HELPER)  # this script runs inside Steam's container
+    if os.environ.get("QUEST1_SNDSIM") != "1" or not os.path.exists(helper):
+        return None
+    try:
+        return subprocess.Popen([helper, "--parent", str(pid)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+    except OSError:
+        return None
+
+
+def available():
+    with open("/proc/meminfo") as f:
+        return next(int(line.split()[1]) >> 10 for line in f if line.startswith("MemAvailable:"))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    start_sndsim(os.getpid())
+    run = command(sys.argv[1:], os.environ, available())
+    os.execve(run[0][0], *run)
+EOF
+chmod 755 /usr/local/bin/q1-proton
 # The `steam` command: hands a steam:// link to the Steam that runs, as SteamOS's own does. Holo has no such command for arm64
 # (only its x86 `steam` package brings one), and what calls it (the power button, steamos-add-to-steam) did nothing on an installed
 # headset (2026-12-23). -ifrunning: it never starts a second Steam, steam.service is the one that starts it.

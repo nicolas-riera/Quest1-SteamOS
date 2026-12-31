@@ -9,7 +9,6 @@
 //
 // OLED note: the mark is small and dim and the panels are blanked on the way out. No partition, boot slot or misc
 // block is touched.
-#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fb.h>
@@ -55,9 +54,18 @@ static void dbg(const char *fmt, ...)
 	char b[256];
 	va_list ap;
 	int n = snprintf(b, sizeof b, "<6>q1bootmenu: ");
+	if (n < 0)
+		n = 0;
+	if (n > (int)sizeof b - 1)
+		n = sizeof b - 1;
 	va_start(ap, fmt);
-	n += vsnprintf(b + n, sizeof b - n - 1, fmt, ap);
+	int m = vsnprintf(b + n, sizeof b - n - 1, fmt, ap);
 	va_end(ap);
+	if (m > 0) {
+		n += m;
+		if (n > (int)sizeof b - 1)
+			n = sizeof b - 1;
+	}
 	if (n < (int)sizeof b - 1)
 		b[n++] = '\n';
 	int fd = open("/dev/kmsg", O_WRONLY);
@@ -119,8 +127,8 @@ static void draw_choice(int horizon)
 		ioctl(fb, FBIOBLANK, FB_BLANK_UNBLANK);
 		lit = 1;
 	}
-	if (ioctl(fb, FBIOPAN_DISPLAY, &fb_v))
-		;; // the panel still shows the last committed frame; not fatal
+	if (ioctl(fb, FBIOPAN_DISPLAY, &fb_v) < 0 && errno != EINTR)
+		dbg("FBIOPAN_DISPLAY failed: %d", errno);
 }
 
 static void open_fb(void)
@@ -130,20 +138,25 @@ static void open_fb(void)
 		if (fb < 0)
 			usleep(100000);
 	}
-	if (fb < 0)
+	if (fb < 0) {
+		dbg("no framebuffer %s", FB_PATH);
 		return;
+	}
 	if (ioctl(fb, FBIOGET_VSCREENINFO, &fb_v) || ioctl(fb, FBIOGET_FSCREENINFO, &fb_f)) {
+		dbg("framebuffer ioctl failed");
 		close(fb);
 		fb = -1;
 		return;
 	}
 	if (fb_v.xres != 2 * PANEL_W || fb_v.yres != PANEL_H || fb_v.bits_per_pixel != 32) {
+		dbg("unexpected framebuffer %dx%d %dbpp", (int)fb_v.xres, (int)fb_v.yres, (int)fb_v.bits_per_pixel);
 		close(fb);
 		fb = -1;
 		return;
 	}
 	void *m = mmap(NULL, fb_f.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fb, 0);
 	fb_mem = m == MAP_FAILED ? MAP_FAILED : (uint8_t *)m;
+	dbg("framebuffer %dx%d %dbpp", (int)fb_v.xres, (int)fb_v.yres, (int)fb_v.bits_per_pixel);
 }
 
 static int key_supported(int fd, int code)

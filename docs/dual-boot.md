@@ -225,3 +225,28 @@ installed or booted on a headset. The boot partitions and Meta's boot image have
   recovery handling once our image replaces Meta's boot image (the prototype keeps Meta's boot partitions untouched);
   slot-`b` paths in `device/holo-android-*.sh`; swap location/sizing for a file-backed install; installer/app
   flags in the Rust app; dual-boot backups.
+
+
+## 2026-12-31: working cutover and rollback notes
+
+The dual-boot cutover was completed on the development headset (slot `b` active):
+
+- Android-initialized `userdata` (`/dev/sda10`) holds `/data/steamos/holo.img` and `layout.json`.
+  The image was grown online to 46 GiB (`49392123904` bytes, `layout.json` updated) after the first
+  28 GiB image filled up and Steam reported `errno 28`.
+- `boot_b` holds the selector image (`work/dual-gadget.img`, sha256 `4d613df0...42ccd`), including
+  the 2026-12-31 USB-gadget cleanup before Horizon handoff and `q1bootmenu` fixes. `boot_a` holds
+  the stock image from the in-SteamOS update. Both stock images are backed up on the laptop SD card:
+  `/mnt/mmc-SN512_0x194acf63-part1/quest1-backup-20261228/`.
+- The selector boots SteamOS from the image (`boot-last=steamos`, `boot-next` consumed) and hands
+  over to Horizon OS by mounting `system_<slot>` read-only and `switch_root`; it writes no partition
+  table, slot or `misc`.
+- An in-SteamOS update to `4-6485651` replaced the boot slots with stock SteamOS images (no selector).
+  The selector image was reflashed to `boot_b` and booted through. Release or update boot images
+  without the selector must not replace the selector on a file-backed layout: `installer/update.py`
+  checks `bootimg.has_selector()` and keeps the existing selector image/slot in that case.
+- **Rollback:** flash the saved `boot_a.img` and `boot_b.img` back to `boot_a`/`boot_b` from the SD
+  card, and if needed restore the old SteamOS userdata tarball on the laptop; or use the app/CLI
+  `--replace` path to convert the dual-boot headset to a whole-device SteamOS install. The old
+  rollback note (`work/ROLLBACK.md`) describes the pre-cutover 28 GiB image and is stale; see the
+  SD card backup folder for current images and the `steamos-userdata-20261228.tar.zst` tarball.

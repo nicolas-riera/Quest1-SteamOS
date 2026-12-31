@@ -191,6 +191,15 @@ def versions(top="/sysroot", running="/run/quest1-root"):
     }
 
 
+def layout():
+    """How SteamOS is installed: "file" beside Horizon OS, "whole" alone, or "" when nothing says."""
+    if os.path.isfile("/userdata/steamos/layout.json") and os.path.isfile("/userdata/steamos/holo.img"):
+        return "file"
+    if os.path.isdir("/sysroot/quest1") or os.path.isfile("/sysroot/quest1/boot/default"):
+        return "whole"
+    return ""
+
+
 def old_pads(folder="/run/q1track"):
     """The connected Touch controllers that do nothing because their firmware is too old (issue #267, fakelogd's lists): [hand, version]."""
     old = dict(line.split() for line in read(folder + "/ctlfirmware").splitlines() if len(line.split()) == 2)
@@ -208,6 +217,7 @@ def state(psy="/sys/class/power_supply"):
         "used": (s.f_blocks - s.f_bfree) * s.f_frsize, "size": s.f_blocks * s.f_frsize,
         "asleep": os.path.exists("/run/quest1-standby"),
         "old_pads": old_pads(),
+        "layout": layout(),
     }, **versions())
 
 

@@ -54,6 +54,8 @@ pub struct Known {
     pub version: String,
     /// Unix time.
     pub seen: u64,
+    /// How SteamOS is installed: "file" beside Horizon OS, "whole" alone, "" when unknown.
+    pub layout: String,
 }
 
 impl Default for Settings {
@@ -184,6 +186,12 @@ pub struct Running {
     pub begun: bool,
     /// Horizon OS' version was on the page: an old one is there because the user wants no update.
     pub version_known: bool,
+    /// Install SteamOS in a file beside Horizon OS instead of a whole-device install.
+    pub beside: bool,
+    /// The beside image size in GiB.
+    pub size: f64,
+    /// A deliberate change from the beside layout to SteamOS only (formats userdata).
+    pub replace: bool,
 }
 
 /// Meta's update at work, before an installation (engine/meta.rs): what the app needs to go on with it after its end.

@@ -9,8 +9,14 @@ accepted the wipe, or POST /update asks for an update of the SteamOS that is the
     GET  /info                 {"agent", "serial": the headset's own number, "userdata": bytes, "mem": bytes, "battery": %, "slot": "a"|"b", "system":
                                 "steamos" | "partial" (an install that was interrupted) | null, "version", "commit",
                                 "release": its tag, "previous", "horizon": {"build", "date"} of Meta's system when no SteamOS is there, "job", "state", "rc", "error", "result"}
+    GET  /info also has "layout": "file" (file-backed SteamOS beside Horizon OS), "whole" (whole-device SteamOS),
+                               "horizon" (Horizon OS userdata only) or "unknown" (blank or unrecognised medium)
     POST /install              body {"wipe": true, "logs": "on"|"off", "time": the PC's Unix time}: format userdata and
-                               install; one that was interrupted goes on. "wipe" is the user's explicit yes. This one,
+                               install; one that was interrupted goes on. "wipe" is the user's explicit yes.
+                               body {"mode": "beside", "size": GiB}: install SteamOS in userdata/steamos/holo.img beside
+                               Horizon OS without formatting userdata; size 16..1024 GiB (default 24).
+                               body {"wipe": true, "replace": true}: deliberately change a dual-boot headset to a
+                               whole-device SteamOS, formatting userdata (Horizon OS data is lost).
                                /update and /repair take "channel": "test", or "base": "http://127.0.0.1:PORT/", a version
                                built on the PC, which serves it there
     POST /update               body {"time"}: update the SteamOS on userdata to the published version
@@ -119,21 +125,12 @@ def build_of(path):
 
 def look():
     import update
-    kind, more = update.look(A.userdata)
+    kind, more, layout = update.look_with_layout(A.userdata)
     system.clear()
     system.update({"system": kind}, **more)
-    # the layout marker in the message: old clients still see "system" as null/steamos; new clients can read layout
-    if kind in ("both", "both-partial"):
-        system["layout"] = "file"
-    elif kind == "steamos":
-        system["layout"] = "whole"
-    elif kind is None:
-        # distinguish Horizon-only userdata from a truly blank or foreign disk without changing the old "system": null
-        try:
-            lay = update.detect_layout(A.userdata)[0]
-        except Exception:
-            lay = None
-        system["layout"] = "horizon" if lay == "horizon" else "unknown"
+    # What /info says of the layout: whole-device SteamOS, a file-backed SteamOS beside Horizon OS,
+    # Horizon OS only, or an unknown/blank medium.
+    system["layout"] = layout
     if kind is None:
         system["horizon"] = horizon()
 
@@ -523,8 +520,10 @@ class H(BaseHTTPRequestHandler):
     @staticmethod
     def boot_image():
         import argparse as ap
+        import bootimg
         import update
-        rel = (state.get("result") or {}).get("boot")
+        res = state.get("result") or {}
+        rel = res.get("boot")
         if state["state"] == "running" or not rel:
             return None
         if system.get("layout") == "file":
@@ -544,7 +543,17 @@ class H(BaseHTTPRequestHandler):
                 if subprocess.run(["mount", "-t", "ext4", "-o", "ro,noload", loop, m2], stderr=subprocess.DEVNULL).returncode:
                     return None
                 with open(os.path.join(m2, rel), "rb") as f:
-                    return f.read()
+                    data = f.read()
+                if bootimg.has_selector(data):
+                    return data
+                # an older version's stock boot image: keep the selector already in the active slot
+                slot = bootimg.cmdline_slot() or "a"
+                part = bootimg.partition("boot_" + slot)
+                if part:
+                    cur = bootimg.read(part, 64 << 20)
+                    if bootimg.has_selector(cur):
+                        return cur.rstrip(b"\0")
+                return None
             finally:
                 if m2:
                     subprocess.run(["umount", m2], stderr=subprocess.DEVNULL)
@@ -606,9 +615,11 @@ class H(BaseHTTPRequestHandler):
                 else:
                     if b.get("wipe") is not True:
                         return self.reply(403, {"error": "the user has not accepted the wipe"})
-                    if system.get("system") in ("both", "both-partial") or system.get("layout") == "file":
-                        return self.reply(409, {"error": "this headset also holds Horizon OS; use mode=beside"})
-                    ok = start_job(name, "fresh", "--accept-wipe", "--logs", "off" if b.get("logs") == "off" else "on", *source)
+                    replace = b.get("replace") is True
+                    if not replace and (system.get("system") in ("both", "both-partial") or system.get("layout") == "file"):
+                        return self.reply(409, {"error": "this headset also holds Horizon OS; use mode=beside or replace"})
+                    extra = ["--replace"] if replace else []
+                    ok = start_job(name, "fresh", "--accept-wipe", *extra, "--logs", "off" if b.get("logs") == "off" else "on", *source)
             elif name == "stock":
                 if system.get("layout") == "file":
                     return self.reply(409, {"error": "this headset also holds Horizon OS; return to stock is not allowed"})

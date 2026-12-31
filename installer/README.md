@@ -167,8 +167,11 @@ python3 installer/remote.py install --beside --size 24     # from the micro Linu
 ```
 
 `installer/update.py fresh --beside --top MOUNTED_USERDATA --size 24` does the same without the PC. A dual-boot
-headset is refused by the ordinary `--accept-wipe` path, by `POST /stock` and by backup/restore. The boot selector
-is in `initrd/init` (`q1bootmenu`); this path has not been booted on a headset yet.
+headset is refused by the ordinary `--accept-wipe` path, by `POST /stock` and by backup/restore; changing it
+deliberately to SteamOS only uses `--accept-wipe --replace` (which formats userdata and loses Horizon OS data).
+The boot selector is in `initrd/init` (`q1bootmenu`); this path has now been booted on the development headset
+(see `docs/dual-boot.md`, 2026-12-31). The PC app offers both install types and a switch from dual-boot to
+SteamOS only (`install-type` on the confirmation page, `change-type` in Help).
 
 ## By hand (Linux, WSL)
 
