@@ -2,6 +2,7 @@
 // for each interface:
 //
 // - The display rate that a slow game is told (quest1_games_rate.h). QUEST1_VR_RATE=off leaves it alone.
+// - QUEST1_VR_PACE=2: a picture in every second refresh (quest1_games_pace.h). Off unless asked for.
 // - QUEST1_VR_SIZE=1224x1360: the picture of each eye, when SteamVR's own is larger. SteamVR takes a picture of any size.
 //
 // Where the functions sit in each version was read from the calls in Proton 11's own vrclient.so (2026-12-26). A version that is not
@@ -19,6 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "quest1_games_pace.h"
 #include "quest1_games_rate.h"
 
 #define VR_DISPLAY_FREQUENCY 2002 // Prop_DisplayFrequency_Float
@@ -136,6 +138,32 @@ static void vr_get_size(vr_table *this, uint32_t *width, uint32_t *height)
 	}
 }
 
+static vr_table *_Atomic vr_system; //!< IVRSystem_012 to _021: GetTimeSinceLastVsync is its sixth function
+#define VR_SINCE_VSYNC 5
+
+//! Before SteamVR is asked for the head's place, so that the place is a fresh one
+static void vr_pace(void)
+{
+	static struct pace pace;
+	static bool read_it;
+	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+	vr_table *system = atomic_load(&vr_system);
+	if (!system || pthread_mutex_trylock(&lock))
+		return;
+	if (!read_it)
+		pace = pace_of(getenv("QUEST1_VR_PACE")), read_it = true;
+	double wait = 0;
+	if (pace.every) {
+		float since = -1;
+		uint64_t count = 0;
+		if (((bool (*)(vr_table *, float *, uint64_t *))(*system)[VR_SINCE_VSYNC])(system, &since, &count))
+			wait = pace_wait(&pace, vr_now(), count, since);
+	}
+	pthread_mutex_unlock(&lock);
+	if (wait > 0)
+		nanosleep(&(struct timespec){0, (long)(wait * 1e9)}, NULL);
+}
+
 static int vr_wait_poses(vr_table *this, void *render, uint32_t renders, void *game, uint32_t games)
 {
 	int (*real)(vr_table *, void *, uint32_t, void *, uint32_t) =
@@ -143,6 +171,8 @@ static int vr_wait_poses(vr_table *this, void *render, uint32_t renders, void *g
 	static struct rate rate = RATE_INIT;
 	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 	const bool first = !vr_inside;
+	if (first)
+		vr_pace();
 	vr_inside = true;
 	int r = real(this, render, renders, game, games);
 	vr_inside = !first;
@@ -160,6 +190,9 @@ static void *vr_get_interface(vr_table *this, const char *name, int *error)
 	vr_table *o = ((void *(*)(vr_table *, const char *, int *))vr_original(this, (void *)vr_get_interface))(this, name, error);
 	struct vr_slots s;
 	if (o && name && vr_slots_of(name, &s)) {
+		unsigned v;
+		if (sscanf(name, "IVRSystem_%3u", &v) == 1 && v >= 12 && v < 22)
+			atomic_store(&vr_system, o);
 		if (s.rate >= 0)
 			vr_replace(o, s.rate, (void *)vr_get_float);
 		if (s.size >= 0)
