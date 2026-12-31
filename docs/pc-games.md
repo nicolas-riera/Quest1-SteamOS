@@ -210,7 +210,7 @@ A Windows OpenXR game's calls go `openxr_loader.dll` → `wineopenxr` → the na
 container has no `active_runtime.json`, and `PROTON_VR_RUNTIME` only names Proton's OpenVR path, so `xrCreateInstance`
 failed with `XR_ERROR_RUNTIME_UNAVAILABLE` and Beat Saber sat running without VR. `q1-proton` now points `XR_RUNTIME_JSON`
 at SteamVR's `steamxr_linuxarm64.json` (through `in_container()`, `/run/host/opt/steamvr/...` inside pressure-vessel),
-still overridable from a game's launch options.
+still overridable from a game's launch options. Measured on the headset 2026-12-31: Beat Saber's `Player.log` reached `XR_SESSION_STATE_VISIBLE` with no `XR_ERROR_RUNTIME_UNAVAILABLE`.
 
 ## Terraria: OpenGL for XNA games (2026-12-30)
 
