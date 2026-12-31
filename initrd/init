@@ -208,7 +208,7 @@ boot_horizon() {
 	G=/sys/kernel/config/usb_gadget/g1
 	if [ -d "$G" ]; then
 		echo "" > "$G/UDC" 2>/dev/null
-		rm -f "$G/os_desc" 2>/dev/null
+		rmdir "$G/os_desc" 2>/dev/null
 		for f in "$G"/configs/*/*; do [ -L "$f" ] && rm -f "$f"; done
 		rmdir "$G"/configs/*/strings/* 2>/dev/null
 		rmdir "$G"/configs/*/strings 2>/dev/null
@@ -281,8 +281,9 @@ if [ "$MODE" = holo ]; then
 			umount /data 2>/dev/null
 			Q1_FORCE_IMAGE=1
 		fi
-	elif [ -n "$MOUNTED" ] && whole_steamos /data; then
-		# whole-device SteamOS (or an interrupted install in its tree): normal path below
+	elif [ -n "$MOUNTED" ] && { whole_steamos /data || [ "$(blkid -s LABEL -o value "$UD" 2>/dev/null)" = steamos ]; }; then
+		# whole-device SteamOS, or userdata that our installer labelled and has not finished making:
+		# never hand it to Android (vold would adopt it as an empty /data). Normal path below.
 		umount /data 2>/dev/null
 	elif [ -n "$MOUNTED" ]; then
 		# Fresh/blank userdata (Android's first start) or an Android-only headset: start Horizon OS so

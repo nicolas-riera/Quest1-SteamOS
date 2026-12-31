@@ -3946,7 +3946,7 @@ mod tests {
         app.invoke_go(Page::Help);
         // once Horizon OS is back, that installation is not gone on with: it would erase it. Another headset's still is
         for (whose, stays) in [("A1", false), ("B1", true)] {
-            settings::set_running(Some(&settings::Running { serial: whose.into(), test: false, dev: false, step: "files".into(), percent: 0, backup: None, saves: None, begun: true, version_known: false }));
+            settings::set_running(Some(&settings::Running { serial: whose.into(), test: false, dev: false, step: "files".into(), percent: 0, backup: None, saves: None, begun: true, version_known: false, beside: false, size: 0.0, replace: false }));
             settings::whole("A1");
             assert_eq!(settings::running().is_some(), stays);
         }
@@ -3988,7 +3988,7 @@ mod tests {
         ] {
             let _f = plug(&[("A1", at)]);
             let mut sc = open(Page::None);
-            settings::set_running(Some(&settings::Running { serial: whose.into(), test: false, dev: false, step: "files".into(), percent: 0, backup: None, saves: None, begun: true, version_known: false }));
+            settings::set_running(Some(&settings::Running { serial: whose.into(), test: false, dev: false, step: "files".into(), percent: 0, backup: None, saves: None, begun: true, version_known: false, beside: false, size: 0.0, replace: false }));
             with(|s| {
                 s.pick = Some(scan::Device { serial: whose.into(), mode: scan::Mode::Bootloader, product: scan::PRODUCT.into(), name: String::new(), storage: 0 });
                 s.stopped(kind, String::new(), String::new());

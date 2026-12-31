@@ -276,7 +276,7 @@ def test_state(tmp_path):
         (tmp_path / n).write_text(t + "\n")
     s = pc.state(str(tmp_path))
     assert s["battery"] == 57 and s["charging"] is False and 0 < s["used"] <= s["size"]
-    assert set(s) == {"battery", "charging", "used", "size", "version", "release", "previous", "previous_release", "asleep", "failed", "next", "old_pads"}
+    assert set(s) == {"battery", "charging", "used", "size", "version", "release", "previous", "previous_release", "asleep", "failed", "next", "old_pads", "layout"}
     (tmp_path / "usb/online").write_text("1\n")  # full, or slower than it is used: the power still comes in
     assert pc.state(str(tmp_path))["charging"] is True
 

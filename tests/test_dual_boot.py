@@ -89,6 +89,44 @@ def test_beside_image_refuses_too_small_and_nonempty_stale_dir(tmp_path, monkeyp
         update.beside_image(str(tmp_path), 8.0)
 
 
+def test_beside_image_resumes_its_own_leftovers_and_refuses_foreign_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(update, "detect_layout", lambda dev, top=None: ("horizon", {}))
+    monkeypatch.setattr(update.sysroot, "free_space", lambda t: 1 << 40)
+    seen = []
+
+    def fake_mkfs(*a):
+        seen.append(a)
+        with open(a[-1], "r+b") as f:
+            f.seek(1080)
+            f.write(b"\x53\xef")
+
+    monkeypatch.setattr(update, "run", fake_mkfs)
+    monkeypatch.setattr(update, "posix_fallocate", lambda fd, size: None)
+    d = tmp_path / "steamos"
+    d.mkdir()
+    # a cut write left holo.img.new and an unmarked, completed holo.img: both are ours to resume
+    (d / "holo.img.new").write_bytes(b"partial")
+    ext4_file(d / "holo.img")
+    assert update.beside_image(str(tmp_path), 16.0) == str(d / "holo.img")
+    assert not (d / "holo.img.new").exists()
+    assert seen and seen[0][0] == "mkfs.ext4"
+    with open(d / "layout.json") as f:
+        assert '"format": 1' in f.read()
+
+    # a foreign file in the folder is still refused
+    (d / "not-ours").write_text("x")
+    (d / "layout.json").unlink()
+    with pytest.raises(update.Error, match="not a valid file-backed layout"):
+        update.beside_image(str(tmp_path), 16.0)
+
+
+def test_init_does_not_hand_a_steamos_labelled_userdata_to_android():
+    init = open(os.path.join(ROOT, "initrd/init"), encoding="utf-8").read()
+    assert 'blkid -s LABEL -o value "$UD"' in init
+    assert '"$(blkid -s LABEL -o value "$UD" 2>/dev/null)" = steamos' in init
+    assert 'rmdir "$G/os_desc"' in init
+
+
 def test_beside_image_creates_allocated_image_and_marker(tmp_path, monkeypatch):
     monkeypatch.setattr(update, "detect_layout", lambda dev, top=None: ("horizon", {}))
     monkeypatch.setattr(update.sysroot, "free_space", lambda t: 1 << 40)

@@ -204,7 +204,7 @@ def test_what_writes_to_the_kernels_log_knows_the_switch(m):
     look = {"device/holo-perf.sh", "src/memguard/q1_memguard.c", "src/q1led/q1led.c"}
     never_started = {"src/hangwatch/q1_hangwatch.c"}
     # no system runs there, so no setting: the start before the root is mounted, a charge with the headset off. A few lines, in RAM
-    before_or_after = {"initrd/init", "initrd/q1charger.c", "device/q1-charge-poweroff.sh"}
+    before_or_after = {"initrd/init", "initrd/q1bootmenu.c", "initrd/q1charger.c", "device/q1-charge-poweroff.sh"}
     assert writers - {"device/q1-log.py"} == look | never_started | before_or_after
     for name in look:
         assert re.search(r"q1_log_enabled|/etc/quest1/log\.conf", Path(ROOT, name).read_text(encoding="utf-8")), name

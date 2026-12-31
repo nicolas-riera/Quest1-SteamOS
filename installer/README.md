@@ -161,19 +161,20 @@ A server's addresses are asked side by side, IPv6 and IPv4 in turn, 0.3 s apart,
 15 s each, and the headset gives a download up after 20 s without a byte: on a network whose IPv6 leads nowhere, `holo.tar.zst`, whose server has two IPv6 addresses
 before its IPv4 ones, timed out at every try, while GitHub, which has none, answered. With IPv6 turned off in their Windows, the reporter's installation went on.
 
-## Beside Horizon OS (draft)
+## Beside Horizon OS
 
-The draft in `feat/dual-boot-selector` (issue #72) keeps Horizon OS's userdata intact and puts SteamOS in
+The dual-boot path (issue #72) keeps Horizon OS's userdata intact and puts SteamOS in
 `/data/steamos/holo.img`:
 
 ```sh
-python3 installer/remote.py install --beside --size 24     # from the micro Linux: no outer format, no boot flash
+python3 installer/remote.py install --beside --size 24            # keep Horizon OS; flash the selector to boot slots
+python3 installer/remote.py install --accept-wipe --replace        # deliberately switch to SteamOS only
 ```
 
 `installer/update.py fresh --beside --top MOUNTED_USERDATA --size 24` does the same without the PC. A dual-boot
 headset is refused by the ordinary `--accept-wipe` path, by `POST /stock` and by backup/restore; changing it
 deliberately to SteamOS only uses `--accept-wipe --replace` (which formats userdata and loses Horizon OS data).
-The boot selector is in `initrd/init` (`q1bootmenu`); this path has now been booted on the development headset
+The boot selector is in `initrd/init` (`q1bootmenu`); this path has been booted on the development headset
 (see `docs/dual-boot.md`, 2026-12-31). The PC app offers both install types and a switch from dual-boot to
 SteamOS only (`install-type` on the confirmation page, `change-type` in Help).
 

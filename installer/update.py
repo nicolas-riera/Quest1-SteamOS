@@ -1208,8 +1208,23 @@ def beside_image(top, size_gib):
         return image
     if existing[0] == "both-partial":
         return image
-    if os.path.exists(d) and existing[0] == "horizon" and os.listdir(d):
-        raise Error("%s/steamos exists but is not a valid file-backed layout: refusing to overwrite it" % top)
+    if os.path.exists(d) and existing[0] == "horizon":
+        # Our own interrupted attempt can leave a half-written image, a markerless image (cut between
+        # os.replace and put(marker)), or an old holo.img.new. Anything else is foreign: never overwrite it.
+        allowed = {DUAL_IMAGE, DUAL_IMAGE + ".new", DUAL_MARKER}
+        for name in os.listdir(d):
+            if name not in allowed:
+                raise Error("%s/steamos exists but is not a valid file-backed layout: refusing to overwrite it" % top)
+        if os.path.exists(image) and not dual_layout(top):
+            try:
+                with open(image, "rb") as h:
+                    sb = h.read(2048)
+                if len(sb) < 2048 or sb[1080:1082] != b"\x53\xef" or os.path.getsize(image) < 1 << 20:
+                    raise Error("%s/steamos exists but is not a valid file-backed layout: refusing to overwrite it" % top)
+            except OSError:
+                raise Error("%s/steamos exists but is not a valid file-backed layout: refusing to overwrite it" % top)
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(image + ".new")
     size = int(size_gib * (1 << 30))
     if size < 16 * (1 << 30):
         raise Error("the SteamOS image must be at least 16 GiB (asked %.1f GiB)" % size_gib)
