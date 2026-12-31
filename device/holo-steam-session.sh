@@ -361,7 +361,6 @@ rm -rf "$TOOL.old"
 EOF
 chmod 755 /usr/local/bin/quest1-sarek-tool
 rm -f /usr/local/bin/quest1-bind-sarek
-
 # The `steam` command: hands a steam:// link to the Steam that runs, as SteamOS's own does. Holo has no such command for arm64
 # (only its x86 `steam` package brings one), and what calls it (the power button, steamos-add-to-steam) did nothing on an installed
 # headset (2026-12-23). -ifrunning: it never starts a second Steam, steam.service is the one that starts it.
