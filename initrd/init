@@ -208,6 +208,8 @@ boot_horizon() {
 	G=/sys/kernel/config/usb_gadget/g1
 	if [ -d "$G" ]; then
 		echo "" > "$G/UDC" 2>/dev/null
+		# os_desc is a symlink to configs/c.1; unlink it before rmdir-ing the config
+		[ -L "$G/os_desc" ] && rm -f "$G/os_desc"
 		rmdir "$G/os_desc" 2>/dev/null
 		for f in "$G"/configs/*/*; do [ -L "$f" ] && rm -f "$f"; done
 		rmdir "$G"/configs/*/strings/* 2>/dev/null
@@ -219,7 +221,7 @@ boot_horizon() {
 		rmdir "$G"/strings/* 2>/dev/null
 		rmdir "$G"/strings 2>/dev/null
 		rmdir "$G" 2>/dev/null
-		log "horizon: removed usb gadget"
+		log "horizon: removed usb gadget: $(ls -A "$G" 2>/dev/null)"
 	fi
 	# Android sets up its own /dev, /proc, /sys and USB; hand over with them unmounted
 	log "horizon: switching to system_$slot"

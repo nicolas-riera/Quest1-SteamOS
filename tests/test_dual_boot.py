@@ -125,6 +125,7 @@ def test_init_does_not_hand_a_steamos_labelled_userdata_to_android():
     assert 'blkid -s LABEL -o value "$UD"' in init
     assert '"$(blkid -s LABEL -o value "$UD" 2>/dev/null)" = steamos' in init
     assert 'rmdir "$G/os_desc"' in init
+    assert 'rm -f "$G/os_desc"' in init
 
 
 def test_beside_image_creates_allocated_image_and_marker(tmp_path, monkeypatch):
