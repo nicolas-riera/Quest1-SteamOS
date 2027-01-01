@@ -147,3 +147,4 @@ and small things that belong together in one line. A release's text shows the li
 - With the hands, menus and windows scroll: pinch the thumb and the middle finger, then move up or down; let go while moving and the page goes on, any pinch stops it
 - PC app on Linux: an installation no longer stops at 8% with "The headset was unplugged" on a PC that leaves the headset's network without an address (reported by mrsheepsheep)
 - Windows VR games that use OpenXR, such as Beat Saber, find SteamVR on the headset itself, where they ran without VR (by wolfwolfnuke)
+- A Steam Controller (the 2026 one) paired over Bluetooth no longer stops working after some minutes

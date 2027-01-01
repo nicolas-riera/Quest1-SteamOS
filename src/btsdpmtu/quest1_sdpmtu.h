@@ -1,6 +1,7 @@
 // quest1_sdpmtu: bluetoothd's SDP client channels with a large receive MTU (docs/bluetooth.md, "SDP and the WMR
-// controllers"), and its HID output reports dropped when the link is behind ("A controller lost while the headset looks
-// for others").
+// controllers"), its HID output reports dropped when the link is behind ("A controller lost while the headset looks
+// for others"), and its answers to a controller's feature reports with their whole number ("A Steam Controller that
+// stopped").
 #pragma once
 
 #include <stdint.h>
@@ -37,6 +38,32 @@ static inline int q1_raise_imtu(uint8_t opts[12], uint16_t want)
 	opts[2] = (uint8_t)want;
 	opts[3] = (uint8_t)(want >> 8);
 	return 1;
+}
+
+// struct uhid_event (linux/uhid.h), packed: the type, then in these four first the request's number
+#define Q1_UHID_GET_REPORT 9
+#define Q1_UHID_GET_REPORT_REPLY 10
+#define Q1_UHID_SET_REPORT 13
+#define Q1_UHID_SET_REPORT_REPLY 14
+
+//! The kernel asks a HID device for a feature report, or to set one: 1, and the request's number
+static inline int q1_uhid_asked(const void *event, uint32_t *number)
+{
+	uint32_t head[2];
+	memcpy(head, event, sizeof(head));
+	if (head[0] != Q1_UHID_GET_REPORT && head[0] != Q1_UHID_SET_REPORT)
+		return 0;
+	*number = head[1];
+	return 1;
+}
+
+//! An answer with only the low 8 bits of the number that was asked: 1. Not so since BlueZ 5.85.
+static inline int q1_uhid_cut(const void *event, uint32_t asked)
+{
+	uint32_t head[2];
+	memcpy(head, event, sizeof(head));
+	return (head[0] == Q1_UHID_GET_REPORT_REPLY || head[0] == Q1_UHID_SET_REPORT_REPLY) && head[1] != asked &&
+	       head[1] == (asked & 0xff);
 }
 
 #ifndef _WIN32

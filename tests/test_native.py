@@ -49,6 +49,7 @@ NATIVE = [
     ("src/steamhold/test_steamhold.c", "c", ["-std=gnu11", "-pthread", "-ldl"]),
     ("src/btsdpmtu/test_sdpmtu.c", "c", ["-std=gnu11"]),
     ("src/btsdpmtu/test_hid_output.c", "c", ["-std=gnu11", "-ldl"]),
+    ("src/btsdpmtu/test_uhid_number.c", "c", ["-std=gnu11", "-ldl"]),
     ("src/camtap/test_camtap_pick.c", "c", ["-std=gnu11", "-lm"]),
     ("src/rpspectator/test_wrap_list.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_decode_said.c", "c", ["-std=gnu11"]),
@@ -230,6 +231,7 @@ LINUX_ONLY = {
     "src/v4l2shim/test_spect_client.c": "the two sides talk over a sequenced-packet socket pair",
     # SO_DOMAIN, SOCK_NONBLOCK; it includes quest1_sdpmtu.c whole
     "src/btsdpmtu/test_hid_output.c": "it replaces glibc's writev in bluetoothd",
+    "src/btsdpmtu/test_uhid_number.c": "linux/uhid.h, and it replaces glibc's read and writev in bluetoothd",
     # futexes
     "src/q1track/test_q1hands_wake.c": "the hands' samples are announced with a futex",
     "src/smblinks/test_smblinks.c": "it replaces glibc's fstatat",

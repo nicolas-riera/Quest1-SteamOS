@@ -175,9 +175,10 @@ COMPONENTS = {
                        tests=["tests/test_boot_units.py"], headset="wlan0's time at boot (Meta's cnss-daemon)"),
     "btsdpmtu": dict(owns=["src/btsdpmtu/"], build="host", lang=C,
                      entries=[("src/btsdpmtu/quest1_sdpmtu.c", ["-std=gnu11"])],
-                     tests=["src/btsdpmtu/test_sdpmtu.c", "src/btsdpmtu/test_hid_output.c"],
+                     tests=["src/btsdpmtu/test_sdpmtu.c", "src/btsdpmtu/test_hid_output.c",
+                            "src/btsdpmtu/test_uhid_number.c"],
                      headset="pairing a WMR controller (it works without being turned off and on, and stays while Steam's "
-                             "Bluetooth page looks for devices)"),
+                             "Bluetooth page looks for devices); a Steam Controller (2026) still answering half an hour later"),
     "encore": dict(owns=["src/encore/"], build="holo", tests=["src/encore/test_model.cpp", "src/encore/test_art.cpp", "tests/test_encore.py", "tests/test_encore_apk.py", "tests/test_encore_api.py", "tests/test_quest_saves.py"],
                    headset="the window in the dashboard, Meta's sign-in page, a game's entry in Steam"),
     "xr-ahead": dict(owns=["src/xr-ahead/"], build="holo", tests=["src/xr-ahead/test_place.cpp", "tests/test_xr_ahead.py"],
