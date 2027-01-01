@@ -500,5 +500,6 @@
  "err-restore-dual": "A SteamOS backup cannot be put back on a dual-boot headset: it would overwrite Horizon OS.",
  "err-change-whole": "This headset does not have a dual-boot install to switch.",
  "cli-beside-now": "Install SteamOS beside Horizon OS now?",
- "saves-beside": "Horizon OS는 SteamOS 옆에 자기 데이터를 그대로 두므로 게임 저장 파일은 당분간 이 PC에 있습니다. SteamOS 게임을 설치하거나 나중에 헤드셋 페이지에서 다시 넣으세요"
+ "saves-beside": "Horizon OS는 SteamOS 옆에 자기 데이터를 그대로 두므로 게임 저장 파일은 당분간 이 PC에 있습니다. SteamOS 게임을 설치하거나 나중에 헤드셋 페이지에서 다시 넣으세요",
+ "err-size": "--size는 16에서 1024 사이의 GiB 숫자여야 합니다(요청한 값: {0})"
 }

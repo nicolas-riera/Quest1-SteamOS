@@ -500,5 +500,6 @@
  "err-restore-dual": "A SteamOS backup cannot be put back on a dual-boot headset: it would overwrite Horizon OS.",
  "err-change-whole": "This headset does not have a dual-boot install to switch.",
  "cli-beside-now": "Install SteamOS beside Horizon OS now?",
- "saves-beside": "Horizon OS пази данните си до SteamOS, затова записите на игрите оставят на този компютър засега: инсталирайте SteamOS игра или ги върнете по-късно от страницата на слушалката"
+ "saves-beside": "Horizon OS пази данните си до SteamOS, затова записите на игрите оставят на този компютър засега: инсталирайте SteamOS игра или ги върнете по-късно от страницата на слушалката",
+ "err-size": "--size трябва да е число гигабайта между 16 и 1024 (поискахте {0})"
 }

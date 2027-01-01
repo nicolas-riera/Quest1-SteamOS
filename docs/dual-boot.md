@@ -207,7 +207,8 @@ the sections after this one are where that changed.
   allocated ext4 image inside an existing mounted userdata and never formats the outer file system. The existing
   `initrd/init` loop-mount path (`q1_select`/`q1_mount` on the image) is used unchanged.
 - **Guards:** ordinary whole-device formatting refuses a `userdata` that is not SteamOS-labelled and holds this
-  dual layout (`guarded_format`/`has_dual_layout`). The agent reports `layout: "file"` and `system: "both"` (or
+  dual layout (`guarded_format`/`may_format`, which asks `dual_layout` itself: a valid marker whose image cannot
+  be looked at refuses too). The agent reports `layout: "file"` and `system: "both"` (or
   `both-partial`) from `/info`, refuses ordinary `mode`-less installs on it, refuses backup/restore/stock, and accepts
   `POST /install {"mode":"beside","size":...}`. `remote.py install --beside` passes that mode. Backup/restore of a
   dual-boot headset is deliberately refused until it is layout-aware.

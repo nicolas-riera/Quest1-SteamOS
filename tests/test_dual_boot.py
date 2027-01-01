@@ -63,11 +63,14 @@ def test_guarded_format_refuses_a_dual_boot_headset_and_allows_horizon_only(tmp_
     monkeypatch.setattr(update, "label", lambda p: "")
     with pytest.raises(update.Error, match="may hold both"):
         update.guarded_format(str(dev))
-    # The check itself failing (dirty journal, read-only mount refused) is unknown, not "no dual layout":
-    # the guard fails closed and refuses the format as well (an unreadable device may hold anything).
-    _mount_fail(monkeypatch)
-    with pytest.raises(update.Error, match="cannot be read"):
+    # An ext4 that cannot be mounted read-only (dirty journal) is unknown: the guard fails closed and
+    # refuses — a rw mount would replay its journal. Truly blank media (blkid sees no file system) is
+    # the accepted wipe: --accept-wipe was given for exactly that, and tests/test_update.py depends on it.
+    _mount_fail_no_blkid(monkeypatch)
+    with pytest.raises(update.Error, match="may hold both"):
         update.guarded_format(str(dev))
+    _mount_fail(monkeypatch)
+    update.guarded_format(str(dev))  # blkid sees nothing: blank, the wipe the user accepted
     # The user's deliberate layout change (replace) formats it; and a Horizon-only userdata is allowed through.
     _mount_ok(monkeypatch)
     update.guarded_format(str(dev), replace=True)
@@ -84,8 +87,24 @@ def _mount_ok(monkeypatch):
 
 
 def _mount_fail(monkeypatch):
+    """A read-only mount that fails with no file system on the device (blkid rc=1): blank media."""
     class FailRun:
         def __call__(self, cmd, *a, **k):
+            if cmd and cmd[0] == "blkid":
+                return types.SimpleNamespace(returncode=1)  # no file system at all
+            rc = 1 if "mount" in cmd and "ro,noload" in cmd else 0
+            return types.SimpleNamespace(returncode=rc)
+    monkeypatch.setattr(update.subprocess, "run", FailRun())
+    monkeypatch.setattr(update.sysroot, "is_mount", lambda t: False)
+
+
+def _mount_fail_no_blkid(monkeypatch):
+    """An ext4 that cannot be mounted read-only (blkid sees it, the mount fails): the one case the
+    format guard refuses for unreadability. Blank media (blkid sees nothing) is the accepted wipe."""
+    class FailRun:
+        def __call__(self, cmd, *a, **k):
+            if cmd and cmd[0] == "blkid":
+                return types.SimpleNamespace(returncode=0)  # an ext4 is there
             rc = 1 if "mount" in cmd and "ro,noload" in cmd else 0
             return types.SimpleNamespace(returncode=rc)
     monkeypatch.setattr(update.subprocess, "run", FailRun())
@@ -206,13 +225,22 @@ def test_init_selector_has_one_shot_last_choice_and_horizon_handoff():
 def test_bootmenu_exit_codes_and_timeout(tmp_path):
     src = os.path.join(ROOT, "initrd/q1bootmenu.c")
     out = tmp_path / "menu"
-    subprocess.run(["gcc", "-std=gnu11", "-O2", "-DMENU_TIMEOUT_MS=50", "-DINPUT_DIR=\"/nonexistent\"",
+    # the stdin escape hatch is built only into the test binary (Q1_MENU_TEST): the shipped one has no
+    # pipe to answer, and a regression that turned it back on would fail this test's last line
+    subprocess.run(["gcc", "-std=gnu11", "-O2", "-DQ1_MENU_TEST", "-DMENU_TIMEOUT_MS=50", "-DINPUT_DIR=\"/nonexistent\"",
                     "-DFB_PATH=\"/nonexistent\"", "-DFB_TRIES=1", "-o", str(out), src], check=True)
     assert subprocess.run([str(out), "steamos"], input=b"steamos\n", timeout=3).returncode == 0
     assert subprocess.run([str(out), "horizon"], input=b"steamos\n", timeout=3).returncode == 0
     assert subprocess.run([str(out), "steamos"], input=b"horizon\n", timeout=3).returncode == 1
     assert subprocess.run([str(out), "horizon"], input=b"horizon\n", timeout=3).returncode == 1
     assert subprocess.run([str(out), "steamos"], input=b"", timeout=3).returncode == 2
+    # without Q1_MENU_TEST (the shipped build): stdin is nobody's to answer. With no key devices in the
+    # test tree either, the menu says so (exit 2) and the caller keeps the saved choice — it never read
+    # the piped "horizon" as a choice.
+    plain = tmp_path / "menu-plain"
+    subprocess.run(["gcc", "-std=gnu11", "-O2", "-DMENU_TIMEOUT_MS=50", "-DINPUT_DIR=\"/nonexistent\"",
+                    "-DFB_PATH=\"/nonexistent\"", "-DFB_TRIES=1", "-o", str(plain), src], check=True)
+    assert subprocess.run([str(plain), "steamos"], input=b"horizon\n", timeout=3).returncode == 2
 
 
 def test_agent_refuses_wipe_on_file_backed_headset_and_accepts_beside(monkeypatch):

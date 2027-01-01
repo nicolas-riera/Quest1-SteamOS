@@ -472,6 +472,7 @@
  "saves-later": "The game saves are kept on this PC. Once the games are installed again, put them back from the headset's page.",
  "saves-failed": "The game saves are still on this PC only: {0}",
  "saves-beside": "Horizon OS keeps its data beside SteamOS, so the game saves stay on this PC for now: install a SteamOS game, or put them back from the headset's page later",
+ "err-size": "--size must be a number of GiB between 16 and 1024 (asked {0})",
  "saves-none": "No game saves on this PC",
  "saves-none-there": "No game saves can be read on this headset.",
  "saves-no-game": "None of these games are installed on the headset.",

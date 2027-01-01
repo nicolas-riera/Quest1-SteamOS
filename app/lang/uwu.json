@@ -500,5 +500,6 @@
  "err-restore-dual": "A SteamOS backup cannot be put back on a dual-boot headset: it would overwrite Horizon OS.",
  "err-change-whole": "This headset does not have a dual-boot install to switch.",
  "cli-beside-now": "Install SteamOS beside Horizon OS now?",
- "saves-beside": "Howizon OS keeps its data beside SteamOS, so youw game saves stay on this PC fow now: install a SteamOS game, ow put them back watew fwom the headset's page (ᵕ‿ᵕ)"
+ "saves-beside": "Howizon OS keeps its data beside SteamOS, so youw game saves stay on this PC fow now: install a SteamOS game, ow put them back watew fwom the headset's page (ᵕ‿ᵕ)",
+ "err-size": "--size must be a numbew of GiB between 16 and 1024 (asked {0})"
 }

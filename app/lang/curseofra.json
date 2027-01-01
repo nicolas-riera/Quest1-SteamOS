@@ -500,5 +500,6 @@
  "err-restore-dual": "A SteamOS backup cannot be put back on a dual-boot headset: it would overwrite Horizon OS.",
  "err-change-whole": "This headset does not have a dual-boot install to switch.",
  "cli-beside-now": "Install SteamOS beside Horizon OS now?",
- "saves-beside": "𓁷𓂋𓇋𓎢𓅱𓈖 𓅱𓋴 𓇋𓄿𓅱𓊪 𓇋𓄿𓅱𓎡𓆎𓆎𓊪 𓎡𓄿𓅱𓄿𓄿𓄿𓎡𓆎𓊪 𓄿𓎡𓆎𓊪 𓋴𓄿𓅱𓆎𓊪: 𓇋𓄿𓅱𓋴𓄿𓅱𓎡𓆎𓊪"
+ "saves-beside": "𓁷𓂋𓇋𓎢𓅱𓈖 𓅱𓋴 𓇋𓄿𓅱𓊪 𓇋𓄿𓅱𓎡𓆎𓆎𓊪 𓎡𓄿𓅱𓄿𓄿𓄿𓎡𓆎𓊪 𓄿𓎡𓆎𓊪 𓋴𓄿𓅱𓆎𓊪: 𓇋𓄿𓅱𓋴𓄿𓅱𓎡𓆎𓊪",
+ "err-size": "--size 𓄿𓅱𓄿𓆑 𓋴𓆑𓄿𓆑 𓎡𓄿𓅱𓄿𓄿𓄿𓎡 16 𓆑 1024 ({0})"
 }

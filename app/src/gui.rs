@@ -344,7 +344,7 @@ impl State {
         if !can_beside && self.install_type == 1 {
             a.set_install_type(0);
         }
-        let sizes = [16u32, 20, 24, 28, 32, 40, 48, 56, 64];
+        let sizes = [16u32, 20, 24, 28, 32, 40, 46, 48, 56, 64];
         a.set_beside_sizes(model(sizes.iter().map(|n| format!("{n} {}", t("unit-gb")).into()).collect()));
         a.set_beside_size(sizes.iter().position(|n| (*n as f64 - self.beside_size).abs() < 0.5).unwrap_or(2) as i32);
     }
@@ -357,8 +357,9 @@ impl State {
             3 => 28.0,
             4 => 32.0,
             5 => 40.0,
-            6 => 48.0,
-            7 => 56.0,
+            6 => 46.0,
+            7 => 48.0,
+            8 => 56.0,
             _ => 64.0,
         }
     }
@@ -443,6 +444,14 @@ impl State {
         self.tips();
         if matches!(to, Page::Confirm | Page::Backup | Page::Checks) {
             self.show_installs();
+            // A dual headset's userdata holds Horizon OS: only a beside install can succeed there (the
+            // agent refuses a whole one with a 409). Default to what can work; the user can still pick
+            // Whole deliberately (a replace asks its own consent).
+            let dual = self.facts.layout == "file" || self.known.as_ref().is_some_and(|k| k.layout == "file");
+            if dual && self.install_type == 0 && self.ui().global::<App>().get_can_beside() {
+                self.install_type = 1;
+                self.ui().global::<App>().set_install_type(1);
+            }
         }
         if matches!(to, Page::Headset | Page::Update | Page::Help) {
             self.asked = None;
@@ -1811,9 +1820,10 @@ impl State {
             let r = kept.and_then(|saves| {
                 work.install_as(kind, size, replace)?;
                 // Beside keeps Horizon OS's data: the saves stay on the PC for a whole-device install (or
-                // the headset's page) to put back. Say so, instead of dropping them silently.
+                // the headset's page) to put back. Say so (Fault::Told: shown in the user's language,
+                // logged in English), instead of dropping them silently.
                 if kind != work::InstallType::Whole && saves.is_some() {
-                    return Ok(Some(Err(engine::Fault::Other(t("saves-beside").into()))));
+                    return Ok(Some(Err(engine::Fault::Told("saves-beside", Vec::new()))));
                 }
                 Ok(saves.filter(|_| kind == work::InstallType::Whole).map(|p| work.give_saves(&p)))
             });
@@ -1829,13 +1839,21 @@ impl State {
                 // (SteamOS is on it all the same: they are put there another time, from the headset's page)
                 let ui = self.ui();
                 let a = ui.global::<App>();
-                a.set_saves_failed(matches!(put, Some(Err(_))));
+                // saves-beside (the saves stay on the PC by design on a beside install) is a note, not a
+                // failure: only a real fault gets the warn tint. Beside also tells the layout the install
+                // just made (change_type would refuse until the headset is seen again otherwise).
+                let beside_note = matches!(&put, Some(Err(engine::Fault::Told("saves-beside", _))));
+                a.set_saves_failed(matches!(&put, Some(Err(e)) if !beside_note));
                 if let Some(put) = put {
-                    let said = put.as_ref().map(back_text).unwrap_or_else(|e| tf("saves-failed", &[&e.to_string()]));
-                    if let Err(e) = &put {
+                    let said = put.as_ref().map(back_text).unwrap_or_else(|e| match e {
+                        engine::Fault::Told("saves-beside", _) => t("saves-beside"),
+                        e => tf("saves-failed", &[&e.to_string()]),
+                    });
+                    if let Err(e) = &put
+                        && !matches!(e, engine::Fault::Told("saves-beside", _))
+                    {
                         logs::line(&format!("the saves were not put back: {}", e.english()));
-                    }
-                    a.set_saves_back(said.into());
+                    }                    a.set_saves_back(said.into());
                 }
                 self.saves = None;
                 self.show_saves();
@@ -1843,7 +1861,7 @@ impl State {
                 self.show_course();
                 settings::set_running(None);
                 let who = self.job_who.clone();
-                self.settings.saw(Known { serial: who.clone(), storage: self.facts.storage, seen: work::now(), ..Default::default() });
+                self.settings.saw(Known { serial: who.clone(), storage: self.facts.storage, seen: work::now(), layout: if beside_note { "file" } else { "" }.into(), ..Default::default() });
                 self.settings.chosen = who.clone();
                 if let Some(b) = &self.backup {
                     self.settings.backed_up(&who, b.clone());

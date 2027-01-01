@@ -90,7 +90,18 @@ pub fn run(args: &[String]) -> ExitCode {
             "--report" => o.report = true,
             "--yes" => o.yes = true,
             "--beside" => o.beside = true,
-            "--size" => o.size = it.next().and_then(|s| s.parse::<f64>().ok()).filter(|n| *n >= 16.0).unwrap_or(24.0),
+            "--size" => {
+                // a wrong number is refused, not silently turned into 24 GiB (update.py and the agent
+                // refuse loudly; the CLI must too)
+                let said = it.next();
+                match said.as_deref().map(|s| s.parse::<f64>()) {
+                    Some(Ok(n)) if (16.0..=1024.0).contains(&n) => o.size = n,
+                    _ => {
+                        eprintln!("{}", tf("err-size", &[&said.unwrap_or_default()]));
+                        return ExitCode::from(2);
+                    }
+                }
+            }
             "--replace" => o.replace = true,
             "--version" => {
                 println!("{}", crate::VERSION);

@@ -106,9 +106,11 @@ def ramdisk(data):
     if len(data) < 4096 or data[:8] != b"ANDROID!":
         return None
     ksize, _, rsize, _, _, _, _, page = struct.unpack_from("<8I", data, 8)
-    if page not in (2048, 4096, 8192, 16384) or rsize == 0:
-        return None
+    if page not in (2048, 4096, 8192, 16384) or rsize == 0 or rsize > len(data):
+        return None  # (a header claiming more than the data holds is a corrupt image, not a ramdisk)
     off = page + -(-ksize // page) * page
+    if off >= len(data):
+        return None
     try:
         return gzip.decompress(data[off:off + rsize])
     except (OSError, EOFError, zlib.error):

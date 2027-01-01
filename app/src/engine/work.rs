@@ -735,6 +735,24 @@ impl Work {
         let n = todo.len() as u64 + if what == Flash::Slot { 2 } else { 3 };
         tell(Event::Progress("flash".into(), 1, n));
         let serial = self.back_in_bootloader(agent)?;
+        if what == Flash::Dual {
+            // A dual install overwrites both boot slots: Meta's two images are gone from the headset, and
+            // a dual headset refuses /stock (it would erase Horizon OS's userdata) — so the way back to
+            // Horizon OS would be gone with them. The headset is in the bootloader now: fetch both slots
+            // to the PC first, where a stock restore can flash them back (docs/dual-boot.md's SD-card
+            // copies, made by the app instead of by hand). A slot that will not read is said in the log;
+            // the install goes on (the flash is what the user asked for).
+            for s in ["a", "b"] {
+                let p = sys::cache_dir().join(format!("stock-boot-{s}.img"));
+                if p.exists() {
+                    continue;
+                }
+                match tools::must_fastboot(&serial, &["fetch", &format!("boot_{s}"), &p.to_string_lossy()], 180) {
+                    Ok(_) => self.log(format!("Meta's boot_{s} image kept on the PC: {}", p.display())),
+                    Err(e) => self.log(format!("boot_{s} could not be read for keeping: {e}")),
+                }
+            }
+        }
         if what != Flash::Slot {
             // (which also fills up the count of its starts)
             todo.push(vec!["set_active".into(), self.active(&serial)?]);

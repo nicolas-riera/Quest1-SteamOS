@@ -157,12 +157,14 @@ dual_oneshot() {
 	fi
 }
 
-dual_save() { # choice [force]
+dual_save() { # choice
 	[ "$1" = steamos ] || [ "$1" = horizon ] || return 0
 	# a timeout keeps the saved choice, so saving it again (with its two syncs) on every boot is pointless
-	# writes to the eMMC; only a real choice (a key press) or force=1 rewrites it
-	[ "$2" = force ] || [ "$(dual_saved)" != "$1" ] || return 0
-	echo "$1" > "$DUAL_DIR/boot-last.new" && sync && mv -f "$DUAL_DIR/boot-last.new" "$DUAL_DIR/boot-last" && sync
+	# writes to the eMMC: the caller saves only a real choice (a key press confirmed it) or a one-shot. A
+	# timeout returns the saved choice (dual_run_menu exit 2), which is then already here.
+	[ "$(dual_saved)" = "$1" ] || {
+		echo "$1" > "$DUAL_DIR/boot-last.new" && sync && mv -f "$DUAL_DIR/boot-last.new" "$DUAL_DIR/boot-last" && sync
+	}
 }
 
 # The menu program exits 0 for SteamOS, 1 for Horizon OS, 2 when no key was pressed in time.
@@ -269,6 +271,10 @@ if [ "$MODE" = holo ]; then
 		[ -b "$UD" ] && break
 		sleep 0.5
 	done
+	# The selector's writes are the boot choice files under /data/steamos only; the menu asks before any
+	# of them is written. The mount is rw because a choice must be saved; Horizon OS's own data is not
+	# touched here (its journal replay happens in its own mount at boot_horizon, whose file systems it
+	# then owns).
 	MOUNTED=
 	if [ -b "$UD" ] && mount -t ext4 -o rw,noatime,lazytime "$UD" /data; then MOUNTED=1; fi
 	# Temporarily on a whole-device SteamOS, Android's future /data is the /data subdirectory of the root.
@@ -289,7 +295,7 @@ if [ "$MODE" = holo ]; then
 		if [ -z "$CHOICE" ]; then
 			CHOICE=$(dual_ask)
 			[ "$CHOICE" = horizon ] || [ "$CHOICE" = steamos ] || CHOICE=steamos
-			dual_save "$CHOICE" force
+			dual_save "$CHOICE"
 		fi
 		if [ "$CHOICE" = horizon ]; then
 			log "dual: horizon chosen"

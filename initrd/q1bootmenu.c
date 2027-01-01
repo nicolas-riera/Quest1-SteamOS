@@ -28,6 +28,12 @@
 #ifndef MENU_TIMEOUT_MS
 #define MENU_TIMEOUT_MS 5000
 #endif
+// The whole menu ends on its own after this long, however often a volume key repeats (a held key
+// repeats through the kernel's autorepeat and would otherwise reset the 5 s each time): a headset
+// left on the menu in a pocket does not sit there draining the screen and the battery for ever.
+#ifndef MENU_MAX_MS
+#define MENU_MAX_MS 60000
+#endif
 #ifndef INPUT_DIR
 #define INPUT_DIR "/dev/input"
 #endif
@@ -201,10 +207,14 @@ static int open_keys(int *fds)
 
 static int stdin_is_escape(void)
 {
+#ifdef Q1_MENU_TEST
 	struct stat st;
 	if (fstat(STDIN_FILENO, &st) < 0)
 		return 0;
 	return S_ISFIFO(st.st_mode) || S_ISREG(st.st_mode) || S_ISSOCK(st.st_mode);
+#else
+	return 0;
+#endif
 }
 
 int main(int argc, char **argv)
@@ -219,16 +229,15 @@ int main(int argc, char **argv)
 	int fds[MAXFD], nfd = open_keys(fds);
 	// The user held power+volume-down to get here: those presses are still in the devices' queues (each
 	// holds 64 events). Draining them before the menu starts keeps a held button from being counted as a
-	// choice; a later press is a real one. The drain has a deadline: a stuck key must not eat the menu.
-	{
+	// choice; a later press is a real one. Each device gets its own deadline, so one chatty device cannot
+	// eat the whole drain and leave a later device's held press to be counted.
+	for (int i = 0; i < nfd; i++) {
 		long drain_end = now_ms() + 500;
-		for (int i = 0; i < nfd; i++) {
-			struct input_event ev;
-			while (now_ms() < drain_end) {
-				ssize_t r = read(fds[i], &ev, sizeof ev);
-				if (r != sizeof ev)
-					break;
-			}
+		struct input_event ev;
+		while (now_ms() < drain_end) {
+			ssize_t r = read(fds[i], &ev, sizeof ev);
+			if (r != sizeof ev)
+				break;
 		}
 	}
 	int use_stdin = stdin_is_escape();
@@ -240,11 +249,18 @@ int main(int argc, char **argv)
 		fb = -1;
 	}
 	draw_choice(horizon);
+	long began = now_ms();
 	long end = now_ms() + MENU_TIMEOUT_MS;
 	for (;;) {
 		long left = end - now_ms();
 		if (left <= 0)
 			break;
+		if (now_ms() - began > MENU_MAX_MS) {
+			dbg("menu ran its %d s: the saved choice", MENU_MAX_MS / 1000);
+			horizon = initial;
+			toggled = 0;
+			break;
+		}
 		struct pollfd pf[MAXFD + 1];
 		int nf = 0;
 		for (int i = 0; i < nfd; i++)
@@ -255,7 +271,10 @@ int main(int argc, char **argv)
 		int pr = poll(pf, nf, (int)(left > 200 ? 200 : left));
 		if (pr < 0 && errno != EINTR)
 			break;
-		// a line on stdin is a development/test escape hatch: "steamos" or "horizon"
+		// a line on stdin is a development/test escape hatch ("steamos" or "horizon"): built only into the
+		// test binary (make Q1_MENU_TEST=1), never into the shipped initramfs, where stdin is the kernel's
+		// console and a pipe to this menu is nobody's to answer
+#ifdef Q1_MENU_TEST
 		if (stdin_idx >= 0 && (pf[stdin_idx].revents & (POLLIN | POLLHUP))) {
 			char line[32] = {0};
 			if (fgets(line, sizeof line, stdin)) {
@@ -269,6 +288,7 @@ int main(int argc, char **argv)
 			}
 			use_stdin = 0;
 		}
+#endif
 		for (int i = 0; i < nfd; i++) {
 			if (!(pf[i].revents & POLLIN))
 				continue;

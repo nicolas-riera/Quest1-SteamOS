@@ -36,7 +36,8 @@ accepted the wipe, or POST /update asks for an update of the SteamOS that is the
                                the app connects there and answers "OK\n", then it carries the bytes
     GET  /events?from=N        {"next": M, "lines": [...], "state"}: the running job's output from line N (the
                                "@step"/"@progress" lines drive the app's progress bars)
-    POST /reboot               body {"target": "bootloader" | "" (Android/SteamOS)}
+    POST /reboot               body {"target": "bootloader" | "" (Android/SteamOS) | "horizon" (one-shot
+                               restart into Horizon OS on a dual-boot headset; writes boot-next)}
 
 Development: python3 agent.py --listen 127.0.0.1 --port 8077 --userdata FILE_OR_LOOP_DEVICE [--args "--tree DIR ..."]"""
 import argparse, colorsys, contextlib, json, math, os, queue, re, shlex, socket, struct, subprocess, sys, tempfile, threading, time
@@ -633,6 +634,32 @@ class H(BaseHTTPRequestHandler):
             if state["state"] == "running":
                 return self.reply(409, {"error": "a job is running"})
             target = b.get("target") or ""
+            if target == "horizon" and system.get("layout") == "file":
+                # the one-shot the selector consumes at the next boot: restart into Horizon OS once, the
+                # boot after that goes on with the saved choice. Only a file-backed (dual) headset asks
+                # for this; the selector's boot-next is consumed before it is acted on (initrd/init).
+                # The userdata is mounted by Horizon OS normally; under SteamOS the agent mounts it the
+                # same way q1-pc does: the plain rw mount at the well-known place.
+                ud = userdata_dev()
+                top = tempfile.mkdtemp(prefix="quest1-bootnext-")
+                wrote = False
+                try:
+                    if ud and subprocess.run(["mount", ud, top], stderr=subprocess.DEVNULL).returncode == 0:
+                        try:
+                            d = os.path.join(top, "steamos")
+                            os.makedirs(d, exist_ok=True)
+                            with open(os.path.join(d, "boot-next"), "w") as f:
+                                f.write("horizon\n")
+                            subprocess.run(["sync"])
+                            wrote = True
+                        finally:
+                            subprocess.run(["umount", top], stderr=subprocess.DEVNULL)
+                except OSError:
+                    pass
+                with contextlib.suppress(OSError):
+                    os.rmdir(top)
+                if not wrote:
+                    return self.reply(500, {"error": "the one-shot choice could not be written to the headset's storage; it is not restarted"})
             self.reply(200, {"reboot": target})
             subprocess.run(["sync"])
             time.sleep(0.5)
