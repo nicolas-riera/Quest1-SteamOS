@@ -245,6 +245,13 @@ whole_steamos() {
 	[ -d "$1/quest1" ] || [ -f "$1/usr/lib/systemd/systemd" ] || [ -f "$1/etc/holo-mode" ]
 }
 
+# The installer labels SteamOS's file systems "steamos" (MKFS -L, installer/update.py). The static busybox
+# and this initramfs have no blkid: read the 16-byte volume name from the ext4 superblock instead (offset
+# 1144 = 1024 superblock + 120), which mkfs -L writes. Ext4 is all this initramfs ever looks at.
+fs_label() {
+	dd if="$1" bs=1 skip=1144 count=16 2>/dev/null | tr -d '\0'
+}
+
 
 # --- dual boot selection (before any root is mounted; nothing is written to partitions) --------------------------
 Q1_DUAL=0
@@ -263,7 +270,14 @@ if [ "$MODE" = holo ]; then
 		DUAL_DIR=/data/data/steamos
 		DUAL_IMG=$DUAL_DIR/holo.img
 	fi
-	if [ -n "$MOUNTED" ] && dual_present; then
+	# Whole-device SteamOS first: its label (or /data's own marks) wins over anything inside it. A stale
+	# /data/data/steamos of an older layout must never make the selector offer Horizon OS here, whose
+	# choice would hand this file system to Android's vold (it adopts it as an empty /data).
+	if [ -n "$MOUNTED" ] && { whole_steamos /data || [ "$(fs_label "$UD")" = steamos ]; }; then
+		# whole-device SteamOS, or userdata that our installer labelled and has not finished making:
+		# never hand it to Android (vold would adopt it as an empty /data). Normal path below.
+		umount /data 2>/dev/null
+	elif [ -n "$MOUNTED" ] && dual_present; then
 		Q1_DUAL=1
 		CHOICE=$(dual_oneshot)
 		if [ -z "$CHOICE" ]; then
@@ -283,10 +297,6 @@ if [ "$MODE" = holo ]; then
 			umount /data 2>/dev/null
 			Q1_FORCE_IMAGE=1
 		fi
-	elif [ -n "$MOUNTED" ] && { whole_steamos /data || [ "$(blkid -s LABEL -o value "$UD" 2>/dev/null)" = steamos ]; }; then
-		# whole-device SteamOS, or userdata that our installer labelled and has not finished making:
-		# never hand it to Android (vold would adopt it as an empty /data). Normal path below.
-		umount /data 2>/dev/null
 	elif [ -n "$MOUNTED" ]; then
 		# Fresh/blank userdata (Android's first start) or an Android-only headset: start Horizon OS so
 		# vold/init can initialize its own userdata. It never modifies anything but its own partition.

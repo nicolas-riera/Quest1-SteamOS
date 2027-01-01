@@ -234,11 +234,11 @@ The dual-boot cutover was completed on the development headset (slot `b` active)
 - Android-initialized `userdata` (`/dev/sda10`) holds `/data/steamos/holo.img` and `layout.json`.
   The image was grown online to 46 GiB (`49392123904` bytes, `layout.json` updated) after the first
   28 GiB image filled up and Steam reported `errno 28`.
-- `boot_b` held the selector image (`work/dual-gadget.img`, sha256 `4d613df0…42ccd`); an updated
-  selector image (`work/dual-selector-final.img`, sha256 `c780cab9…34a0`) with the USB-gadget cleanup before
+- `boot_b` held the selector image (`dual-gadget.img`, sha256 `4d613df0…42ccd`); an updated
+  selector image (`dual-selector-final.img`, sha256 `c780cab9…34a0`) with the USB-gadget cleanup before
   the Horizon handoff and the `q1bootmenu` logging/key fixes is built and verified, ready to flash.
-  `boot_a` holds the stock image from the in-SteamOS update. Both stock images are backed up on the laptop SD card:
-  `/mnt/mmc-SN512_0x194acf63-part1/quest1-backup-20261228/`.
+  `boot_a` holds the stock image from the in-SteamOS update. Both stock images are backed up on an SD card
+  of the development PC.
 - The selector boots SteamOS from the image (`boot-last=steamos`, `boot-next` consumed) and hands
   over to Horizon OS by mounting `system_<slot>` read-only and `switch_root`; it writes no partition
   table, slot or `misc`.
@@ -247,7 +247,7 @@ The dual-boot cutover was completed on the development headset (slot `b` active)
   without the selector must not replace the selector on a file-backed layout: `installer/update.py`
   checks `bootimg.has_selector()` and keeps the existing selector image/slot in that case.
 - **Rollback:** flash the saved `boot_a.img` and `boot_b.img` back to `boot_a`/`boot_b` from the SD
-  card, and if needed restore the old SteamOS userdata tarball on the laptop; or use the app/CLI
+  card, and if needed restore the old SteamOS userdata tarball kept with them; or use the app/CLI
   `--replace` path to convert the dual-boot headset to a whole-device SteamOS install.
-  `work/ROLLBACK.md` keeps the current image hashes, the staged selector image and the
+  The development notes keep the current image hashes, the staged selector image and the
   step-by-step restore from `steamos-userdata-20261228.tar.zst` on the SD card.

@@ -20,6 +20,19 @@ def cmdline_slot():
     return None
 
 
+def slot():
+    """The first of the two boot slots that holds an image of ours with the selector, the one that booted
+    first. A dual-boot headset keeps the selector in at least one of them: Meta's updater writes the other
+    one (its stock image), so the selector is not always in the slot that booted this time."""
+    for s in (cmdline_slot() or "a", "b" if (cmdline_slot() or "a") == "a" else "a"):
+        p = partition("boot_" + s)
+        if p:
+            d = read(p, 64 << 20)
+            if has_selector(d):
+                return d
+    return None
+
+
 def partition(name, **how):
     if PARTS:
         return os.path.join(PARTS, name)

@@ -584,9 +584,10 @@ impl Work {
             let body = match kind {
                 InstallType::Beside => json!({"mode": "beside", "size": size, "logs": logs}),
                 InstallType::Whole => {
-                    // On a dual-boot headset, a whole-device install is the deliberate layout change:
-                    // the installer formats userdata (Horizon OS's data is lost) only with replace.
-                    let replace = replace || layout == "file" || info["system"] == "both" || info["system"] == "both-partial";
+                    // A whole-device install on a dual-boot headset is the deliberate layout change: it is
+                    // only sent as replace when the user chose it (the layout-change page sets replace, as
+                    // does a CLI --replace). A resume that lost its kind must not grow one here: the agent
+                    // refuses a bare wipe of a dual headset (409), and that refusal is the safety net.
                     if replace {
                         json!({"wipe": true, "replace": true, "logs": logs})
                     } else {

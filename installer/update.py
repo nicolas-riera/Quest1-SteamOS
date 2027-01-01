@@ -320,11 +320,13 @@ def is_whole_steamos(dev):
 
 
 def has_dual_layout(dev):
-    """Whether DEV holds Horizon OS userdata with our file-backed SteamOS marker. Read-only, no journal replay."""
+    """Whether DEV holds Horizon OS userdata with our file-backed SteamOS marker. Read-only, no journal replay.
+    None when the check itself could not be done (the read-only mount failed): the caller must not take that
+    for "no dual layout" — a dirty journal means unknown contents, and formatting it would be a guess."""
     t = tempfile.mkdtemp(prefix="quest1-dual-check-")
     try:
         if subprocess.run(["mount", "-t", "ext4", "-o", "ro,noload", dev, t], stderr=subprocess.DEVNULL).returncode:
-            return False
+            return None
         return dual_layout(t) is not None
     finally:
         if sysroot.is_mount(t):
@@ -333,13 +335,24 @@ def has_dual_layout(dev):
             os.rmdir(t)
 
 
+def file_backed_device(dev):
+    """Whether DEV holds the file-backed layout, without mounting it for writing (label first, then the read-only check)."""
+    if label(dev) == LABEL:
+        return False  # a whole-device SteamOS: the device is the root, nothing is file-backed here
+    return has_dual_layout(dev) is True
+
+
 def guarded_format(dev, replace=False):
     """An ordinary fresh install has the user's --accept-wipe for Horizon OS, but must not erase a dual-boot headset:
     that one needs a deliberate decision, not the old whole-device path. `replace`: the user deliberately changes the
     install type from beside Horizon OS to SteamOS only, which formats userdata (Horizon OS's data is lost)."""
     lbl = label(dev)
-    if not replace and lbl != LABEL and has_dual_layout(dev):
-        raise Error("%s holds both SteamOS and Horizon OS; refusing to format it (use a deliberate replace flow)" % dev)
+    if replace or lbl == LABEL:
+        return
+    # A labelled device is ours to wipe as the user asked; anything else is only wiped when it is known
+    # not to hold a file-backed SteamOS. Unknown (the check itself failed): refuse, never format.
+    if has_dual_layout(dev) is not False:
+        raise Error("%s may hold both SteamOS and Horizon OS; refusing to format it (use a deliberate replace flow)" % dev)
 
 
 def detect_layout(dev, top=None):
@@ -490,7 +503,7 @@ def look_with_layout(dev):
             return "steamos", {"version": cur, "commit": sr.info(cur).get("commit"), "release": sr.info(cur).get("release"),
                                "previous": previous(sr)}, "whole"
         if sr and State(sr).d.get("fresh"):
-            return "partial", {}, "whole", "whole"
+            return "partial", {}, "whole"
     kind, more = detect_layout(dev)
     if kind in ("both", "both-partial"):
         return kind, more, "file"
@@ -584,7 +597,12 @@ def start(a, fresh):
     """Finds what to install and hands over to the update.py of that very version: the one that is installed may be too
     old to know how its successor is made."""
     if a.whole and a.device and not a.top:
-        check_storage(a.device)
+        if file_backed_device(a.device):
+            # A repair of a dual-boot headset must not e2fsck the outer userdata (Horizon OS's): it would
+            # write corrections into Meta's data and never check the SteamOS image, which is the one in use.
+            log("storage: file-backed layout, the whole device is not fscked (the image is checked at its loop start)")
+        else:
+            check_storage(a.device)
     with mounted(a) as sr, lock(sr):
         if fresh and not State(sr).d.get("fresh"):
             # Before anything that can fail (the network): Android is gone already, and without this the PC's app finds
@@ -756,9 +774,9 @@ def result(sr, vid, slot=None):
         elif ours:
             boot = os.path.relpath(img, sr.top)
         else:
-            s = slot or bootimg.cmdline_slot() or "a"
-            part = bootimg.partition("boot_" + s)
-            if part and bootimg.has_selector(bootimg.read(part, 64 << 20)):
+            # the selector (either slot: Meta's updater writes the one that did not boot), else the
+            # version's own image from the versioned boot file
+            if bootimg.slot() is not None or (s := slot or bootimg.cmdline_slot() or "a") and (part := bootimg.partition("boot_" + s)) and bootimg.has_selector(bootimg.read(part, 64 << 20)):
                 boot = os.path.relpath(img, sr.top)
     event("result", id=vid, commit=sr.info(vid).get("commit"), slot=slot, boot=boot)
 

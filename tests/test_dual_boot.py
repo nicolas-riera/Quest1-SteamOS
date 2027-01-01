@@ -54,13 +54,19 @@ def test_guarded_format_refuses_a_dual_boot_headset_and_allows_horizon_only(tmp_
     dev.write_bytes(b"Android data")
     monkeypatch.setattr(update, "label", lambda p: "data")
     monkeypatch.setattr(update, "has_dual_layout", lambda p: True)
-    with pytest.raises(update.Error, match="holds both"):
+    with pytest.raises(update.Error, match="may hold both"):
         update.guarded_format(str(dev))
     # A stock, unlabelled userdata is refused too: that is what the guard exists to protect.
     monkeypatch.setattr(update, "label", lambda p: "")
-    with pytest.raises(update.Error, match="holds both"):
+    with pytest.raises(update.Error, match="may hold both"):
+        update.guarded_format(str(dev))
+    # The check itself failing (dirty journal, read-only mount refused) is unknown, not "no dual layout":
+    # the guard fails closed and refuses the format as well.
+    monkeypatch.setattr(update, "has_dual_layout", lambda p: None)
+    with pytest.raises(update.Error, match="may hold both"):
         update.guarded_format(str(dev))
     # The user's deliberate layout change (replace) formats it; and a Horizon-only userdata is allowed through.
+    monkeypatch.setattr(update, "has_dual_layout", lambda p: True)
     update.guarded_format(str(dev), replace=True)
     monkeypatch.setattr(update, "has_dual_layout", lambda p: False)
     update.guarded_format(str(dev))
@@ -122,8 +128,14 @@ def test_beside_image_resumes_its_own_leftovers_and_refuses_foreign_files(tmp_pa
 
 def test_init_does_not_hand_a_steamos_labelled_userdata_to_android():
     init = open(os.path.join(ROOT, "initrd/init"), encoding="utf-8").read()
-    assert 'blkid -s LABEL -o value "$UD"' in init
-    assert '"$(blkid -s LABEL -o value "$UD" 2>/dev/null)" = steamos' in init
+    # the label is read from the ext4 superblock: this initramfs has no blkid (busybox has no such applet)
+    assert 'fs_label "$UD"' in init
+    assert '"$(fs_label "$UD")" = steamos' in init
+    # the whole-device check runs before the dual offer: a stale /data/data/steamos of an older layout must
+    # not make the selector offer Horizon OS, whose choice would hand a SteamOS file system to Android
+    label_check = init.index('whole_steamos /data || [ "$(fs_label')
+    dual_check = init.index("dual_present; then")
+    assert 0 < label_check < dual_check
     assert 'rmdir "$G/os_desc"' in init
     assert 'rm -f "$G/os_desc"' in init
 

@@ -1782,6 +1782,17 @@ impl State {
         let beside = !replace && a_ui.get_install_type() == 1 && a_ui.get_can_beside();
         let size = self.chosen_size();
         let (kind, size, replace) = if replace { (work::InstallType::Whole, 24.0, true) } else if beside { (work::InstallType::Beside, size, false) } else { (work::InstallType::Whole, 24.0, false) };
+        // A resume (the app was closed and started again mid-install) goes on with what was chosen then,
+        // not with what the page shows now: the wrong kind would erase Horizon OS (a whole install with
+        // replace) or make a beside one from nothing. The CLI resume does the same (cli.rs). A leftover
+        // Running whose order was not sent yet (begun) is exactly an unfinished installation; a finished
+        // one clears it. Not when the user came from a deliberate layout change (change_from above).
+        let (kind, size, replace) = match settings::running() {
+            Some(r) if !replace && !r.begun && (r.beside || r.replace) => {
+                (if r.beside { work::InstallType::Beside } else { work::InstallType::Whole }, r.size, r.replace)
+            }
+            _ => (kind, size, replace),
+        };
         a_ui.set_replacing_dual(replace);
         self.start(Job::Install, &steps);
         let (folder, version) = (self.settings.backups.clone(), self.settings.known().map(|k| k.version.clone()).unwrap_or_default());

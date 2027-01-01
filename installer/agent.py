@@ -546,13 +546,11 @@ class H(BaseHTTPRequestHandler):
                     data = f.read()
                 if bootimg.has_selector(data):
                     return data
-                # an older version's stock boot image: keep the selector already in the active slot
-                slot = bootimg.cmdline_slot() or "a"
-                part = bootimg.partition("boot_" + slot)
-                if part:
-                    cur = bootimg.read(part, 64 << 20)
-                    if bootimg.has_selector(cur):
-                        return cur.rstrip(b"\0")
+                # an older version's stock boot image: keep the selector already in a slot (either one:
+                # Meta's updater writes the inactive slot, so the selector may not be the slot that booted)
+                cur = bootimg.slot()
+                if cur is not None and bootimg.has_selector(cur):
+                    return cur.rstrip(b"\0")
                 return None
             finally:
                 if m2:
