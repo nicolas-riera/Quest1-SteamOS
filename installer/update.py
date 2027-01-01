@@ -149,7 +149,7 @@ def mounted(a):
         # image: every other command (status, rollback, confirm...) mounts what is there and must not
         # create 24 GiB of SteamOS as a side effect of being asked its state.
         size = getattr(a, "size", None) or 24.0
-        makes = a.command in ("fresh", "build", "install") and not getattr(a, "again", False)
+        makes = getattr(a, "command", "install") in ("fresh", "build", "install") and not getattr(a, "again", False)
         if a.top:
             if makes or dual_layout(a.top) is not None:
                 img = beside_image(a.top, size)
@@ -669,7 +669,7 @@ def selector_ready(a, sr):
     decides."""
     if sr is not None:
         dl = os.path.join(sr.work, "dl", "boot-native-holo.img")
-        local = os.path.join(a.prebuilt, "boot-native-holo.img") if a.prebuilt else None
+        local = os.path.join(a.prebuilt, "boot-native-holo.img") if getattr(a, "prebuilt", None) else None
         for p in (local, dl):
             if not p:
                 continue
@@ -693,7 +693,7 @@ class BesideRefused(Exception):
 def start(a, fresh):
     """Finds what to install and hands over to the update.py of that very version: the one that is installed may be too
     old to know how its successor is made."""
-    if a.whole and a.device and not a.top:
+    if getattr(a, "whole", False) and a.device and not a.top:
         fb = file_backed_device(a.device)
         if fb is True:
             # A repair of a dual-boot headset must not e2fsck the outer userdata (Horizon OS's): it would
@@ -725,7 +725,7 @@ def start(a, fresh):
             # before the long build begins, and a refusal takes the image it made with it (BesideRefused):
             # a beside install without anything to start would put SteamOS on the headset that nothing can
             # boot, and a leftover image would mark the headset dual with nothing on it.
-            if a.beside and not a.no_selector_ok and not selector_ready(a, sr):
+            if getattr(a, "beside", False) and not getattr(a, "no_selector_ok", False) and not selector_ready(a, sr):
                 raise BesideRefused(a.top)
             mf = os.path.join(sr.work, "manifest.json")
             put(mf, json.dumps(man))
@@ -735,7 +735,7 @@ def start(a, fresh):
             cmd += ["--fresh"] if fresh else []
             cmd += ["--prebuilt", os.path.abspath(a.prebuilt)] if a.prebuilt else []
             cmd += ["--no-boot"] if a.no_boot else []
-            cmd += ["--no-selector-ok"] if a.beside else []
+            cmd += ["--no-selector-ok"] if getattr(a, "beside", False) else []
             cmd += ["--parts", a.parts] if a.parts else []
             cmd += ["--live"] if not (a.top or a.device) else []
             cmd += ["--whole"] if a.whole else []
@@ -747,7 +747,7 @@ def start(a, fresh):
             rc = p.wait()
             if rc:
                 sys.exit(rc)
-    if a.reboot:
+    if getattr(a, "reboot", False):
         run("systemctl", "reboot")
 
 def build(a):
