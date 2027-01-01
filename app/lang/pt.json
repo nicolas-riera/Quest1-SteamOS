@@ -499,5 +499,6 @@
  "err-stock-dual": "Horizon OS is kept beside SteamOS on this headset. Use the dual-boot menu or switch the install type first.",
  "err-restore-dual": "A SteamOS backup cannot be put back on a dual-boot headset: it would overwrite Horizon OS.",
  "err-change-whole": "This headset does not have a dual-boot install to switch.",
- "cli-beside-now": "Install SteamOS beside Horizon OS now?"
+ "cli-beside-now": "Install SteamOS beside Horizon OS now?",
+ "saves-beside": "O Horizon OS guarda os seus dados ao lado do SteamOS, por isso as gravações ficam por agora neste PC: instale um jogo do SteamOS, ou reponha-as mais tarde na página do auscultador"
 }

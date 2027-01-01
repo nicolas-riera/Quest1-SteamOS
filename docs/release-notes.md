@@ -5,6 +5,7 @@ words of somebody who uses the headset. The list above "Fixes" is what makes som
 and small things that belong together in one line. A release's text shows the lines that the release before did not have
 (`tools/ci/releases.py`), and its maintainer edits it on GitHub. Lines already released stay as they are: a changed one would be shown again.
 
+- **Steam and Horizon OS on one headset** (experimental): the headset asks at each start which one to boot into, with the buttons; the PC app installs SteamOS beside Horizon OS, which keeps your Horizon OS and its data, and a restart into the other system is a choice in the menu, not an install
 - **Steam and SteamVR on the headset**, with the Steam Frame's interface
 - **PC games over Steam Link**, in VR and in 2D, decoded in hardware
 - **Touch controllers and hand tracking**, one taking over from the other

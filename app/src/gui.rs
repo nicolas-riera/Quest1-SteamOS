@@ -1810,6 +1810,11 @@ impl State {
             let kept = if first && kind == work::InstallType::Whole { some(work.keep_saves(System::SteamOS, &version, &folder)) } else { Ok(saves) };
             let r = kept.and_then(|saves| {
                 work.install_as(kind, size, replace)?;
+                // Beside keeps Horizon OS's data: the saves stay on the PC for a whole-device install (or
+                // the headset's page) to put back. Say so, instead of dropping them silently.
+                if kind != work::InstallType::Whole && saves.is_some() {
+                    return Ok(Some(Err(engine::Fault::Other(t("saves-beside").into()))));
+                }
                 Ok(saves.filter(|_| kind == work::InstallType::Whole).map(|p| work.give_saves(&p)))
             });
             post(move |s| s.installed(r));

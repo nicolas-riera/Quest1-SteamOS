@@ -1,7 +1,8 @@
 # SteamOS and Horizon OS on one headset (issue #72)
 
-A study, nothing of it built or tried. Tags: **[R]** read in this repository, a source file or Meta's package; **[M]** measured or
-written by others, with the link; **[G]** guessed. Figures are of the 64 GB model, the only one looked at.
+A study first, then built and tried (the dated sections below, the last one most of all). Tags: **[R]** read in this repository, a
+source file or Meta's package; **[M]** measured or written by others, with the link; **[G]** guessed. Figures are of the 64 GB model,
+the only one looked at.
 
 ## 2026-12-25: what stands, what stands in the way
 
