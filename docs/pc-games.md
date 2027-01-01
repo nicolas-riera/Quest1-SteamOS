@@ -31,7 +31,7 @@ in `test_the_tool_is_listed_before_steam_has_proton_and_filled_once_it_does` onl
 
 ```mermaid
 flowchart TB
-  game["Windows game, x86-64<br/>Direct3D 8 to 11, OpenVR"]
+  game["Windows game, x86-64<br/>Direct3D 8 to 11, OpenVR and OpenXR"]
   subgraph container["Steam's container"]
     tool["<b>q1-proton</b><br/>starts Proton with the parts below"]
     game
@@ -39,6 +39,7 @@ flowchart TB
       fex["FEX<br/>x86 code to arm64"]
       wine["Wine<br/>Windows' own functions, arm64"]
       vrc["vrclient<br/>OpenVR to SteamVR"]
+      oxr["wineopenxr<br/>Windows OpenXR to the Linux loader"]
     end
     dxvk["<b>DXVK-Sarek + quest1.patch</b><br/>Direct3D to Vulkan 1.1"]
     games["<b>libquest1_games.so</b><br/>fsync's futex_waitv; the size and rate a VR game is told"]
@@ -47,7 +48,7 @@ flowchart TB
   end
   layer["quest1_compat layer<br/>SteamVR's Vulkan on this driver"]
   blob["Qualcomm's driver, through libhybris<br/>Vulkan 1.1, Adreno 540"]
-  steamvr["SteamVR, then Monado on the panels"]
+  steamvr["SteamVR (OpenXR and OpenVR), then Monado on the panels"]
   kernel["Linux 4.4"]
 
   tool --> game
@@ -55,6 +56,7 @@ flowchart TB
   game -- "windows, files, threads" --> wine
   game -- "pictures" --> dxvk
   game -- "head, hands, eyes" --> vrc
+  game -- "OpenXR" --> oxr -- "XR_RUNTIME_JSON" --> steamvr
   wine -- "waits and wake-ups" --> games --> kernel
   vrc --> games -- "size, rate" --> steamvr
   dxvk --> redirect --> shim --> layer --> blob --> kernel
@@ -201,6 +203,14 @@ part had never seen mapped. Wine maps with `vkMapMemory2KHR`, which the shim ans
 The BC part now sees that mapping too (`test_bc_map.c`, against a made-up driver: it fails without this). On the headset, on a build of this with
 `main` merged: 841 copies, none left as it was, and the textures look right. Loading is a little slower, as they are now rewritten. The game still
 shows 32 to 35 pictures a second.
+
+## Beat Saber: no OpenXR runtime (2026-12-31)
+
+A Windows OpenXR game's calls go `openxr_loader.dll` → `wineopenxr` → the native Khronos loader inside Steam's container. That
+container has no `active_runtime.json`, and `PROTON_VR_RUNTIME` only names Proton's OpenVR path, so `xrCreateInstance`
+failed with `XR_ERROR_RUNTIME_UNAVAILABLE` and Beat Saber sat running without VR. `q1-proton` now points `XR_RUNTIME_JSON`
+at SteamVR's `steamxr_linuxarm64.json` (through `in_container()`, `/run/host/opt/steamvr/...` inside pressure-vessel),
+still overridable from a game's launch options. Measured on the headset 2026-12-31: Beat Saber's `Player.log` reached `XR_SESSION_STATE_VISIBLE` with no `XR_ERROR_RUNTIME_UNAVAILABLE`.
 
 ## Terraria: OpenGL for XNA games (2026-12-30)
 

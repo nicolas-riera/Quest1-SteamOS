@@ -30,6 +30,8 @@ def settings(free_mb):
     return {
         "QUEST1_VK_REDIRECT": in_container(SHIM + "libvulkan.so.1"),
         "QUEST1_VKSHIM_WSI": "1",
+        # SteamVR's OpenXR runtime for Proton VR games (Beat Saber: XR_ERROR_RUNTIME_UNAVAILABLE)
+        "XR_RUNTIME_JSON": in_container("/opt/steamvr/steamxr_linuxarm64.json"),
         # PC textures, and none larger than this (src/vklayer-steamvr/quest1_vkshim_bc.c)
         "QUEST1_VKSHIM_BC": "1",
         "QUEST1_VKSHIM_BC_MAX": "1024" if free_mb >= 1200 else "512",

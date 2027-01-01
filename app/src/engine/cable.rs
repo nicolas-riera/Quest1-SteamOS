@@ -1,7 +1,7 @@
 //! The way to the headset. It always has the same address on its USB network, and gives the PC the same one. Another network of this PC may have
 //! these addresses too (a router's, a virtual machine's: issue #276): the system then has two ways to the same address, and takes the one it
 //! likes better. So what goes to the headset leaves by its cable, whatever the routes say. No setting of the PC is changed for it, and it
-//! takes no administrator.
+//! takes no administrator. A Linux that leaves the cable without an address is nm.rs' matter.
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
@@ -143,8 +143,26 @@ pub fn connect(port: u16, time: Duration) -> io::Result<TcpStream> {
     // (one alone: a port that the headset keeps closed is not to be looked for on the other network)
     match interfaces(PC).first() {
         Some(cable) => leave(cable, PC, (HEADSET, port).into(), time),
-        None => Err(io::ErrorKind::NetworkUnreachable.into()),
+        None => {
+            #[cfg(target_os = "linux")]
+            super::nm::see_to_it();
+            Err(io::ErrorKind::NetworkUnreachable.into())
+        }
     }
+}
+
+/// Did a headset give this PC its address?
+#[cfg(target_os = "linux")]
+pub fn there() -> bool {
+    !interfaces(PC).is_empty()
+}
+
+/// Is a headset there on USB, without its network? Linux alone is asked: elsewhere the system takes it up by itself.
+pub fn stranded() -> bool {
+    #[cfg(target_os = "linux")]
+    return super::nm::stranded();
+    #[cfg(not(target_os = "linux"))]
+    false
 }
 
 /// Is there a cable, and do the routes lead somewhere else?
