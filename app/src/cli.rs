@@ -375,7 +375,7 @@ impl Cli {
         println!("{}\n", bad(&t("confirm-beside")));
         println!("  {}  {}", bad(&t("erased")), t("erased-beside"));
         println!("  {}  {}", good(&t("kept")), t("kept-text"));
-        println!("  {}  {}", t("beside-size"), format!("{} {}", size, t("unit-gb")));
+        println!("  {}  {size} {}", t("beside-size"), t("unit-gb"));
         println!("  {}  {}", t("steamos-version"), match self.installs() {
             web::Channel::Local => format!("{} {}", t("channel-dev"), web::local().map_or(String::new(), |l| l.1)),
             c => c.name().into(),
@@ -567,6 +567,7 @@ impl Cli {
         self.go_as(serial, storage, kept, saves, work::InstallType::Whole, 24.0, self.o.replace)
     }
 
+    #[allow(clippy::too_many_arguments)] // the CLI's install step, one line with everything chosen
     fn go_as(&mut self, serial: &str, storage: u32, kept: Option<PathBuf>, saves: Option<PathBuf>, kind: work::InstallType, size: f64, replace: bool) -> engine::Res<()> {
         title(4, "part-install");
         println!("{} {}\n", warn(&t("do-not-unplug")), t("screens-off"));

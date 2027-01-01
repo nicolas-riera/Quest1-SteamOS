@@ -339,7 +339,7 @@ impl State {
         // A dual-boot headset can only be installed as beside (its userdata holds Horizon OS); a
         // whole-device headset can switch to beside only by starting over from Horizon OS.
         let layout_whole = self.facts.layout == "whole" || self.known.as_ref().is_some_and(|k| k.layout == "whole");
-        let can_beside = !layout_whole && self.known.as_ref().map_or(true, |k| k.layout != "whole");
+        let can_beside = !layout_whole && self.known.as_ref().is_none_or(|k| k.layout != "whole");
         a.set_can_beside(can_beside);
         if !can_beside && self.install_type == 1 {
             a.set_install_type(0);

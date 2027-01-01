@@ -485,12 +485,12 @@ def look_with_layout(dev):
     with looked_at(dev) as sr:
         cur = sr.current() if sr else None
         if cur and never_ran(sr) and labelled(sr):
-            return "partial", {}
+            return "partial", {}, "whole"
         if cur:
             return "steamos", {"version": cur, "commit": sr.info(cur).get("commit"), "release": sr.info(cur).get("release"),
                                "previous": previous(sr)}, "whole"
         if sr and State(sr).d.get("fresh"):
-            return "partial", {}, "whole"
+            return "partial", {}, "whole", "whole"
     kind, more = detect_layout(dev)
     if kind in ("both", "both-partial"):
         return kind, more, "file"
