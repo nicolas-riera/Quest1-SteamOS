@@ -173,6 +173,33 @@ Tests: `TestSendWindow` in `src/q1wmr/test_q1wmr.cpp` (a slow link for 5 s: over
 On the headset, with the page open and looking: the controller stays (user, worn). It follows less smoothly while the page is
 open, as the search has the radio.
 
+## A Steam Controller that stopped (2027-01-01)
+
+The symptom (user): a Steam Controller (2026), paired over Bluetooth LE, gave Steam no input any more a few minutes after it had connected.
+BlueZ still said connected. Connecting it again did not help; a restart of Bluetooth did, for some minutes.
+
+What was seen while it was so: the controller went on sending its ~130 reports a second (btmon) and answered what it was asked; Steam's
+"Controller Work" thread stood in `__uhid_report_queue_and_wait`; every feature report, of Steam's or of a test program, failed after 5 s
+with EIO; and opening its hidraw node hung.
+
+The cause: for a Bluetooth controller bluetoothd makes the HID device through `/dev/uhid`, and the kernel passes it each feature report that a
+program asks, with a number of 32 bits that the answer has to carry. BlueZ 5.84, Holo's, takes that number as a `uint8_t` on the way back
+(`bt_uhid_set_report_reply`, `bt_uhid_get_report_reply`, `src/shared/uhid.c`). The 256th answer carries 0, the kernel takes it for
+a late one and drops it, and so with all that follow. Each request then waits its 5 s in the kernel, holding hidraw's lock: Steam asks for
+some by itself, all the time, and its thread for controllers hardly does anything else. BlueZ 5.85 keeps the 32 bits.
+
+The fix: `libquest1_sdpmtu.so`, already in bluetoothd, notes the number of each request as bluetoothd reads it from `/dev/uhid`, and puts it
+back whole into an answer that carries its low 8 bits only. uhid asks a device for one thing at a time, so there is only the last one to know. With
+BlueZ 5.85 or later it finds nothing to put right, and can go. Classic Bluetooth controllers (DualSense, WMR) go through the same two functions
+(`profiles/input/device.c`); whether any is asked for 256 feature reports in a connection was not looked at.
+
+Test: `src/btsdpmtu/test_uhid_number.c` (the library whole, 2,000 requests of each kind answered as BlueZ 5.84 does).
+
+Measured on the headset with the same change in a library of its own: 1,842 feature reports in two runs over one connection, none waited (61 ms
+for the slowest two), ~135 input reports a second all along. Five were refused at once (`Attribute PDU was invalid`, from the controller), and the
+next ones answered; before, it stopped twice, 4 and 12 minutes after it had connected, with test programs
+asking too. Not measured: how long Steam alone takes to get there.
+
 ## Notes moved from the to-do list (2026-11-08): Hardware
 
 History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list until

@@ -81,7 +81,8 @@ sed -i 's/^\[General\]$/[General]\nAlwaysPairable = true/' /etc/bluetooth/main.c
 # (libquest1_sdpmtu.so, src/btsdpmtu, built by tools/build-native.sh): with BlueZ's default 672, a Windows Mixed
 # Reality controller split its 981 bytes of records in two answers and, right after pairing, never sent the
 # second one; the controller then did not work until it was turned off and on (docs/bluetooth.md, "SDP and the
-# WMR controllers", 2026-12-18)
+# WMR controllers", 2026-12-18). It also puts right BlueZ 5.84's answers to a Steam Controller's feature reports, which
+# stopped it after the 255th ("A Steam Controller that stopped", 2027-01-01)
 install -d /etc/systemd/system/bluetooth.service.d
 cat > /etc/systemd/system/bluetooth.service.d/quest1-sdpmtu.conf <<'EOT'
 [Service]
