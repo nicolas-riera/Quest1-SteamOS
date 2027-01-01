@@ -295,6 +295,30 @@ Without another network everything goes straight as before. `cargo test` makes t
 networks that both give a Windows PC `192.168.77.2`: not known what Windows does. A VPN that leads to `192.168.77.0/24` through an address of its own is not named by the
 checks, but the cable is taken all the same.
 
+## A Linux PC that leaves the headset's network alone (2027-01-01, issue #313)
+
+The headset gives the PC `192.168.77.2` by DHCP, and somebody on the PC has to ask for it. NetworkManager makes a profile for a new Ethernet interface only when none of its own
+fits it. A profile that names no interface fits them all: when it is in use for the PC's own network already, the headset's interface stays "disconnected", without an address, and
+what is sent to `192.168.77.1` goes to the router. The installation then stopped at 8% and said that the headset was unplugged.
+
+**The app asks NetworkManager for that interface alone** (`app/src/engine/nm.rs`), when it looks for the headset, the PC has no address of its network, and NetworkManager has left the
+interface "disconnected" for 4 s:
+
+- the headset is known by its USB device: `1d6b:0104`, made by "Valve-on-Quest". The numbers alone are those of any Linux device;
+- the profile is in NetworkManager's memory only (`save no`), for that interface and this user (so that no administrator is asked), gives no way to the internet and no name server, and
+  is deleted as the headset goes. If the app ends first, it stays until the next time or the PC's next start. No other profile changes: `nmcli device connect` would have
+  moved the PC's own one from its network to the headset;
+- an interface that is "unmanaged" is somebody's choice and stays so. Three refusals, and it is not asked again before the cable comes back.
+
+Where nobody gives the PC the address (no NetworkManager, or a refusal), the app says after 60 s that the PC has to be connected to the headset's network, and no longer that the headset
+was unplugged. A command that only looks once, such as `q1steamos status`, ends before the 4 s are over.
+
+**What was run**, without a headset: Debian 13 (NetworkManager 1.52) in a virtual machine, with a made-up USB device of the same numbers, names and functions as the installer's
+(Linux's `dummy_hcd`), its DHCP server and a web server on port 8077. With one Ethernet profile for any interface, in use for the machine's own network, the fault was there: "disconnected",
+no address. The app's own way to look for the headset then found it after 4.8 s, as an ordinary user at the machine's own screen, without a password. The other network kept its
+address and its route. The headset taken away and brought back twice was found again each time, and its profile had gone in between. Over ssh NetworkManager refuses an ordinary user
+("Insufficient privileges"): it is then for an administrator. **Not run:** a whole installation on such a PC, and other systems than Debian.
+
 ## winget (2026-12-30, issue #275)
 
 **Not submitted yet**: what is here is ready for the maintainer's yes. `winget install` would then fetch `Quest1-SteamOS.exe` from the release on GitHub

@@ -8,6 +8,8 @@ pub mod critical;
 pub mod fake;
 pub mod headset;
 pub mod meta;
+#[cfg(target_os = "linux")]
+mod nm;
 pub mod saves;
 pub mod scan;
 pub mod serve;
