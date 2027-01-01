@@ -345,7 +345,9 @@ impl Cli {
         if self.o.beside {
             // Install beside Horizon OS: keep Horizon OS and its data, no wipe.
             println!("{}\n", bold(&t("install-beside")));
-            self.confirm_beside(&d.serial, f.storage)
+            let (serial, storage) = (d.serial.clone(), f.storage);
+            self.confirm_beside(&serial, storage)?;
+            self.go_beside(&serial, storage, None, None)
         } else {
             title(2, "part-backup");
             let saves = self.keep_saves(&d.serial, System::Horizon, &f.meta.as_ref().map(|v| v.name.clone()).unwrap_or_default())?;
@@ -369,7 +371,8 @@ impl Cli {
         }
     }
 
-    fn confirm_beside(&mut self, serial: &str, storage: u32) -> engine::Res<()> {
+    /// The beside confirmation page: asks, and the caller goes on (with what the user agreed to).
+    fn confirm_beside(&mut self, _serial: &str, _storage: u32) -> engine::Res<()> {
         title(3, "part-confirm");
         let size = if self.o.size >= 16.0 { self.o.size } else { 24.0 };
         println!("{}\n", bad(&t("confirm-beside")));
@@ -381,9 +384,14 @@ impl Cli {
             c => c.name().into(),
         });
         println!();
-        self.agree(&t("cli-beside-now"))?;
+        self.agree(&t("cli-beside-now"))
+    }
+
+    /// The beside install, asked for and confirmed: a fresh one, or the go on after a confirm_beside.
+    fn go_beside(&mut self, serial: &str, storage: u32, kept: Option<PathBuf>, saves: Option<PathBuf>) -> engine::Res<()> {
+        let size = if self.o.size >= 16.0 { self.o.size } else { 24.0 };
         settings::set_running(None);
-        self.go_as(serial, storage, None, None, work::InstallType::Beside, size, false)
+        self.go_as(serial, storage, kept, saves, work::InstallType::Beside, size, false)
     }
 
     /// The games' saves in a file, when there are some and the user wants it: before the headset leaves its system.
@@ -588,14 +596,16 @@ impl Cli {
             let mut f = Facts { storage, meta: Versions::told(&v[1], &v[2]), ..Default::default() };
             self.meta(serial, &mut f, kept.clone(), saves.clone())?;
             // the user's consent was for the install kind they chose: beside keeps Horizon OS, and the
-            // whole-device text (erased) is a different yes. Go on with the kind they picked.
+            // whole-device text (erased) is a different yes. Ask once more (the yes was for the install
+            // that just found the old Horizon OS), then go on with the kind they picked and the size
+            // they chose (go_beside re-derives it from --size, as the fresh path does).
             return match kind {
                 work::InstallType::Beside => {
                     println!("{}\n", bold(&t("install-beside")));
                     self.confirm_beside(serial, storage)?;
-                    self.go_as(serial, storage, kept, saves, kind, size, replace)
+                    self.go_beside(serial, storage, kept, saves)
                 }
-                work::InstallType::Whole => self.go(serial, storage, kept, saves),
+                work::InstallType::Whole => self.go_as(serial, storage, kept, saves, kind, size, replace),
             };
         }
         if let Err(e) = r {

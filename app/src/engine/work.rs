@@ -566,8 +566,10 @@ impl Work {
         let layout = info["layout"].as_str().unwrap_or("");
         // A resume that lost its install kind must not fall back to Whole on a headset whose layout says
         // beside: the flash at the end (Flash::New erases system_a/b) would do the damage the agent's
-        // guards were meant to prevent. The headset's own layout is the truth that outlives the PC.
-        let kind = if kind == InstallType::Whole && !replace && (layout == "file" || info["system"] == "both" || info["system"] == "both-partial") {
+        // guards were meant to prevent. Only a resume is corrected — a fresh, deliberate Whole pick on a
+        // dual headset (the layout-change page, or replace from the CLI) is the user's confirmed choice
+        // and passes as it is. The headset's own layout is the truth that outlives the PC.
+        let kind = if kind == InstallType::Whole && !replace && begun && (layout == "file" || info["system"] == "both" || info["system"] == "both-partial") {
             self.log("the headset holds a beside install: going on beside Horizon OS");
             InstallType::Beside
         } else {
@@ -1111,7 +1113,9 @@ mod tests {
         drop(f);
         // A whole-device install over an existing dual-boot layout is deliberate (replace); the fake accepts it.
         let f = plug(&[("A1", At::Installer)]);
-        f.change(|q| { q[0].steamos = true; q[0].layout = "file"; });
+        // the real state of a begun beside install: layout=file, system=both (the image is still installing),
+        // not steamos+file, which no real agent ever reports (fake.rs's q.steamos would say so)
+        f.change(|q| { q[0].layout = "file"; });
         work("A1").install_as(InstallType::Whole, 24.0, true).unwrap();
         let done = f.done("A1");
         assert!(done.iter().any(|c| c == "/install"), "{done:?}");
@@ -1130,7 +1134,9 @@ mod tests {
         // Regression (B1): the app died mid-beside-install; its Running says beside. A resume must go on
         // beside (Flash::Dual, the selector), never as a whole-device install, which erases system_a/b.
         let f = plug(&[("A1", At::Installer)]);
-        f.change(|q| { q[0].steamos = true; q[0].layout = "file"; });
+        // the real state of a begun beside install: layout=file, system=both (the image is still installing),
+        // not steamos+file, which no real agent ever reports (fake.rs's q.steamos would say so)
+        f.change(|q| { q[0].layout = "file"; });
         crate::settings::set_running(Some(&crate::settings::Running {
             serial: "A1".into(), test: false, dev: false, step: "files".into(), percent: 40,
             backup: None, saves: None, begun: true, version_known: false, beside: true, size: 32.0, replace: false,
@@ -1138,9 +1144,10 @@ mod tests {
         work("A1").install_as(InstallType::Whole, 24.0, false).unwrap_or_else(|e| panic!("{e:?}"));
         let done = f.done("A1");
         // the kind became Beside from the headset's own layout: no wipe/replace order, no system_a/b
-        // erase (a whole-device reflash would erase them), and the boot image went to the selector
+        // erase (Flash::New would erase them), and the boot image went to the selector (Flash::Dual)
         assert!(!done.iter().any(|c| c.contains("erase")), "system_a/b must never be erased on a beside resume: {done:?}");
         assert!(!done.iter().any(|c| c.contains("replace")), "a beside resume must not send replace: {done:?}");
+        assert!(!done.iter().any(|c| c.contains("erase system")), "no system partition is touched: {done:?}");
         drop(f);
     }
 

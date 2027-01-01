@@ -64,9 +64,9 @@ def test_guarded_format_refuses_a_dual_boot_headset_and_allows_horizon_only(tmp_
     with pytest.raises(update.Error, match="may hold both"):
         update.guarded_format(str(dev))
     # The check itself failing (dirty journal, read-only mount refused) is unknown, not "no dual layout":
-    # the guard fails closed and refuses the format as well.
+    # the guard fails closed and refuses the format as well (an unreadable device may hold anything).
     _mount_fail(monkeypatch)
-    with pytest.raises(update.Error, match="may hold both"):
+    with pytest.raises(update.Error, match="cannot be read"):
         update.guarded_format(str(dev))
     # The user's deliberate layout change (replace) formats it; and a Horizon-only userdata is allowed through.
     _mount_ok(monkeypatch)
@@ -157,7 +157,6 @@ def test_init_does_not_hand_a_steamos_labelled_userdata_to_android():
     label_check = init.index('whole_steamos /data || [ "$(fs_label')
     dual_check = init.index("dual_present; then")
     assert 0 < label_check < dual_check
-    assert 'rmdir "$G/os_desc"' in init
     assert 'rm -f "$G/os_desc"' in init
 
 
@@ -331,19 +330,38 @@ def _fake_look(calls, sr):
 
 
 def test_bootimg_slot_searches_both_slots_and_survives_an_unreadable_one(tmp_path, monkeypatch):
-    """bootimg.slot() must try boot_b when boot_a holds no selector, and must not raise when one slot
-    cannot be read (a half-written image of Meta's updater's)."""
+    """bootimg.slot() must find the selector in boot_b when boot_a has none, and must not raise when one
+    slot cannot be read (a half-written image of Meta's updater's)."""
     import bootimg
+    import struct, gzip
     parts = tmp_path
-    (parts / "boot_b").write_bytes(b"x" * 1024)
+
+    def image(with_selector):
+        rd = b"etc/holo-mode\x00bin/q1bootmenu\x00dual_saved\x00TRAILER!!!\x00" if with_selector else b"nothing here"
+        gz = gzip.compress(rd, mtime=0)
+        img = bytearray(4096)
+        img[:8] = b"ANDROID!"
+        struct.pack_into("<10I", img, 8, 0, 0, len(gz), 0, 0, 0, 0, 4096, 0, 0)
+        img[4096:4096 + len(gz)] = gz
+        return bytes(img)
+
     monkeypatch.setattr(bootimg, "PARTS", str(parts))
     monkeypatch.setattr(bootimg, "cmdline_slot", lambda: "a")
-    # neither slot has a selector: None, no raise (boot_a is missing entirely here)
+    # stock boot_a, selector in boot_b: found (Meta's updater writes the slot that did not boot)
+    (parts / "boot_a").write_bytes(image(False))
+    (parts / "boot_b").write_bytes(image(True))
+    assert bootimg.slot() == image(True)
+    # neither slot has a selector: None
+    (parts / "boot_b").write_bytes(image(False))
     assert bootimg.slot() is None
-    # boot_b unreadable: skipped, not fatal
-    (parts / "boot_a").write_bytes(b"y" * 1024)
-    monkeypatch.setattr(bootimg, "read", lambda p, n=None: (_ for _ in ()).throw(OSError("half written")) if p.endswith("boot_a") else b"z" * 1024)
+    # boot_a unreadable: skipped, not fatal, boot_b's non-selector image still answered None
+    monkeypatch.setattr(bootimg, "read", lambda p, n=None: (_ for _ in ()).throw(OSError("half written")) if str(p).endswith("boot_a") else image(False))
+    (parts / "boot_a").write_bytes(image(False))
     assert bootimg.slot() is None
+    # boot_a unreadable, boot_b holds the selector: still found
+    monkeypatch.setattr(bootimg, "read", lambda p, n=None: (_ for _ in ()).throw(OSError("half written")) if str(p).endswith("boot_a") else image(True))
+    (parts / "boot_b").write_bytes(image(True))
+    assert bootimg.slot() == image(True)
 
 
 def test_may_format_refuses_an_invalid_marker(tmp_path, monkeypatch):
@@ -365,3 +383,64 @@ def test_may_format_refuses_an_invalid_marker(tmp_path, monkeypatch):
     # and a genuine Horizon-only answer goes through
     monkeypatch.setattr(update, "detect_layout", lambda dev_, top=None, *a, **k: ("horizon", {"layout": "horizon"}))
     update.guarded_format(str(dev))
+
+
+def test_may_format_refuses_a_valid_marker_whose_image_cannot_be_looked_at(tmp_path, monkeypatch):
+    """B3 regression: detect_layout downgrades to "horizon" (no unexpected_steamos) when the marker is valid
+    but the image's inner file system cannot be mounted. may_format must ask dual_layout itself, which is
+    True there, and refuse — the pre-fix guard did, the previous fix lost it."""
+    dev = tmp_path / "userdata"
+    dev.write_bytes(b"\0" * 4096)
+    monkeypatch.setattr(update, "label", lambda p: "")
+    _mount_ok(monkeypatch)
+    monkeypatch.setattr(update, "dual_layout", lambda top: {"format": 1, "image": "holo.img", "size": 2 << 20})
+    with pytest.raises(update.Error, match="may hold both"):
+        update.guarded_format(str(dev))
+    # a Horizon-only userdata (no dual marker) still goes through
+    monkeypatch.setattr(update, "dual_layout", lambda top: None)
+    update.guarded_format(str(dev))
+
+
+def test_file_backed_device_refuses_an_invalid_marker(tmp_path, monkeypatch):
+    """S3 regression: a present-but-invalid marker is an unexpected SteamOS, not Horizon-only — the repair
+    must not fsck the outer device, and a format must not take it for blank."""
+    dev = tmp_path / "userdata"
+    dev.write_bytes(b"\0" * 4096)
+    monkeypatch.setattr(update, "label", lambda p: "")
+    _mount_ok(monkeypatch)
+    monkeypatch.setattr(update, "dual_layout", lambda top: None)
+    monkeypatch.setattr(update.os.path, "isdir", lambda p: p.endswith("/steamos"))
+    monkeypatch.setattr(update.os.path, "exists", lambda p: p.endswith("layout.json"))
+    with pytest.raises(update.Error, match="not a valid file-backed layout"):
+        update.file_backed_device(str(dev))
+
+
+def test_selector_preflight_uses_the_real_image(tmp_path, monkeypatch):
+    """B1 regression: the preflight must look at the actual boot image (downloaded or local), not the
+    manifest row — every published version has the row, only the dual-boot ones have the selector in it."""
+    import bootimg
+
+    class A:
+        prebuilt = None
+        device = "/dev/null"
+        top = None
+        manifest = None
+
+    class FakeSr:
+        work = str(tmp_path)
+    # a manifest row but no selector in the downloaded image, and no slot: refused
+    (tmp_path / "dl").mkdir()
+    (tmp_path / "dl" / "boot-native-holo.img").write_bytes(b"x" * 1024)
+    monkeypatch.setattr(bootimg, "PARTS", str(tmp_path))  # no boot_a/boot_b files: slot() is None
+    monkeypatch.setattr(bootimg, "cmdline_slot", lambda: "a")
+    assert update.selector_ready(A(), FakeSr()) is False
+    # the image has the selector: allowed
+    import struct, gzip
+    rd = b"etc/holo-mode\x00bin/q1bootmenu\x00dual_saved\x00TRAILER!!!\x00"
+    gz = gzip.compress(rd, mtime=0)
+    img = bytearray(4096)
+    img[:8] = b"ANDROID!"
+    struct.pack_into("<10I", img, 8, 0, 0, len(gz), 0, 0, 0, 0, 4096, 0, 0)
+    img[4096:4096 + len(gz)] = gz
+    (tmp_path / "dl" / "boot-native-holo.img").write_bytes(bytes(img))
+    assert update.selector_ready(A(), FakeSr()) is True

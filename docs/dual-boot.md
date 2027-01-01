@@ -150,7 +150,7 @@ second kernel.
 - **What the app must learn first:** a headset with both. Today's installer formats a `userdata` without our label [R]
   `update.py` `format_device`: on a dual-boot headset that is Horizon OS's data. It must refuse until it knows the layout.
 
-Changes this would take, not made (files in use by others):
+Changes this took, and were made (see the dated sections after 2026-12-28):
 
 - `initrd/init`: the selector before the USB gadget is set up (Android sets up its own), a `horizon` branch;
 - `installer/agent.py`, `update.py`: an install into a file on an existing `userdata`, never a format; `/info` says "both";
@@ -196,10 +196,11 @@ Each step needs the user's explicit go; none writes a partition by our hand.
 
 Steps 2 to 4 can be undone by a restart: nothing of ours is on the headset.
 
-## 2026-12-28: prototype groundwork (RAM-only, not run on a headset)
+## 2026-12-28: prototype groundwork (RAM-only at the time; built on from there below)
 
-A minimal working draft for issue #72 is now in `feat/dual-boot-selector` (PR #296). It has not been
-installed or booted on a headset. The boot partitions and Meta's boot image have not been written.
+A minimal working draft for issue #72 was in `feat/dual-boot-selector` (PR #296). At this date it had not
+been installed or booted on a headset, and the boot partitions and Meta's boot image had not been written;
+the sections after this one are where that changed.
 
 - **Storage:** SteamOS is installed in `/data/steamos/holo.img`, with `/data/steamos/layout.json`
   (`format: 1`, `image: "holo.img"`, `size`). `installer/update.py fresh --beside [--size GiB]` creates the
