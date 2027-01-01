@@ -587,7 +587,16 @@ impl Cli {
             self.version_known = true;
             let mut f = Facts { storage, meta: Versions::told(&v[1], &v[2]), ..Default::default() };
             self.meta(serial, &mut f, kept.clone(), saves.clone())?;
-            return self.go(serial, storage, kept, saves);
+            // the user's consent was for the install kind they chose: beside keeps Horizon OS, and the
+            // whole-device text (erased) is a different yes. Go on with the kind they picked.
+            return match kind {
+                work::InstallType::Beside => {
+                    println!("{}\n", bold(&t("install-beside")));
+                    self.confirm_beside(serial, storage)?;
+                    self.go_as(serial, storage, kept, saves, kind, size, replace)
+                }
+                work::InstallType::Whole => self.go(serial, storage, kept, saves),
+            };
         }
         if let Err(e) = r {
             if matches!(e, Fault::Net(_)) {
@@ -795,7 +804,7 @@ impl Cli {
             next.as_ref().map_or(String::new(), |n| format!(", {}", blue(&tf("version-next", &[n]))))
         );
         if !k.layout.is_empty() {
-            println!("  {:<11} {}", bold(&t("layout")), t(if k.layout == "file" { "layout-file" } else if k.layout == "whole" { "layout-whole" } else { "layout-unknown" }));
+            println!("  {:<11} {}", bold(&t("check-layout")), t(if k.layout == "file" { "layout-file" } else if k.layout == "whole" { "layout-whole" } else { "layout-unknown" }));
         }
         if !k.failed.is_empty() {
             println!("\n{}", warn(&tf("reverted-help", &[&crate::words::name("", &k.failed), &name])));

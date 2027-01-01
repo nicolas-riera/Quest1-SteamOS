@@ -23,13 +23,19 @@ def cmdline_slot():
 def slot():
     """The first of the two boot slots that holds an image of ours with the selector, the one that booted
     first. A dual-boot headset keeps the selector in at least one of them: Meta's updater writes the other
-    one (its stock image), so the selector is not always in the slot that booted this time."""
+    one (its stock image), so the selector is not always in the slot that booted this time. One unreadable
+    slot (a half-written boot image of the updater's) does not stop the other from being tried."""
     for s in (cmdline_slot() or "a", "b" if (cmdline_slot() or "a") == "a" else "a"):
         p = partition("boot_" + s)
-        if p:
+        if not p:
+            continue
+        try:
             d = read(p, 64 << 20)
-            if has_selector(d):
-                return d
+        except OSError as e:
+            log("boot_%s cannot be read: %s" % (s, e))
+            continue
+        if has_selector(d):
+            return d
     return None
 
 

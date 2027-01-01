@@ -1784,11 +1784,12 @@ impl State {
         let (kind, size, replace) = if replace { (work::InstallType::Whole, 24.0, true) } else if beside { (work::InstallType::Beside, size, false) } else { (work::InstallType::Whole, 24.0, false) };
         // A resume (the app was closed and started again mid-install) goes on with what was chosen then,
         // not with what the page shows now: the wrong kind would erase Horizon OS (a whole install with
-        // replace) or make a beside one from nothing. The CLI resume does the same (cli.rs). A leftover
-        // Running whose order was not sent yet (begun) is exactly an unfinished installation; a finished
-        // one clears it. Not when the user came from a deliberate layout change (change_from above).
+        // replace) or make a beside one from nothing. begun is the normal state of one in progress
+        // (settings::begun sets it when the agent takes the order), so it says nothing here and is not
+        // asked; a leftover Running is exactly an unfinished installation. A deliberate layout change
+        // (change_from) has the user's fresh yes and wins. The CLI resume does the same (cli.rs).
         let (kind, size, replace) = match settings::running() {
-            Some(r) if !replace && !r.begun && (r.beside || r.replace) => {
+            Some(r) if !replace && (r.beside || r.replace) => {
                 (if r.beside { work::InstallType::Beside } else { work::InstallType::Whole }, r.size, r.replace)
             }
             _ => (kind, size, replace),

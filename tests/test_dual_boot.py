@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import sys
+import types
 
 import pytest
 
@@ -53,23 +54,42 @@ def test_guarded_format_refuses_a_dual_boot_headset_and_allows_horizon_only(tmp_
     dev = tmp_path / "userdata"
     dev.write_bytes(b"Android data")
     monkeypatch.setattr(update, "label", lambda p: "data")
-    monkeypatch.setattr(update, "has_dual_layout", lambda p: True)
+    # dual layout on the device: refused (the mount succeeds and detect_layout calls it "both")
+    monkeypatch.setattr(update, "detect_layout", lambda d, top=None, *a, **k: ("both", {"dual": True, "image": "holo.img", "size": 2 << 20}))
+    _mount_ok(monkeypatch)
     with pytest.raises(update.Error, match="may hold both"):
         update.guarded_format(str(dev))
-    # A stock, unlabelled userdata is refused too: that is what the guard exists to protect.
+    # A stock, unlabelled userdata with a valid dual marker is refused too: what the guard exists to protect.
     monkeypatch.setattr(update, "label", lambda p: "")
     with pytest.raises(update.Error, match="may hold both"):
         update.guarded_format(str(dev))
     # The check itself failing (dirty journal, read-only mount refused) is unknown, not "no dual layout":
     # the guard fails closed and refuses the format as well.
-    monkeypatch.setattr(update, "has_dual_layout", lambda p: None)
+    _mount_fail(monkeypatch)
     with pytest.raises(update.Error, match="may hold both"):
         update.guarded_format(str(dev))
     # The user's deliberate layout change (replace) formats it; and a Horizon-only userdata is allowed through.
-    monkeypatch.setattr(update, "has_dual_layout", lambda p: True)
+    _mount_ok(monkeypatch)
     update.guarded_format(str(dev), replace=True)
-    monkeypatch.setattr(update, "has_dual_layout", lambda p: False)
+    monkeypatch.setattr(update, "detect_layout", lambda d, top=None, *a, **k: ("horizon", {"layout": "horizon"}))
     update.guarded_format(str(dev))
+
+
+def _mount_ok(monkeypatch):
+    class FakeRun:
+        def __call__(self, cmd, *a, **k):
+            return types.SimpleNamespace(returncode=0)
+    monkeypatch.setattr(update.subprocess, "run", FakeRun())
+    monkeypatch.setattr(update.sysroot, "is_mount", lambda t: False)
+
+
+def _mount_fail(monkeypatch):
+    class FailRun:
+        def __call__(self, cmd, *a, **k):
+            rc = 1 if "mount" in cmd and "ro,noload" in cmd else 0
+            return types.SimpleNamespace(returncode=rc)
+    monkeypatch.setattr(update.subprocess, "run", FailRun())
+    monkeypatch.setattr(update.sysroot, "is_mount", lambda t: False)
 
 
 def test_format_device_only_formats_after_the_guard(tmp_path, monkeypatch):
@@ -77,7 +97,8 @@ def test_format_device_only_formats_after_the_guard(tmp_path, monkeypatch):
     dev.write_bytes(b"\0" * 4096)
     calls = []
     monkeypatch.setattr(update, "label", lambda p: "")
-    monkeypatch.setattr(update, "has_dual_layout", lambda p: False)
+    monkeypatch.setattr(update, "detect_layout", lambda d, top=None, *a, **k: ("horizon", {"layout": "horizon"}))
+    _mount_ok(monkeypatch)
     monkeypatch.setattr(update, "run", lambda *a: calls.append(a))
     update.format_device(str(dev))
     assert calls and calls[0][0] == "mkfs.ext4"
@@ -258,3 +279,89 @@ def test_init_dual_choice_helpers(tmp_path):
     (tmp_path / "boot-next").write_text("../../etc/passwd\n")
     r = subprocess.run(["sh", "-ec", body + '\nprintf "X%sY\\n" "$(dual_oneshot)"'], capture_output=True, text=True, timeout=10)
     assert r.stdout.strip() == "XY"
+
+
+def test_look_returns_two_tuples_on_every_whole_device_path(tmp_path, monkeypatch):
+    """Regression (a602212e and its 4-tuple bug): look() unpacks 2, look_with_layout() must return 3 on all
+    its paths. The fresh-State path returned 4 once; nothing failed then, because every test mocked around
+    this branch. Made with a fake sysroot so no loop device is needed."""
+    import types
+
+    class FakeSr:
+        def __init__(self, fresh):
+            self.d = {"fresh": True} if fresh else {}
+            self._cur = None
+        def current(self):
+            return self._cur
+        def info(self, vid):
+            return {"commit": "a" * 40, "release": "4-1"}
+        def get(self, key):
+            return self.d.get(key)
+        def valid(self, vid):
+            return False
+        work = "/tmp/fake-sr-work"
+
+    calls = []
+    monkeypatch.setattr(update, "labelled", lambda sr: False)
+    # State(sr).d.get("fresh") is the resumable mark: a State whose d says fresh
+    monkeypatch.setattr(update, "State", lambda sr: types.SimpleNamespace(d={"fresh": True}))
+    monkeypatch.setattr(update, "looked_at", lambda dev: _fake_look(calls, FakeSr(True)))
+    kind, more, layout = update.look_with_layout("/dev/null")
+    assert (kind, layout) == ("partial", "whole")
+    assert update.look("/dev/null") == ("partial", {})
+    # and a current version (a started system) is the "steamos" 3-tuple
+    sr2 = FakeSr(False)
+    sr2._cur = "1-a1a1a1a"
+    sr2.info = lambda vid: {"commit": "a" * 40, "release": "4-1"}
+    monkeypatch.setattr(update, "looked_at", lambda dev: _fake_look(calls, sr2))
+    monkeypatch.setattr(update, "previous", lambda sr: None)
+    monkeypatch.setattr(update, "never_ran", lambda sr: False)
+    kind, more, layout = update.look_with_layout("/dev/null")
+    assert (kind, layout) == ("steamos", "whole")
+    assert more["version"] == "1-a1a1a1a"
+
+
+def _fake_look(calls, sr):
+    import contextlib
+    @contextlib.contextmanager
+    def cm(*args):
+        calls.append(args)
+        yield sr
+    return cm()
+
+
+def test_bootimg_slot_searches_both_slots_and_survives_an_unreadable_one(tmp_path, monkeypatch):
+    """bootimg.slot() must try boot_b when boot_a holds no selector, and must not raise when one slot
+    cannot be read (a half-written image of Meta's updater's)."""
+    import bootimg
+    parts = tmp_path
+    (parts / "boot_b").write_bytes(b"x" * 1024)
+    monkeypatch.setattr(bootimg, "PARTS", str(parts))
+    monkeypatch.setattr(bootimg, "cmdline_slot", lambda: "a")
+    # neither slot has a selector: None, no raise (boot_a is missing entirely here)
+    assert bootimg.slot() is None
+    # boot_b unreadable: skipped, not fatal
+    (parts / "boot_a").write_bytes(b"y" * 1024)
+    monkeypatch.setattr(bootimg, "read", lambda p, n=None: (_ for _ in ()).throw(OSError("half written")) if p.endswith("boot_a") else b"z" * 1024)
+    assert bootimg.slot() is None
+
+
+def test_may_format_refuses_an_invalid_marker(tmp_path, monkeypatch):
+    """A marker that is there but wrong (corrupt JSON, format != 1) is an unexpected SteamOS, not Horizon
+    OS's userdata: the format must be refused, not silently allowed because dual_layout() is None."""
+    dev = tmp_path / "userdata"
+    dev.write_bytes(b"\0" * 4096)
+    monkeypatch.setattr(update, "label", lambda p: "")
+
+    class FakeRun:
+        def __call__(self, cmd, *a, **k):
+            return types.SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(update.subprocess, "run", FakeRun())
+    monkeypatch.setattr(update.sysroot, "is_mount", lambda t: False)
+    monkeypatch.setattr(update, "detect_layout", lambda dev_, top=None, *a, **k: ("horizon", {"dual": False, "unexpected_steamos": True, "layout": "horizon"}))
+    with pytest.raises(update.Error, match="may hold both"):
+        update.guarded_format(str(dev))
+    # and a genuine Horizon-only answer goes through
+    monkeypatch.setattr(update, "detect_layout", lambda dev_, top=None, *a, **k: ("horizon", {"layout": "horizon"}))
+    update.guarded_format(str(dev))

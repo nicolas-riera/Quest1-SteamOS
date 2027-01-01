@@ -152,6 +152,8 @@ def main():
         if a.beside:
             if a.accept_wipe:
                 sys.exit("--beside keeps Horizon OS and does not take --accept-wipe")
+            if a.replace:
+                sys.exit("--replace changes a dual-boot headset to SteamOS only; it does not combine with --beside")
             body.update(mode="beside", size=a.size, logs=a.logs)
         else:
             if not a.accept_wipe:

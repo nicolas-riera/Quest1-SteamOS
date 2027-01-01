@@ -564,6 +564,15 @@ impl Work {
         self.stop.check()?;
         let info = i.agent.get("/info")?;
         let layout = info["layout"].as_str().unwrap_or("");
+        // A resume that lost its install kind must not fall back to Whole on a headset whose layout says
+        // beside: the flash at the end (Flash::New erases system_a/b) would do the damage the agent's
+        // guards were meant to prevent. The headset's own layout is the truth that outlives the PC.
+        let kind = if kind == InstallType::Whole && !replace && (layout == "file" || info["system"] == "both" || info["system"] == "both-partial") {
+            self.log("the headset holds a beside install: going on beside Horizon OS");
+            InstallType::Beside
+        } else {
+            kind
+        };
         if kind == InstallType::Beside && !matches!(layout, "file" | "horizon" | "") {
             return Err(Fault::Told(if layout == "whole" { "err-beside-whole" } else { "err-beside-layout" }, Vec::new()));
         }
@@ -1112,6 +1121,26 @@ mod tests {
         f.change(|q| q[0].layout = "whole");
         assert_eq!(work("A1").install_as(InstallType::Beside, 24.0, false), Err(Fault::Told("err-beside-whole", Vec::new())));
         assert!(!f.done("A1").iter().any(|c| c == "/install" || c.starts_with("flash")), "{:?}", f.done("A1"));
+        drop(f);
+    }
+
+
+    #[test]
+    fn a_begun_beside_resume_never_erases_the_dual_headset() {
+        // Regression (B1): the app died mid-beside-install; its Running says beside. A resume must go on
+        // beside (Flash::Dual, the selector), never as a whole-device install, which erases system_a/b.
+        let f = plug(&[("A1", At::Installer)]);
+        f.change(|q| { q[0].steamos = true; q[0].layout = "file"; });
+        crate::settings::set_running(Some(&crate::settings::Running {
+            serial: "A1".into(), test: false, dev: false, step: "files".into(), percent: 40,
+            backup: None, saves: None, begun: true, version_known: false, beside: true, size: 32.0, replace: false,
+        }));
+        work("A1").install_as(InstallType::Whole, 24.0, false).unwrap_or_else(|e| panic!("{e:?}"));
+        let done = f.done("A1");
+        // the kind became Beside from the headset's own layout: no wipe/replace order, no system_a/b
+        // erase (a whole-device reflash would erase them), and the boot image went to the selector
+        assert!(!done.iter().any(|c| c.contains("erase")), "system_a/b must never be erased on a beside resume: {done:?}");
+        assert!(!done.iter().any(|c| c.contains("replace")), "a beside resume must not send replace: {done:?}");
         drop(f);
     }
 

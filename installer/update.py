@@ -199,6 +199,10 @@ def mounted(a):
                 subprocess.run(["umount", outer], stderr=subprocess.DEVNULL)
             with contextlib.suppress(OSError):
                 os.rmdir(outer)
+        if label(a.device) != LABEL and not outer_mounted:
+            # The read-only look failed (dirty journal) and nothing says the device is ours: mounting it
+            # read-write would replay its journal and lock() would write quest1/ into Horizon OS's data.
+            raise Error("%s cannot be read read-only and holds no SteamOS label; refusing to mount it read-write" % a.device)
         t = tempfile.mkdtemp(prefix="quest1-top-")
         run("mount", "-t", "ext4", "-o", "noatime", a.device, t)
         try:
@@ -336,23 +340,51 @@ def has_dual_layout(dev):
 
 
 def file_backed_device(dev):
-    """Whether DEV holds the file-backed layout, without mounting it for writing (label first, then the read-only check)."""
+    """Whether DEV holds the file-backed layout, without mounting it for writing (label first, then the read-only check).
+    None when the check could not be done: the caller must not take that for "not file-backed"."""
     if label(dev) == LABEL:
         return False  # a whole-device SteamOS: the device is the root, nothing is file-backed here
-    return has_dual_layout(dev) is True
+    t = tempfile.mkdtemp(prefix="quest1-dual-check-")
+    try:
+        if subprocess.run(["mount", "-t", "ext4", "-o", "ro,noload", dev, t], stderr=subprocess.DEVNULL).returncode:
+            return None
+        return dual_layout(t) is not None
+    finally:
+        if sysroot.is_mount(t):
+            subprocess.run(["umount", t], stderr=subprocess.DEVNULL)
+        with contextlib.suppress(OSError):
+            os.rmdir(t)
+
+
+def may_format(dev, replace):
+    """The one gate in front of every mkfs on a whole device. The user's --accept-wipe is for Horizon OS's
+    userdata (or a fresh one); a file-backed SteamOS inside it is never an accident to erase. Refuses when
+    DEV holds a dual layout, when the marker is there but wrong (an unexpected SteamOS: detect_layout says
+    so), and when the check itself fails (dirty journal): unknown is not empty."""
+    lbl = label(dev)
+    if replace or lbl == LABEL:
+        return  # a deliberate layout change, or our own whole-device install: ours to make anew
+    t = tempfile.mkdtemp(prefix="quest1-dual-check-")
+    try:
+        ok = subprocess.run(["mount", "-t", "ext4", "-o", "ro,noload", dev, t], stderr=subprocess.DEVNULL).returncode == 0
+        if ok:
+            kind, more = detect_layout("", top=t)
+            if kind in ("both", "both-partial") or more.get("unexpected_steamos"):
+                raise Error("%s may hold both SteamOS and Horizon OS; refusing to format it (use a deliberate replace flow)" % dev)
+            return  # Horizon OS's userdata, or a fresh/unknown medium: the accepted wipe
+        raise Error("%s may hold both SteamOS and Horizon OS; refusing to format it (use a deliberate replace flow)" % dev)
+    finally:
+        if sysroot.is_mount(t):
+            subprocess.run(["umount", t], stderr=subprocess.DEVNULL)
+        with contextlib.suppress(OSError):
+            os.rmdir(t)
 
 
 def guarded_format(dev, replace=False):
     """An ordinary fresh install has the user's --accept-wipe for Horizon OS, but must not erase a dual-boot headset:
     that one needs a deliberate decision, not the old whole-device path. `replace`: the user deliberately changes the
     install type from beside Horizon OS to SteamOS only, which formats userdata (Horizon OS's data is lost)."""
-    lbl = label(dev)
-    if replace or lbl == LABEL:
-        return
-    # A labelled device is ours to wipe as the user asked; anything else is only wiped when it is known
-    # not to hold a file-backed SteamOS. Unknown (the check itself failed): refuse, never format.
-    if has_dual_layout(dev) is not False:
-        raise Error("%s may hold both SteamOS and Horizon OS; refusing to format it (use a deliberate replace flow)" % dev)
+    may_format(dev, replace)
 
 
 def detect_layout(dev, top=None):
@@ -597,12 +629,18 @@ def start(a, fresh):
     """Finds what to install and hands over to the update.py of that very version: the one that is installed may be too
     old to know how its successor is made."""
     if a.whole and a.device and not a.top:
-        if file_backed_device(a.device):
+        fb = file_backed_device(a.device)
+        if fb is True:
             # A repair of a dual-boot headset must not e2fsck the outer userdata (Horizon OS's): it would
-            # write corrections into Meta's data and never check the SteamOS image, which is the one in use.
-            log("storage: file-backed layout, the whole device is not fscked (the image is checked at its loop start)")
-        else:
+            # write corrections into Meta's data. The SteamOS image is fscked at its own loop mount instead.
+            log("storage: file-backed layout, the whole device is not fscked; the image is fscked when it is loop-mounted")
+        elif fb is False:
             check_storage(a.device)
+        else:
+            # the check itself failed (dirty journal): fscking Horizon OS's userdata on a guess is what
+            # this branch exists to prevent, and the SteamOS image may hold the versions — refuse.
+            raise Error("cannot tell whether %s holds a file-backed SteamOS (the read-only check failed); "
+                        "repair it by hand, or start it once and repair from SteamOS" % a.device)
     with mounted(a) as sr, lock(sr):
         if fresh and not State(sr).d.get("fresh"):
             # Before anything that can fail (the network): Android is gone already, and without this the PC's app finds
@@ -776,7 +814,7 @@ def result(sr, vid, slot=None):
         else:
             # the selector (either slot: Meta's updater writes the one that did not boot), else the
             # version's own image from the versioned boot file
-            if bootimg.slot() is not None or (s := slot or bootimg.cmdline_slot() or "a") and (part := bootimg.partition("boot_" + s)) and bootimg.has_selector(bootimg.read(part, 64 << 20)):
+            if bootimg.slot() is not None:
                 boot = os.path.relpath(img, sr.top)
     event("result", id=vid, commit=sr.info(vid).get("commit"), slot=slot, boot=boot)
 
@@ -1310,6 +1348,12 @@ def main():
                     raise Error("--beside needs --device or --top")
                 if a.device and a.replace:
                     raise Error("--replace changes an existing dual-boot layout to SteamOS only; it does not combine with --beside")
+                # Before the long install: will anything be able to start what this makes? The version's own
+                # boot image (downloaded and checked during the install) or a slot that holds the selector.
+                man = json.load(open(a.manifest)) if a.manifest and os.path.exists(a.manifest) else None
+                if not (man and (man.get("files", {}).get("boot-native-holo.img", {}).get("sha256") or bootimg.slot() is not None)):
+                    raise Error("this version has no dual-boot selector boot image and no slot holds one: SteamOS "
+                                "would be installed but not startable. Update the PC app, or use a version that has the selector.")
             elif a.device:
                 if not a.accept_wipe:
                     raise Error("this erases %s: --accept-wipe" % a.device)
