@@ -214,8 +214,23 @@ int main(int argc, char **argv)
 		horizon = 1;
 	else if (argc > 1 && strcmp(argv[1], "steamos"))
 		return 2;
+	int initial = horizon, toggled = 0;
 
 	int fds[MAXFD], nfd = open_keys(fds);
+	// The user held power+volume-down to get here: those presses are still in the devices' queues (each
+	// holds 64 events). Draining them before the menu starts keeps a held button from being counted as a
+	// choice; a later press is a real one. The drain has a deadline: a stuck key must not eat the menu.
+	{
+		long drain_end = now_ms() + 500;
+		for (int i = 0; i < nfd; i++) {
+			struct input_event ev;
+			while (now_ms() < drain_end) {
+				ssize_t r = read(fds[i], &ev, sizeof ev);
+				if (r != sizeof ev)
+					break;
+			}
+		}
+	}
 	int use_stdin = stdin_is_escape();
 	dbg("start saved=%s keys=%d stdin=%d", horizon ? "horizon" : "steamos", nfd, use_stdin);
 	open_fb();
@@ -263,6 +278,7 @@ int main(int argc, char **argv)
 					continue;
 				if (ev.code == KEY_VOLUMEUP || ev.code == KEY_VOLUMEDOWN) {
 					horizon = !horizon;
+					toggled = 1;
 					dbg("volume key %d: %s", ev.code, horizon ? "horizon" : "steamos");
 					draw_choice(horizon);
 					end = now_ms() + MENU_TIMEOUT_MS;
@@ -277,6 +293,12 @@ int main(int argc, char **argv)
 	if (nfd == 0 && fb < 0) {
 		// no usable input or panels: let the caller keep the saved default
 		return 2;
+	}
+	if (toggled) {
+		// The user moved the marker but never confirmed: on a timeout the docs promise the saved choice
+		// (initrd/init, docs/dual-boot.md), not the one the marker sat on when the time ran out.
+		horizon = initial;
+		dbg("timeout after a toggle: back to the saved choice %s", horizon ? "horizon" : "steamos");
 	}
 chosen:
 	for (int i = 0; i < nfd; i++)

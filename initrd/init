@@ -151,11 +151,17 @@ dual_oneshot() {
 	if [ "$c" = steamos ] || [ "$c" = horizon ]; then
 		rm -f "$DUAL_DIR/boot-next"
 		echo "$c"
+	else
+		# anything else (a cut write, junk) is consumed too: it must not be read again at every boot
+		[ -f "$DUAL_DIR/boot-next" ] && rm -f "$DUAL_DIR/boot-next"
 	fi
 }
 
-dual_save() { # choice
+dual_save() { # choice [force]
 	[ "$1" = steamos ] || [ "$1" = horizon ] || return 0
+	# a timeout keeps the saved choice, so saving it again (with its two syncs) on every boot is pointless
+	# writes to the eMMC; only a real choice (a key press) or force=1 rewrites it
+	[ "$2" = force ] || [ "$(dual_saved)" != "$1" ] || return 0
 	echo "$1" > "$DUAL_DIR/boot-last.new" && sync && mv -f "$DUAL_DIR/boot-last.new" "$DUAL_DIR/boot-last" && sync
 }
 
@@ -208,9 +214,9 @@ boot_horizon() {
 	G=/sys/kernel/config/usb_gadget/g1
 	if [ -d "$G" ]; then
 		echo "" > "$G/UDC" 2>/dev/null
-		# os_desc is a symlink to configs/c.1; unlink it before rmdir-ing the config
+		# os_desc is a symlink to configs/c.1; unlink it before rmdir-ing the config (a symlink that is
+		# not a symlink — a plain directory — is left to the rmdir below)
 		[ -L "$G/os_desc" ] && rm -f "$G/os_desc"
-		rmdir "$G/os_desc" 2>/dev/null
 		for f in "$G"/configs/*/*; do [ -L "$f" ] && rm -f "$f"; done
 		rmdir "$G"/configs/*/strings/* 2>/dev/null
 		rmdir "$G"/configs/*/strings 2>/dev/null
@@ -283,7 +289,7 @@ if [ "$MODE" = holo ]; then
 		if [ -z "$CHOICE" ]; then
 			CHOICE=$(dual_ask)
 			[ "$CHOICE" = horizon ] || [ "$CHOICE" = steamos ] || CHOICE=steamos
-			dual_save "$CHOICE"
+			dual_save "$CHOICE" force
 		fi
 		if [ "$CHOICE" = horizon ]; then
 			log "dual: horizon chosen"
