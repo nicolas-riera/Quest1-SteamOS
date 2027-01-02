@@ -126,15 +126,16 @@ def read(tree=TREE):
     return out
 
 
-def fixes(is_, tree=TREE, unproven=False):
-    """({name: value} for the game's environment, the parts it went through)."""
+def fixes(is_, tree=TREE, unproven=False, mods=False):
+    """({name: value} for the game's environment, the parts it went through). mods: also what is for the mod, which is code
+    inside the game: an anti-cheat may object to it, so it is given only where the launch options ask for it."""
     env, mod, way = {}, "", []
     for part, mark, text, _ in read(tree):
         if not true_of(part, is_):
             continue
         if part not in way:
             way.append(part)
-        if mark == "-" or mark == "?" and not unproven:
+        if mark == "-" or mark == "?" and not unproven or not mods and text.startswith(("mod:", "QUEST1_MOD_")):
             continue
         if text.startswith("mod:"):
             mod = join(mod, text[4:])
@@ -154,7 +155,7 @@ def for_game(argv, env, tree=TREE):
     folder = env.get("STEAM_COMPAT_INSTALL_PATH") or os.path.dirname(exe)
     try:
         is_ = what(folder, env.get("SteamAppId") or env.get("STEAM_COMPAT_APP_ID", ""), exe) if folder else None
-        got, way = fixes(is_, tree, env.get("QUEST1_FIXES") == "all") if is_ else ({}, [])
+        got, way = fixes(is_, tree, env.get("QUEST1_FIXES") == "all", env.get("QUEST1_MODS") == "1") if is_ else ({}, [])
         print("q1-proton: %s: %s" % (" > ".join(way), " ".join("%s=%s" % i for i in got.items()) or "nothing more"), file=sys.stderr)
         return got
     except (OSError, ValueError) as e:
@@ -167,6 +168,8 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     game = what(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else "")
     print(" ".join("%s=%s" % i for i in game.items()))
-    for every in (False, True):
-        got, way = fixes(game, unproven=every)
-        print(("with unproven ones: " if every else " > ".join(way) + "\ngets: ") + ("\n      ".join("%s=%s" % i for i in got.items()) or "nothing more"))
+    for label, every, mods in (("gets", False, False), ("with QUEST1_MODS=1", False, True), ("with unproven ones and the mod", True, True)):
+        got, way = fixes(game, unproven=every, mods=mods)
+        if label == "gets":
+            print(" > ".join(way))
+        print(label + ": " + ("\n      ".join("%s=%s" % i for i in got.items()) or "nothing more"))

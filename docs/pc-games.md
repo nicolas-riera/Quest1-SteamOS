@@ -384,3 +384,14 @@ timed, and nothing there looks worth a change.
   Unity and Unreal games have a Direct3D 11 mode: `-force-d3d11`, `-dx11`.
 - **Geometry shaders and stream output:** the driver has none.
 - **Large games:** memory. Hand Lab leaves about 200 MB available while it loads its first level, and stands still.
+
+## Mods and anti-cheat
+
+Steam's compatibility list has two entries that are the same but for one thing:
+
+- **Proton with DXVK-Sarek (anti-cheat friendly)**, what a game gets unless another is chosen: `fixes.tree`'s settings, no mod.
+- **Proton with DXVK-Sarek (with mods)**: also the `mod:` lines, by `QUEST1_MODS=1`. The mod is code inside the game.
+
+"Friendly" means that the mod and `q1-sndsim` are left out. The Vulkan layer, `libquest1_games` and DXVK-Sarek are still there, and no
+game with an anti-cheat has been tried. In the image nothing loads the mod yet. What does later must load it only when `QUEST1_MOD_ON`
+is set.

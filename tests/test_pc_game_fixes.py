@@ -64,10 +64,11 @@ def test_unreal_games_and_others(tmp_path):
 
 def test_the_way_through_the_tree(small):
     is_ = {"engine": "unity", "version": "2018.2.10f1", "code": "mono", "vr": True, "app": "1", "exe": "k.exe"}
-    env, way = f.fixes(is_, small)
+    env, way = f.fixes(is_, small, mods=True)
     assert way == ["any", "unity", "unity 2018", "unity mono"]
     assert env == {"A": "2", "QUEST1_MOD_ON": "oc@100~15"}  # K taken out, the later number wins, nothing unproven or dropped
     assert f.fixes(is_, small, unproven=True)[0]["B"] == "1"
+    assert f.fixes(is_, small)[0] == {"A": "2"}  # no mod unless it is asked for
     assert f.fixes(dict(is_, engine="unreal", version="4.27"), small)[0] == {"A": "1", "E": "x:k.exe"}
     assert f.fixes(dict(is_, engine="unreal", version=""), small)[0] == {"A": "1"}
 
@@ -85,7 +86,7 @@ def test_the_real_tree():
     assert all(note for part, mark, _, note in lines if mark != "+")  # what is off says why
     unknown = {"engine": "", "version": "", "code": "", "vr": True, "app": "5", "exe": "g.exe"}
     assert f.fixes(unknown)[0] == {}  # nothing unproven goes to a game that nobody has tried
-    first = f.fixes(dict(unknown, engine="unity", version="2018.4.23f1", code="il2cpp", app="400940"), unproven=True)[0]
+    first = f.fixes(dict(unknown, engine="unity", version="2018.4.23f1", code="il2cpp", app="400940"), unproven=True, mods=True)[0]
     assert first["DXVK_BOTH_EYES"] == "1" and "@85" in first["QUEST1_MOD_ON"]
     assert f.for_game(["run", "/none/g.exe"], {"QUEST1_FIXES": "off"}) == {}
 
