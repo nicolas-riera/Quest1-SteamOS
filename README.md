@@ -26,18 +26,6 @@
 SteamVR runs on the headset itself. Head tracking, the panels, the controllers and the
 Wi-Fi are driven natively.
 
-## New in 0.2.0
-
-- **Your Quest games run faster**: Beat Saber's hardest songs have about 58 pictures a second instead of 48, and the view stays steady at 80, 90 and 104 Hz
-- **Many more Quest games run**, from the very first 32-bit ones to Pistol Whip and POKER VR, in your own language when they have it
-- **PC games on the headset itself, without a PC** (experimental): install a small Windows game from your Steam library and press Play
-- **OpenGL games on the graphics chip**: Geometry Dash went from 24 to 59 pictures a second
-- **About 400 MB more memory for your games**, out of the headset's 4 GB
-- **The Steam Frame's own performance overlay**, in VR and on flat games
-- **Scroll with your bare hands** in the menus: pinch your thumb and middle finger, then move up or down
-
-And [everything that was fixed](https://github.com/nicolas-riera/Quest1-SteamOS/releases/latest).
-
 ## What works
 
 ### Hardware
