@@ -9,8 +9,14 @@ accepted the wipe, or POST /update asks for an update of the SteamOS that is the
     GET  /info                 {"agent", "serial": the headset's own number, "userdata": bytes, "mem": bytes, "battery": %, "slot": "a"|"b", "system":
                                 "steamos" | "partial" (an install that was interrupted) | null, "version", "commit",
                                 "release": its tag, "previous", "horizon": {"build", "date"} of Meta's system when no SteamOS is there, "job", "state", "rc", "error", "result"}
+    GET  /info also has "layout": "file" (file-backed SteamOS beside Horizon OS), "whole" (whole-device SteamOS),
+                               "horizon" (Horizon OS userdata only) or "unknown" (blank or unrecognised medium)
     POST /install              body {"wipe": true, "logs": "on"|"off", "time": the PC's Unix time}: format userdata and
-                               install; one that was interrupted goes on. "wipe" is the user's explicit yes. This one,
+                               install; one that was interrupted goes on. "wipe" is the user's explicit yes.
+                               body {"mode": "beside", "size": GiB}: install SteamOS in userdata/steamos/holo.img beside
+                               Horizon OS without formatting userdata; size 16..1024 GiB (default 24).
+                               body {"wipe": true, "replace": true}: deliberately change a dual-boot headset to a
+                               whole-device SteamOS, formatting userdata (Horizon OS data is lost).
                                /update and /repair take "channel": "test", or "base": "http://127.0.0.1:PORT/", a version
                                built on the PC, which serves it there
     POST /update               body {"time"}: update the SteamOS on userdata to the published version
@@ -30,7 +36,8 @@ accepted the wipe, or POST /update asks for an update of the SteamOS that is the
                                the app connects there and answers "OK\n", then it carries the bytes
     GET  /events?from=N        {"next": M, "lines": [...], "state"}: the running job's output from line N (the
                                "@step"/"@progress" lines drive the app's progress bars)
-    POST /reboot               body {"target": "bootloader" | "" (Android/SteamOS)}
+    POST /reboot               body {"target": "bootloader" | "" (Android/SteamOS) | "horizon" (one-shot
+                               restart into Horizon OS on a dual-boot headset; writes boot-next)}
 
 Development: python3 agent.py --listen 127.0.0.1 --port 8077 --userdata FILE_OR_LOOP_DEVICE [--args "--tree DIR ..."]"""
 import argparse, colorsys, contextlib, json, math, os, queue, re, shlex, socket, struct, subprocess, sys, tempfile, threading, time
@@ -119,9 +126,12 @@ def build_of(path):
 
 def look():
     import update
-    kind, more = update.look(A.userdata)
+    kind, more, layout = update.look_with_layout(A.userdata)
     system.clear()
     system.update({"system": kind}, **more)
+    # What /info says of the layout: whole-device SteamOS, a file-backed SteamOS beside Horizon OS,
+    # Horizon OS only, or an unknown/blank medium.
+    system["layout"] = layout
     if kind is None:
         system["horizon"] = horizon()
 
@@ -443,6 +453,8 @@ class H(BaseHTTPRequestHandler):
         if u.path in ("/parts", "/chunk"):
             if state["state"] == "running":
                 return self.reply(409, {"error": "a job is running"})
+            if system.get("layout") == "file":
+                return self.reply(409, {"error": "backup of a dual-boot headset is not supported yet"})
             try:
                 if u.path == "/parts":
                     return self.reply(200, B.parts())
@@ -496,6 +508,8 @@ class H(BaseHTTPRequestHandler):
         data = self.rfile.read(n)
         if state["state"] == "running":
             return self.reply(409, {"error": "a job is running"})
+        if system.get("layout") == "file":
+            return self.reply(409, {"error": "restore of a dual-boot headset is not supported yet"})
         try:
             q = parse_qs(u.query)
             B.write(q["part"][0], int(q["n"][0]), data)
@@ -507,10 +521,59 @@ class H(BaseHTTPRequestHandler):
     @staticmethod
     def boot_image():
         import argparse as ap
+        import bootimg
         import update
-        rel = (state.get("result") or {}).get("boot")
-        if state["state"] == "running" or not rel:
+        res = state.get("result") or {}
+        rel = res.get("boot")
+        if state["state"] == "running":
             return None
+        if system.get("layout") == "file" and not rel:
+            # result() announces no boot path when the version's own image lacks the selector (expecting
+            # the app to flash the one already in a slot). Serve that slot's selector here, or a version
+            # built from an older tree would fail with "the headset made no boot image" despite a slot
+            # holding the selector.
+            cur = bootimg.slot()
+            if cur is not None and bootimg.has_selector(cur):
+                return cur.rstrip(b"\0")
+            return None
+        if not rel:
+            return None
+        if system.get("layout") == "file":
+            # the image lives inside Horizon OS's mounted userdata
+            t = tempfile.mkdtemp(prefix="quest1-bootimg-")
+            m2 = None
+            loop = None
+            try:
+                if subprocess.run(["mount", "-t", "ext4", "-o", "ro,noload", A.userdata, t], stderr=subprocess.DEVNULL).returncode:
+                    return None
+                img = os.path.join(t, "steamos", "holo.img")
+                lp = subprocess.run(["losetup", "-f", "--show", img], capture_output=True, text=True)
+                if lp.returncode:
+                    return None
+                loop = lp.stdout.strip()
+                m2 = tempfile.mkdtemp(prefix="quest1-bootimg2-")
+                if subprocess.run(["mount", "-t", "ext4", "-o", "ro,noload", loop, m2], stderr=subprocess.DEVNULL).returncode:
+                    return None
+                with open(os.path.join(m2, rel), "rb") as f:
+                    data = f.read()
+                if bootimg.has_selector(data):
+                    return data
+                # an older version's stock boot image: keep the selector already in a slot (either one:
+                # Meta's updater writes the inactive slot, so the selector may not be the slot that booted)
+                cur = bootimg.slot()
+                if cur is not None and bootimg.has_selector(cur):
+                    return cur.rstrip(b"\0")
+                return None
+            finally:
+                if m2:
+                    subprocess.run(["umount", m2], stderr=subprocess.DEVNULL)
+                    with contextlib.suppress(OSError):
+                        os.rmdir(m2)
+                if loop:
+                    subprocess.run(["losetup", "-d", loop], stderr=subprocess.DEVNULL)
+                subprocess.run(["umount", t], stderr=subprocess.DEVNULL)
+                with contextlib.suppress(OSError):
+                    os.rmdir(t)
         with update.mounted(ap.Namespace(top=None, device=A.userdata)) as sr:
             with open(sr.p(rel), "rb") as f:
                 return f.read()
@@ -528,6 +591,8 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/restore":
             if state["state"] == "running":
                 return self.reply(409, {"error": "a job is running"})
+            if system.get("layout") == "file":
+                return self.reply(409, {"error": "a restore would overwrite Horizon OS; not allowed in dual-boot layout"})
             copy_job("restore")
             system.clear()  # from here on nothing on it starts, and there is nothing left to keep, whatever happens
             system["system"] = "partial"
@@ -545,12 +610,31 @@ class H(BaseHTTPRequestHandler):
             if re.fullmatch(r"http://127\.0\.0\.1:\d{1,5}/", str(b.get("base", ""))):  # a version built on the PC, which serves it
                 source = ["--base", b["base"]]
             if name == "install":
-                if b.get("wipe") is not True:
-                    return self.reply(403, {"error": "the user has not accepted the wipe"})
-                ok = start_job(name, "fresh", "--accept-wipe", "--logs", "off" if b.get("logs") == "off" else "on", *source)
+                if b.get("mode") == "beside":
+                    # non-destructive: the image is created inside Horizon OS's userdata, nothing outside it is formatted
+                    if b.get("wipe") is True:
+                        return self.reply(400, {"error": "beside does not accept wipe"})
+                    size = b.get("size", 24)
+                    try:
+                        size = float(size)
+                        if not (16 <= size <= 1024):
+                            raise ValueError
+                    except (TypeError, ValueError):
+                        return self.reply(400, {"error": "size must be a number of GiB between 16 and 1024"})
+                    ok = start_job(name, "fresh", "--beside", "--size", str(size), "--logs", "off" if b.get("logs") == "off" else "on", *source)
+                else:
+                    if b.get("wipe") is not True:
+                        return self.reply(403, {"error": "the user has not accepted the wipe"})
+                    replace = b.get("replace") is True
+                    if not replace and (system.get("system") in ("both", "both-partial") or system.get("layout") == "file"):
+                        return self.reply(409, {"error": "this headset also holds Horizon OS; use mode=beside or replace"})
+                    extra = ["--replace"] if replace else []
+                    ok = start_job(name, "fresh", "--accept-wipe", *extra, "--logs", "off" if b.get("logs") == "off" else "on", *source)
             elif name == "stock":
+                if system.get("layout") == "file":
+                    return self.reply(409, {"error": "this headset also holds Horizon OS; return to stock is not allowed"})
                 ok = start_job(name, "stock", "--accept-wipe", program="blocks.py")
-            elif system.get("system") != "steamos":
+            elif system.get("system") not in ("steamos", "both", "both-partial"):
                 return self.reply(409, {"error": "no SteamOS on this headset"})
             else:
                 ok = start_job(name, *{"update": ["install"], "repair": ["install", "--again", "--whole"]}.get(name, [name]), *source)
@@ -558,9 +642,35 @@ class H(BaseHTTPRequestHandler):
                 return self.reply(409, {"error": "a job is running"})
             return self.reply(202, {"job": name, "state": "running"})
         if u.path == "/reboot":
-            if state["state"] == "running":
+            if state["state"] == "running" or erasing.locked():
                 return self.reply(409, {"error": "a job is running"})
             target = b.get("target") or ""
+            if target == "horizon" and system.get("layout") == "file":
+                # the one-shot the selector consumes at the next boot: restart into Horizon OS once, the
+                # boot after that goes on with the saved choice. Only a file-backed (dual) headset asks
+                # for this; the selector's boot-next is consumed before it is acted on (initrd/init).
+                # The userdata is mounted by Horizon OS normally; under SteamOS the agent mounts it the
+                # same way q1-pc does: the plain rw mount at the well-known place.
+                ud = userdata_dev()
+                top = tempfile.mkdtemp(prefix="quest1-bootnext-")
+                wrote = False
+                try:
+                    if ud and subprocess.run(["mount", ud, top], stderr=subprocess.DEVNULL).returncode == 0:
+                        try:
+                            d = os.path.join(top, "steamos")
+                            os.makedirs(d, exist_ok=True)
+                            with open(os.path.join(d, "boot-next"), "w") as f:
+                                f.write("horizon\n")
+                            subprocess.run(["sync"])
+                            wrote = True
+                        finally:
+                            subprocess.run(["umount", top], stderr=subprocess.DEVNULL)
+                except OSError:
+                    pass
+                with contextlib.suppress(OSError):
+                    os.rmdir(top)
+                if not wrote:
+                    return self.reply(500, {"error": "the one-shot choice could not be written to the headset's storage; it is not restarted"})
             self.reply(200, {"reboot": target})
             subprocess.run(["sync"])
             time.sleep(0.5)

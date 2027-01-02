@@ -5,6 +5,8 @@ outgoing connections and keeps nothing but the boot image. Standard library only
 
     remote.py status
     remote.py install --accept-wipe [--logs on|off]     erases the headset's userdata
+    remote.py install --accept-wipe --replace [--logs on|off]  changes a dual-boot headset to SteamOS only
+    remote.py install --beside [--size GiB] [--logs on|off]  installs SteamOS in a file beside Horizon OS
     (install, update: --channel test takes the version being tested instead of the last release)
     remote.py update | rollback | repair | boot                  (boot: only the boot image of the version in use)
         [--agent http://192.168.77.1:8077] [--boot FILE]
@@ -134,6 +136,9 @@ def main():
     ap.add_argument("command", choices=["status", "install", "update", "rollback", "repair", "boot"])
     ap.add_argument("--agent", default="http://192.168.77.1:8077")
     ap.add_argument("--accept-wipe", action="store_true", help="install: everything on the headset is erased")
+    ap.add_argument("--beside", action="store_true", help="install: put SteamOS in a file beside Horizon OS (no wipe)")
+    ap.add_argument("--replace", action="store_true", help="install: change a dual-boot headset to SteamOS only (formats userdata)")
+    ap.add_argument("--size", type=float, default=24.0, help="install --beside: SteamOS image size in GiB")
     ap.add_argument("--logs", choices=("on", "off"), default="on", help="install: our logs (on unless asked off)")
     ap.add_argument("--channel", choices=("stable", "test"), default="stable", help="the last release, or the version being tested")
     ap.add_argument("--boot", default="boot.img", help="where the boot image to flash goes")
@@ -144,9 +149,18 @@ def main():
         return
     body = {"time": time.time(), "channel": a.channel}
     if a.command == "install":
-        if not a.accept_wipe:
-            sys.exit("this erases everything on the headset: --accept-wipe")
-        body.update(wipe=True, logs=a.logs)
+        if a.beside:
+            if a.accept_wipe:
+                sys.exit("--beside keeps Horizon OS and does not take --accept-wipe")
+            if a.replace:
+                sys.exit("--replace changes a dual-boot headset to SteamOS only; it does not combine with --beside")
+            body.update(mode="beside", size=a.size, logs=a.logs)
+        else:
+            if not a.accept_wipe:
+                sys.exit("this erases everything on the headset: --accept-wipe")
+            body.update(wipe=True, logs=a.logs)
+            if a.replace:
+                body["replace"] = True
     tunnels(ag)
     js = follow(ag, "/" + a.command, body)
     if js["state"] == "failed":
@@ -157,7 +171,10 @@ def main():
         return
     with open(a.boot, "wb") as f:
         f.write(ag.req("GET", "/boot.img", timeout=300))
-    if a.command == "install":
+    if a.command == "install" and a.beside:
+        print("SteamOS is in userdata/steamos/holo.img beside Horizon OS; no partition was flashed or erased. "
+              "Flash %s to both boot slots so the selector starts it (or use the app)." % a.boot)
+    elif a.command == "install":
         print("flash %s to boot_a and boot_b, erase system_a and system_b, set_active the slot in use" % a.boot)
     elif res.get("slot"):
         print("flash %s to boot_%s" % (a.boot, res["slot"]))

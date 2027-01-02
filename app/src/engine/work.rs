@@ -54,12 +54,24 @@ pub const REPAIR: &[(&str, f64)] = &[
 /// Back to the version before, on a headset that does not start.
 pub const ROLLBACK: &[(&str, f64)] = &[("files", 10.0), ("boot", 20.0), ("sysfiles", 5.0), ("flash", 10.0), ("steamos", 30.0)];
 
-/// Where the boot image goes: a new system's (Android's is erased, half a minute a slot), both slots, or the one in use.
+/// Where the boot image goes: a new system's (Android's is erased, half a minute a slot), a dual-boot image's
+/// (both slots, keeping Horizon OS), both slots, or the one in use.
 #[derive(Clone, Copy, PartialEq)]
 enum Flash {
     New,
+    Dual,
     Both,
     Slot,
+}
+
+/// How SteamOS is installed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum InstallType {
+    /// The whole device: SteamOS owns userdata (and Horizon OS's data is erased).
+    #[default]
+    Whole,
+    /// In a file inside Horizon OS's userdata, keeping Horizon OS.
+    Beside,
 }
 
 /// Where a work is: what the bars show. Fed with the events and with the time that goes by, it knows nothing of a window.
@@ -540,6 +552,12 @@ impl Work {
     /// The whole of an installation, once the user accepted that the headset is erased. One that was interrupted goes on; one that had
     /// ended there, seen by nobody (the first start took too long, the PC went off), is never made again over what the user did since.
     pub fn install(&self) -> Res<()> {
+        self.install_as(InstallType::Whole, 24.0, false)
+    }
+
+    /// Install as `kind`: whole-device, or file-backed beside Horizon OS with `size` GiB. `replace`: a deliberate
+    /// whole-device install over a dual-boot headset (formats Horizon OS's userdata).
+    pub fn install_as(&self, kind: InstallType, size: f64, replace: bool) -> Res<()> {
         let begun = crate::settings::running().is_some_and(|r| r.begun);
         if begun && runs(&self.serial) {
             return self.first_start(&self.serial);
@@ -549,15 +567,53 @@ impl Work {
         self.keep_critical(&i.agent);
         // (given up meanwhile: nothing is written yet)
         self.stop.check()?;
-        if made(begun, &i.agent.get("/info")?) {
+        let info = i.agent.get("/info")?;
+        let layout = info["layout"].as_str().unwrap_or("");
+        // A resume that lost its install kind must not fall back to Whole on a headset whose layout says
+        // beside: the flash at the end (Flash::New erases system_a/b) would do the damage the agent's
+        // guards were meant to prevent. Only a resume is corrected — a fresh, deliberate Whole pick on a
+        // dual headset (the layout-change page, or replace from the CLI) is the user's confirmed choice
+        // and passes as it is. The headset's own layout is the truth that outlives the PC.
+        let kind = if kind == InstallType::Whole && !replace && begun && (layout == "file" || info["system"] == "both" || info["system"] == "both-partial") {
+            self.log("the headset holds a beside install: going on beside Horizon OS");
+            InstallType::Beside
+        } else {
+            kind
+        };
+        if kind == InstallType::Beside && !matches!(layout, "file" | "horizon" | "") {
+            return Err(Fault::Told(if layout == "whole" { "err-beside-whole" } else { "err-beside-layout" }, Vec::new()));
+        }
+        let already = match kind {
+            InstallType::Whole => made(begun, &info),
+            InstallType::Beside => begun && info["system"] == "both" && info["state"] != "running",
+        };
+        if already {
             self.log("SteamOS is on the headset already: its boot image only");
             self.job(&i.agent, "/boot", json!({}))?;
         } else {
-            old_horizon(&i.agent.get("/info")?)?;
+            // A dual-boot headset must not run Meta's updater before the selector is installed: its updater
+            // writes the other slot's boot image (Meta's stock one), which would replace the selector.
+            if layout != "file" {
+                old_horizon(&info)?;
+            }
             let logs = if self.logs { "on" } else { "off" };
-            self.job_then(&i.agent, "/install", i.from(self.channel, json!({"wipe": true, "logs": logs})), crate::settings::begun)?;
+            let body = match kind {
+                InstallType::Beside => json!({"mode": "beside", "size": size, "logs": logs}),
+                InstallType::Whole => {
+                    // A whole-device install on a dual-boot headset is the deliberate layout change: it is
+                    // only sent as replace when the user chose it (the layout-change page sets replace, as
+                    // does a CLI --replace). A resume that lost its kind must not grow one here: the agent
+                    // refuses a bare wipe of a dual headset (409), and that refusal is the safety net.
+                    if replace {
+                        json!({"wipe": true, "replace": true, "logs": logs})
+                    } else {
+                        json!({"wipe": true, "logs": logs})
+                    }
+                }
+            };
+            self.job_then(&i.agent, "/install", i.from(self.channel, body), crate::settings::begun)?;
         }
-        self.flash(&i.agent, Flash::New)?;
+        self.flash(&i.agent, if kind == InstallType::Beside { Flash::Dual } else { Flash::New })?;
         let who = i.agent.who().to_string();
         drop(i);
         self.first_start(&who)
@@ -666,8 +722,12 @@ impl Work {
         let slot = info["result"]["slot"].as_str().unwrap_or("").to_string();
         let mut todo: Vec<Vec<String>> = Vec::new();
         let boot = sys::cache_dir().join("boot.img");
-        if info["result"]["boot"].is_string() {
-            std::fs::write(&boot, agent.bytes("/boot.img")?)?;
+        // On a beside install the version's own image may lack the selector while a boot slot holds
+        // it: result() then announces no boot path, and the agent's /boot.img serves that slot's
+        // selector (agent.py). Asking for /boot.img here instead of gating on result.boot lets the
+        // install finish with the right image; a 404 is still "the headset made no boot image".
+        if let Ok(img) = agent.bytes("/boot.img") {
+            std::fs::write(&boot, img)?;
             let b = boot.to_string_lossy().into_owned();
             let c = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
             if what != Flash::Slot {
@@ -684,6 +744,21 @@ impl Work {
         let n = todo.len() as u64 + if what == Flash::Slot { 2 } else { 3 };
         tell(Event::Progress("flash".into(), 1, n));
         let serial = self.back_in_bootloader(agent)?;
+        if what == Flash::Dual {
+            // A dual install overwrites both boot slots: whatever Meta had in them is gone from the
+            // headset, and a dual headset refuses /stock (it would erase Horizon OS's userdata) — so
+            // the way back to Horizon OS would be gone with them. The headset is in the bootloader now:
+            // fetch both slots to the PC first, keyed by serial and refreshed each time (two headsets,
+            // or a Meta OTA that rewrote a slot, must not leave stale images — docs/dual-boot.md).
+            // A slot that already holds our selector is not stock: say what was actually fetched.
+            for s in ["a", "b"] {
+                let p = sys::cache_dir().join(format!("stock-boot-{}-{s}.img", serial));
+                match tools::must_fastboot(&serial, &["fetch", &format!("boot_{s}"), &p.to_string_lossy()], 180) {
+                    Ok(_) => self.log(format!("boot_{s} of this headset kept on the PC: {}", p.display())),
+                    Err(e) => self.log(format!("boot_{s} could not be read for keeping: {e}")),
+                }
+            }
+        }
         if what != Flash::Slot {
             // (which also fills up the count of its starts)
             todo.push(vec!["set_active".into(), self.active(&serial)?]);
@@ -815,6 +890,9 @@ fn mine(serial: &str, others: &[String], s: &String, product: impl Fn(&str) -> O
 /// An old Horizon OS that nobody was asked about, on a headset that came from its boot menu: SteamOS would have no tracking at all there, for
 /// good, as the sensors' firmware comes with Horizon OS alone (issue #261). Looked at before anything is erased.
 fn old_horizon(info: &Value) -> Res<()> {
+    if matches!(info["layout"].as_str(), Some("file")) || matches!(info["system"].as_str(), Some("both" | "both-partial")) {
+        return Ok(());
+    }
     let of = |k: &str| info["horizon"][k].as_str().unwrap_or("").to_string();
     match Versions::told(&of("build"), &of("date")) {
         Some(v) if v.need() == Need::System && !crate::settings::running().is_some_and(|r| r.version_known) => {
@@ -924,6 +1002,8 @@ pub struct Facts {
     pub meta: Option<Versions>,
     /// The other networks of this PC.
     pub others: cable::Others,
+    /// "file" beside Horizon OS, "whole" alone, "" unknown.
+    pub layout: String,
 }
 
 impl Facts {
@@ -980,6 +1060,12 @@ pub fn unlocked(d: &scan::Device, stop: &Stop) -> Res<bool> {
     Ok(u)
 }
 
+/// On a headset running Horizon OS, is SteamOS installed beside it in /data/steamos? (read-only adb look)
+pub fn android_layout(serial: &str) -> String {
+    let out = tools::adb(serial, &["shell", "test -f /data/steamos/layout.json && test -f /data/steamos/holo.img && echo file || echo none"], 8).unwrap_or_default();
+    if out.trim() == "file" { "file".into() } else { String::new() }
+}
+
 pub fn checks(f: &Facts, free: Option<u64>, net: Option<bool>) -> Vec<Check> {
     use crate::lang::bytes;
     let busy = |id| Check { id, value: String::new(), help: String::new(), ok: None };
@@ -1010,6 +1096,10 @@ pub fn checks(f: &Facts, free: Option<u64>, net: Option<bool>) -> Vec<Check> {
             Some(false) => check("net", false, t("net-none"), t("net-help")),
         },
     ];
+    if !f.layout.is_empty() {
+        let value = if f.layout == "file" { t("layout-file") } else { t("layout-whole") };
+        l.push(Check { id: "layout", value, help: String::new(), ok: Some(true) });
+    }
     // (where the headset is reached all the same, it is said and holds nothing up)
     if f.others != cable::Others::Elsewhere {
         l.push(Check { help: t("lan-help"), ..check("lan", f.others == cable::Others::Same, "192.168.77.x".into(), String::new()) });
@@ -1034,6 +1124,56 @@ pub fn checks(f: &Facts, free: Option<u64>, net: Option<bool>) -> Vec<Check> {
 mod tests {
     use super::*;
     use crate::engine::fake::{At, plug};
+
+    #[test]
+    fn installing_beside_or_switching_to_steamos_only() {
+        // Beside Horizon OS: the beside job is started with its size; the boot image goes to the selector.
+        let f = plug(&[("A1", At::Android)]);
+        work("A1").install_as(InstallType::Beside, 32.0, false).unwrap();
+        let done = f.done("A1");
+        assert!(done.iter().any(|c| c == "/install"), "{done:?}");
+        assert!(done.iter().any(|c| c.starts_with("flash boot_a")), "{done:?}");
+        assert_eq!(f.at("A1"), At::SteamOS);
+        drop(f);
+        // A whole-device install over an existing dual-boot layout is deliberate (replace); the fake accepts it.
+        let f = plug(&[("A1", At::Installer)]);
+        // the real state of a begun beside install: layout=file, system=both (the image is still installing),
+        // not steamos+file, which no real agent ever reports (fake.rs's q.steamos would say so)
+        f.change(|q| { q[0].layout = "file"; });
+        work("A1").install_as(InstallType::Whole, 24.0, true).unwrap();
+        let done = f.done("A1");
+        assert!(done.iter().any(|c| c == "/install"), "{done:?}");
+        drop(f);
+        // Beside is refused when SteamOS owns the whole device.
+        let f = plug(&[("A1", At::Android)]);
+        f.change(|q| q[0].layout = "whole");
+        assert_eq!(work("A1").install_as(InstallType::Beside, 24.0, false), Err(Fault::Told("err-beside-whole", Vec::new())));
+        assert!(!f.done("A1").iter().any(|c| c == "/install" || c.starts_with("flash")), "{:?}", f.done("A1"));
+        drop(f);
+    }
+
+
+    #[test]
+    fn a_begun_beside_resume_never_erases_the_dual_headset() {
+        // Regression (B1): the app died mid-beside-install; its Running says beside. A resume must go on
+        // beside (Flash::Dual, the selector), never as a whole-device install, which erases system_a/b.
+        let f = plug(&[("A1", At::Installer)]);
+        // the real state of a begun beside install: layout=file, system=both (the image is still installing),
+        // not steamos+file, which no real agent ever reports (fake.rs's q.steamos would say so)
+        f.change(|q| { q[0].layout = "file"; });
+        crate::settings::set_running(Some(&crate::settings::Running {
+            serial: "A1".into(), test: false, dev: false, step: "files".into(), percent: 40,
+            backup: None, saves: None, begun: true, version_known: false, beside: true, size: 32.0, replace: false,
+        }));
+        work("A1").install_as(InstallType::Whole, 24.0, false).unwrap_or_else(|e| panic!("{e:?}"));
+        let done = f.done("A1");
+        // the kind became Beside from the headset's own layout: no wipe/replace order, no system_a/b
+        // erase (Flash::New would erase them), and the boot image went to the selector (Flash::Dual)
+        assert!(!done.iter().any(|c| c.contains("erase")), "system_a/b must never be erased on a beside resume: {done:?}");
+        assert!(!done.iter().any(|c| c.contains("replace")), "a beside resume must not send replace: {done:?}");
+        assert!(!done.iter().any(|c| c.contains("erase system")), "no system partition is touched: {done:?}");
+        drop(f);
+    }
 
     #[test]
     fn the_headsets_lines() {
@@ -1620,7 +1760,7 @@ mod tests {
 
     #[test]
     fn checks_say_what_to_do() {
-        let ok = Facts { storage: 64, battery: Some(82), unlocked: Some(true), rates: &[60, 72], meta: None, others: cable::Others::Elsewhere };
+        let ok = Facts { storage: 64, battery: Some(82), unlocked: Some(true), rates: &[60, 72], meta: None, others: cable::Others::Elsewhere, layout: String::new() };
         assert!(checks(&ok, Some(1 << 40), Some(true)).iter().all(|c| c.ok == Some(true) && c.help.is_empty()));
         // another network with the headset's addresses is said, and holds nothing up
         let c = checks(&Facts { others: cable::Others::Same, ..ok.clone() }, Some(1 << 40), Some(true));

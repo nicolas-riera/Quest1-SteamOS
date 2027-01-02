@@ -1,7 +1,8 @@
 # SteamOS and Horizon OS on one headset (issue #72)
 
-A study, nothing of it built or tried. Tags: **[R]** read in this repository, a source file or Meta's package; **[M]** measured or
-written by others, with the link; **[G]** guessed. Figures are of the 64 GB model, the only one looked at.
+A study first, then built and tried (the dated sections below, the last one most of all). Tags: **[R]** read in this repository, a
+source file or Meta's package; **[M]** measured or written by others, with the link; **[G]** guessed. Figures are of the 64 GB model,
+the only one looked at.
 
 ## 2026-12-25: what stands, what stands in the way
 
@@ -149,12 +150,14 @@ second kernel.
 - **What the app must learn first:** a headset with both. Today's installer formats a `userdata` without our label [R]
   `update.py` `format_device`: on a dual-boot headset that is Horizon OS's data. It must refuse until it knows the layout.
 
-Changes this would take, not made (files in use by others):
+Changes this took, and were made (see the dated sections after 2026-12-28):
 
 - `initrd/init`: the selector before the USB gadget is set up (Android sets up its own), a `horizon` branch;
 - `installer/agent.py`, `update.py`: an install into a file on an existing `userdata`, never a format; `/info` says "both";
 - `installer/blocks.py`, `app/`: the states and flows above; boot images written per slot;
-- `device/`: a "Restart into Horizon OS" entry. An update already leaves a partition alone that does not hold our image [R]
+- `device/`: AGENTS.md's planned "Restart into Horizon OS" entry is not made; instead `installer/agent.py`'s
+  `POST /reboot {"target":"horizon"}` writes the one-shot `boot-next` on a dual headset, and the app does
+  not yet expose a button for it. An update already leaves a partition alone that does not hold our image [R]
   `bootimg.py`.
 
 ### 6. Ways, ranked
@@ -194,3 +197,68 @@ Each step needs the user's explicit go; none writes a partition by our hand.
 6. Only then the installer and the app, first into a file.
 
 Steps 2 to 4 can be undone by a restart: nothing of ours is on the headset.
+
+## 2026-12-28: prototype groundwork (RAM-only at the time; built on from there below)
+
+A minimal working draft for issue #72 was in `feat/dual-boot-selector` (PR #296). At this date it had not
+been installed or booted on a headset, and the boot partitions and Meta's boot image had not been written;
+the sections after this one are where that changed.
+
+- **Storage:** SteamOS is installed in `/data/steamos/holo.img`, with `/data/steamos/layout.json`
+  (`format: 1`, `image: "holo.img"`, `size`). `installer/update.py fresh --beside [--size GiB]` creates the
+  allocated ext4 image inside an existing mounted userdata and never formats the outer file system. The existing
+  `initrd/init` loop-mount path (`q1_select`/`q1_mount` on the image) is used unchanged.
+- **Guards:** ordinary whole-device formatting refuses a `userdata` that is not SteamOS-labelled and holds this
+  dual layout (`guarded_format`/`may_format`, which asks `dual_layout` itself: a valid marker whose image cannot
+  be looked at refuses too). The agent reports `layout: "file"` and `system: "both"` (or
+  `both-partial`) from `/info`, refuses ordinary `mode`-less installs on it, refuses backup/restore/stock, and accepts
+  `POST /install {"mode":"beside","size":...}`. `remote.py install --beside` passes that mode. Backup/restore of a
+  dual-boot headset is deliberately refused until it is layout-aware.
+- **Selector:** `initrd/init` runs `dual_oneshot`/`dual_ask` before any root is mounted. A one-shot
+  `/data/steamos/boot-next` is removed before use; `/data/steamos/boot-last` remembers the last choice. Volume
+  up/down moves between SteamOS and Horizon OS, power confirms, and a timeout uses the saved choice. The new
+  static `initrd/q1bootmenu.c` draws dim indicators (one blue bar for SteamOS, two red bars for Horizon OS) on the
+  panels, reads `gpio-keys` and `qpnp_pon` without `EVIOCGRAB`, and exits 0/1/2 for SteamOS/Horizon/timeout.
+- **Horizon handoff:** `boot_horizon` reads `androidboot.slot_suffix` from `/proc/cmdline` (never changes the slot),
+  mounts `system_<slot>` with `ro,noload`, checks `/init`, unmounts our initramfs mounts, and does
+  `exec switch_root /newroot /init`. No dm-verity table, no `misc` write, no partition write. The USB gadget is
+  unbound before the handoff.
+- **Read-only checks made:** on the development headset, `userdata` is labelled `steamos` (whole-device layout), no
+  `/data/steamos` exists, and the active slot is `b`. In Meta's last pinned OTA, the `system` image has an `/init`
+  symlink to `/system/bin/init`, `/dev`, `/proc`, `/sys`, `/system/etc/selinux`, and `system/build.prop`.
+- **Not yet done:** a real RAM-only `fastboot boot` handoff test; dm-verity setup; keymaster/SELinux validation;
+  recovery handling once our image replaces Meta's boot image (the prototype keeps Meta's boot partitions untouched);
+  slot-`b` paths in `device/holo-android-*.sh`; swap location/sizing for a file-backed install; installer/app
+  flags in the Rust app; dual-boot backups.
+
+
+## 2026-12-31: working cutover and rollback notes
+
+The dual-boot cutover was completed on the development headset (slot `b` active):
+
+- Android-initialized `userdata` (`/dev/sda10`) holds `/data/steamos/holo.img` and `layout.json`.
+  The image was grown online to 46 GiB (`49392123904` bytes, `layout.json` updated) after the first
+  28 GiB image filled up and Steam reported `errno 28`.
+- `boot_b` held the selector image (`dual-gadget.img`, sha256 `4d613df0…42ccd`); an updated
+  selector image (`dual-selector-final.img`, sha256 `c780cab9…34a0`) with the USB-gadget cleanup before
+  the Horizon handoff and the `q1bootmenu` logging/key fixes is built and verified, ready to flash.
+  `boot_a` holds the stock image from the in-SteamOS update. Both stock images are backed up on an SD card
+  of the development PC.
+- The selector boots SteamOS from the image (`boot-last=steamos`, `boot-next` consumed) and hands
+  over to Horizon OS by mounting `system_<slot>` read-only and `switch_root`; it writes no partition
+  table, slot or `misc`.
+- An in-SteamOS update to `4-6485651` replaced the boot slots with stock SteamOS images (no selector).
+  The selector image was reflashed to `boot_b` and booted through. Release or update boot images
+  without the selector must not replace the selector on a file-backed layout: `installer/update.py`
+  checks `bootimg.has_selector()` and keeps the existing selector image/slot in that case.
+- **Rollback:** flash the saved `boot_a.img` and `boot_b.img` back to `boot_a`/`boot_b` from the SD
+  card, and if needed restore the old SteamOS userdata tarball kept with them; or use the app/CLI
+  `--replace` path to convert the dual-boot headset to a whole-device SteamOS install.
+  The shipped app keeps its own copies before a dual flash: `app/src/engine/work.rs` fetches both boot
+  slots into the PC's cache as `stock-boot-<serial>-a.img` and `stock-boot-<serial>-b.img` (keyed by
+  headset and refreshed on each install), so a user who did not make SD-card copies still has the
+  images that were in the slots before the selector replaced them; flash the matching serial's files
+  back with `fastboot flash boot_a ...` / `boot_b ...`. Note that a slot already holding our selector
+  yields our image, not Meta's — the SD-card copies above are the known stock ones on the dev PC.
+  The development notes keep the current image hashes, the staged selector image and the
+  step-by-step restore from `steamos-userdata-20261228.tar.zst` on the SD card.

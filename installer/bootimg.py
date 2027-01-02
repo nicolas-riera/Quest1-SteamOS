@@ -20,6 +20,25 @@ def cmdline_slot():
     return None
 
 
+def slot():
+    """The first of the two boot slots that holds an image of ours with the selector, the one that booted
+    first. A dual-boot headset keeps the selector in at least one of them: Meta's updater writes the other
+    one (its stock image), so the selector is not always in the slot that booted this time. One unreadable
+    slot (a half-written boot image of the updater's) does not stop the other from being tried."""
+    for s in (cmdline_slot() or "a", "b" if (cmdline_slot() or "a") == "a" else "a"):
+        p = partition("boot_" + s)
+        if not p:
+            continue
+        try:
+            d = read(p, 64 << 20)
+        except OSError as e:
+            log("boot_%s cannot be read: %s" % (s, e))
+            continue
+        if has_selector(d):
+            return d
+    return None
+
+
 def partition(name, **how):
     if PARTS:
         return os.path.join(PARTS, name)
@@ -82,18 +101,33 @@ def read(path, n=None):
         return f.read(n) if n else f.read()
 
 
+def ramdisk(data):
+    """The decompressed initramfs of an Android boot image (v0 header), or None when it cannot be read."""
+    if len(data) < 4096 or data[:8] != b"ANDROID!":
+        return None
+    ksize, _, rsize, _, _, _, _, page = struct.unpack_from("<8I", data, 8)
+    if page not in (2048, 4096, 8192, 16384) or rsize == 0 or rsize > len(data):
+        return None  # (a header claiming more than the data holds is a corrupt image, not a ramdisk)
+    off = page + -(-ksize // page) * page
+    if off >= len(data):
+        return None
+    try:
+        return gzip.decompress(data[off:off + rsize])
+    except (OSError, EOFError, zlib.error):
+        return None
+
+
 def is_ours(data):
     """An Android boot image whose initramfs is ours (it holds /etc/holo-mode, tools/build-boot.sh)."""
-    if data[:8] != b"ANDROID!":
-        return False
-    ksize, _, rsize, _, _, _, _, page = struct.unpack_from("<8I", data, 8)
-    if page not in (2048, 4096, 8192, 16384):
-        return False
-    off = page + -(-ksize // page) * page
-    try:
-        return b"etc/holo-mode" in gzip.decompress(data[off:off + rsize])
-    except (OSError, EOFError, zlib.error):
-        return False
+    rd = ramdisk(data)
+    return rd is not None and b"etc/holo-mode" in rd
+
+
+def has_selector(data):
+    """An image of ours whose initramfs is the dual-boot selector (initrd/init + q1bootmenu). Updates may write it to
+    the boot slots of a dual-boot headset; an older image without the selector must not replace the one that is there."""
+    rd = ramdisk(data)
+    return rd is not None and b"etc/holo-mode" in rd and b"bin/q1bootmenu" in rd and b"dual_saved" in rd
 
 
 def holds(part, image):
@@ -101,13 +135,15 @@ def holds(part, image):
     return read(part, len(image)) == image
 
 
-def write(part, image):
-    """image into the partition, read back. The partition is only written when it holds something else."""
+def write(part, image, replace_foreign=False):
+    """image into the partition, read back. The partition is only written when it holds something else.
+    replace_foreign: the deliberate dual-boot handoff, where Meta's updater wrote a stock image into the
+    other slot of a file-backed headset and this version's selector image must take its place."""
     if holds(part, image):
         return False
     if not is_ours(image):
         raise Error("not a boot image of ours")
-    if not is_ours(read(part, 64 << 20)):
+    if not is_ours(read(part, 64 << 20)) and not replace_foreign:
         raise Error("%s does not hold a boot image of ours: not written" % part)
     if not PARTS and os.path.getsize(part) == 0:
         with open(part, "rb") as f:

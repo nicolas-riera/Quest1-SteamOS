@@ -126,6 +126,202 @@ if [ "$MODE" = holo ]; then
 	esac
 fi
 
+# --- dual-boot selector ----------------------------------------------------------
+# A file-backed SteamOS beside Horizon OS (docs/dual-boot.md, issue #72): both boot images boot this initramfs,
+# whose selector picks one. Nothing in the boot partitions, slot or partition table is written here. The user's
+# choice is a small text file under /data/steamos; it is removed before it is acted on, so a one-shot choice
+# ("restart into Horizon OS") cannot stick. The last choice is kept in boot-last. Keys: volume up/down move,
+# power confirms; no key within 5 s starts the last chosen system (SteamOS on a first boot).
+Q1_FORCE_IMAGE=
+DUAL_DIR=/data/steamos
+DUAL_IMG=$DUAL_DIR/holo.img
+DUAL_MENU=/bin/q1bootmenu
+
+# Q1: "steamos" or "horizon", or empty on a fresh headset
+dual_saved() {
+	s=
+	[ -f "$DUAL_DIR/boot-last" ] && read -r s < "$DUAL_DIR/boot-last" || true
+	case "$s" in steamos|horizon) echo "$s" ;; *) ;; esac
+}
+
+# consume a one-shot choice first. Returns empty when there is none (the caller then asks or uses the saved one).
+dual_oneshot() {
+	c=
+	[ -f "$DUAL_DIR/boot-next" ] && read -r c < "$DUAL_DIR/boot-next" || true
+	if [ "$c" = steamos ] || [ "$c" = horizon ]; then
+		rm -f "$DUAL_DIR/boot-next"
+		echo "$c"
+	else
+		# anything else (a cut write, junk) is consumed too: it must not be read again at every boot
+		[ -f "$DUAL_DIR/boot-next" ] && rm -f "$DUAL_DIR/boot-next"
+	fi
+}
+
+dual_save() { # choice
+	[ "$1" = steamos ] || [ "$1" = horizon ] || return 0
+	# a timeout keeps the saved choice, so saving it again (with its two syncs) on every boot is pointless
+	# writes to the eMMC: the caller saves only a real choice (a key press confirmed it) or a one-shot. A
+	# timeout returns the saved choice (dual_run_menu exit 2), which is then already here.
+	[ "$(dual_saved)" = "$1" ] || {
+		echo "$1" > "$DUAL_DIR/boot-last.new" && sync && mv -f "$DUAL_DIR/boot-last.new" "$DUAL_DIR/boot-last" && sync
+	}
+}
+
+# The menu program exits 0 for SteamOS, 1 for Horizon OS, 2 when no key was pressed in time.
+dual_run_menu() { # saved -> choice
+	if [ ! -x "$DUAL_MENU" ]; then
+		echo "${1:-steamos}"
+		return 0
+	fi
+	"$DUAL_MENU" "${1:-steamos}"
+	case "$?" in
+	0) echo steamos ;;
+	1) echo horizon ;;
+	*) echo "${1:-steamos}" ;;
+	esac
+}
+
+dual_ask() {
+	# a one-shot choice is acted on without asking; otherwise ask, falling back to the saved choice on timeout
+	dual_run_menu "$(dual_saved)"
+}
+
+# Start Horizon OS under our kernel: mount its system_<slot> read-only and hand over to Android's /init. The slot is
+# never changed. On failure return 1 so the initramfs can fall back to the debug shell.
+boot_horizon() {
+	slot=
+	for w in $(cat /proc/cmdline); do case "$w" in androidboot.slot_suffix=_*) slot=${w#*=_} ;; esac; done
+	[ "$slot" = a ] || [ "$slot" = b ] || slot=a
+	SYS=/dev/block/bootdevice/by-name/system_$slot
+	if [ ! -e "$SYS" ]; then
+		SYS=/dev/$(grep -l "PARTNAME=system_$slot" /sys/class/block/sd*/uevent 2>/dev/null | head -1 | cut -d/ -f5)
+	fi
+	if [ ! -b "$SYS" ]; then
+		log "horizon: no system_$slot at $SYS"
+		return 1
+	fi
+	log "horizon: system_$slot at $SYS"
+	mkdir -p /newroot
+	if ! mount -t ext4 -o ro,noload "$SYS" /newroot; then
+		log "horizon: cannot mount system_$slot"
+		return 1
+	fi
+	if [ ! -e /newroot/init ] && [ ! -L /newroot/init ]; then
+		log "horizon: system_$slot has no /init"
+		umount /newroot
+		return 1
+	fi
+	# Remove our own USB gadget from configfs: a leftover g1 with its NCM/ACM functions makes Android's own
+	# gadget (and adbd's functionfs) fail to bind. Android creates its own from scratch.
+	G=/sys/kernel/config/usb_gadget/g1
+	if [ -d "$G" ]; then
+		echo "" > "$G/UDC" 2>/dev/null
+		# os_desc is a symlink to configs/c.1; unlink it before rmdir-ing the config (a symlink that is
+		# not a symlink — a plain directory — is left to the rmdir below)
+		[ -L "$G/os_desc" ] && rm -f "$G/os_desc"
+		for f in "$G"/configs/*/*; do [ -L "$f" ] && rm -f "$f"; done
+		rmdir "$G"/configs/*/strings/* 2>/dev/null
+		rmdir "$G"/configs/*/strings 2>/dev/null
+		rmdir "$G"/configs/* 2>/dev/null
+		rmdir "$G"/configs 2>/dev/null
+		rmdir "$G"/functions/* 2>/dev/null
+		rmdir "$G"/functions 2>/dev/null
+		rmdir "$G"/strings/* 2>/dev/null
+		rmdir "$G"/strings 2>/dev/null
+		rmdir "$G" 2>/dev/null
+		log "horizon: removed usb gadget: $(ls -A "$G" 2>/dev/null)"
+	fi
+	# Android sets up its own /dev, /proc, /sys and USB; hand over with them unmounted
+	log "horizon: switching to system_$slot"
+	kill -9 -1
+	drain
+	umount /dev/pts 2>/dev/null
+	umount /sys/kernel/config 2>/dev/null; umount /sys/fs/pstore 2>/dev/null
+	umount /run 2>/dev/null; umount /sys 2>/dev/null; umount /proc 2>/dev/null; umount /dev 2>/dev/null
+	exec switch_root /newroot /init
+}
+
+# Is this a headset with both systems on userdata? A versioned marker and its ext4 image (installer/update.py dual_layout).
+dual_present() {
+	[ -f "$DUAL_IMG" ] && [ -f "$DUAL_DIR/layout.json" ] || return 1
+	grep -q '"format"[[:space:]]*:[[:space:]]*1[,}]' "$DUAL_DIR/layout.json" 2>/dev/null || return 1
+	grep -q '"image"[[:space:]]*:[[:space:]]*"holo.img"' "$DUAL_DIR/layout.json" 2>/dev/null || return 1
+}
+
+# Does userdata hold a whole-device SteamOS (normal layout or the first installer's legacy root)?
+whole_steamos() {
+	[ -d "$1/quest1" ] || [ -f "$1/usr/lib/systemd/systemd" ] || [ -f "$1/etc/holo-mode" ]
+}
+
+# The installer labels SteamOS's file systems "steamos" (MKFS -L, installer/update.py). The static busybox
+# and this initramfs have no blkid: read the 16-byte volume name from the ext4 superblock instead (offset
+# 1144 = 1024 superblock + 120), which mkfs -L writes. Ext4 is all this initramfs ever looks at.
+fs_label() {
+	dd if="$1" bs=1 skip=1144 count=16 2>/dev/null | tr -d '\0'
+}
+
+
+# --- dual boot selection (before any root is mounted; nothing is written to partitions) --------------------------
+Q1_DUAL=0
+if [ "$MODE" = holo ]; then
+	# Wait briefly for userdata; the gadget stays bound until boot_horizon() itself hands over.
+	UD=
+	for _ in 1 2 3 4 5 6 7 8 9 10; do
+		UD=/dev/$(grep -l PARTNAME=userdata /sys/class/block/sd*/uevent 2>/dev/null | head -1 | cut -d/ -f5)
+		[ -b "$UD" ] && break
+		sleep 0.5
+	done
+	# The selector's writes are the boot choice files under /data/steamos only; the menu asks before any
+	# of them is written. The mount is rw because a choice must be saved; Horizon OS's own data is not
+	# touched here (its journal replay happens in its own mount at boot_horizon, whose file systems it
+	# then owns).
+	MOUNTED=
+	if [ -b "$UD" ] && mount -t ext4 -o rw,noatime,lazytime "$UD" /data; then MOUNTED=1; fi
+	# Temporarily on a whole-device SteamOS, Android's future /data is the /data subdirectory of the root.
+	if [ -f /data/data/steamos/layout.json ] && [ -f /data/data/steamos/holo.img ] && [ ! -f /data/steamos/layout.json ]; then
+		DUAL_DIR=/data/data/steamos
+		DUAL_IMG=$DUAL_DIR/holo.img
+	fi
+	# Whole-device SteamOS first: its label (or /data's own marks) wins over anything inside it. A stale
+	# /data/data/steamos of an older layout must never make the selector offer Horizon OS here, whose
+	# choice would hand this file system to Android's vold (it adopts it as an empty /data).
+	if [ -n "$MOUNTED" ] && { whole_steamos /data || [ "$(fs_label "$UD")" = steamos ]; }; then
+		# whole-device SteamOS, or userdata that our installer labelled and has not finished making:
+		# never hand it to Android (vold would adopt it as an empty /data). Normal path below.
+		umount /data 2>/dev/null
+	elif [ -n "$MOUNTED" ] && dual_present; then
+		Q1_DUAL=1
+		CHOICE=$(dual_oneshot)
+		if [ -z "$CHOICE" ]; then
+			CHOICE=$(dual_ask)
+			[ "$CHOICE" = horizon ] || [ "$CHOICE" = steamos ] || CHOICE=steamos
+			dual_save "$CHOICE"
+		fi
+		if [ "$CHOICE" = horizon ]; then
+			log "dual: horizon chosen"
+			umount /data 2>/dev/null
+			if ! boot_horizon; then
+				log "dual: horizon did not start; trying the SteamOS image"
+				Q1_FORCE_IMAGE=1
+			fi
+		else
+			log "dual: steamos chosen"
+			umount /data 2>/dev/null
+			Q1_FORCE_IMAGE=1
+		fi
+	elif [ -n "$MOUNTED" ]; then
+		# Fresh/blank userdata (Android's first start) or an Android-only headset: start Horizon OS so
+		# vold/init can initialize its own userdata. It never modifies anything but its own partition.
+		umount /data 2>/dev/null
+		log "dual: fresh userdata, trying horizon"
+		if ! boot_horizon; then
+			log "dual: horizon did not start"
+		fi
+	else
+		log "userdata did not appear: staying out of Horizon OS"
+	fi
+fi
+
 # --- display smoke test (shell mode only) -------------------------------------
 [ "$MODE" = shell ] && [ -x /bin/fbtest ] && ( fbtest > /run/fbtest.log 2>&1 & )
 
@@ -140,13 +336,13 @@ if [ "$MODE" = holo ]; then
 	# the journal, 425 ms in SteamVR's render thread with little memory left (2026-12-22, docs/performance.md)
 	if mount -t ext4 -o rw,noatime,lazytime $UD /data; then
 		phase userdata-mounted
-		if q1_select /data "$(cat /proc/cmdline)"; then
+		if [ -z "$Q1_FORCE_IMAGE" ] && q1_select /data "$(cat /proc/cmdline)"; then
 			# full install (the PC installer): userdata holds the versions of the system (rootsel.sh), or is the root
 			# file system itself (the first installer)
 			log "version $Q1_ID ($Q1_WHY)"
 			q1_mount /data "$Q1_ID" /newroot && ROOT=userdata
 			echo "$Q1_ID" > /run/quest1-root
-		elif phase loop-start && LOOP=$(losetup -f) && losetup $LOOP /data/steamos/holo.img \
+		elif phase loop-start && LOOP=$(losetup -f) && losetup $LOOP "$DUAL_IMG" \
 			&& { log "$(loopdio $LOOP 2>&1)"; mkdir -p /image; mount -t ext4 -o rw,noatime,lazytime $LOOP /image; } \
 			&& q1_select /image "$(cat /proc/cmdline)" && log "version $Q1_ID ($Q1_WHY)" \
 			&& q1_mount /image "$Q1_ID" /newroot; then
@@ -155,6 +351,14 @@ if [ "$MODE" = holo ]; then
 			echo "$Q1_ID" > /run/quest1-root
 			mkdir -p /newroot/userdata
 			mount --move /data /newroot/userdata && ROOT=holo.img
+		fi
+	fi
+	if [ -z "$ROOT" ] && [ "$Q1_FORCE_IMAGE" = 1 ] && [ "$Q1_DUAL" = 1 ]; then
+		# The chosen SteamOS image produced no root: fall back to Horizon OS instead of the debug shell.
+		umount /data 2>/dev/null
+		log "dual: SteamOS image failed, trying horizon"
+		if ! boot_horizon; then
+			log "dual: horizon did not start either; staying in initramfs"
 		fi
 	fi
 	if [ -n "$ROOT" ]; then

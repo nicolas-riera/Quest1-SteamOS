@@ -57,6 +57,13 @@ export global App {
     in property <bool> backup-made;
     in property <string> local;  // the version built on this PC, "" without one
     in-out property <int> installs;      // what an installation takes: 0 stable, 1 test, 2 the one built here
+    in-out property <int> install-type;  // 0 whole device (erases userdata), 1 beside Horizon OS in a file
+    in property <[string]> beside-sizes;
+    in-out property <int> beside-size;
+    in property <bool> can-beside: true; // the headset can take a beside install
+    in property <bool> only-beside: false; // it already has a dual layout: only a beside install can succeed
+    in property <bool> dual-boot;        // SteamOS is installed beside Horizon OS
+    in property <bool> replacing-dual;   // the confirm page will replace a dual-boot layout with SteamOS only
     in property <bool> again;   // SteamOS is on the headset already: there is no backup to speak of
     in property <string> backup-found;   // one of this headset that the PC has already, "" without one
     in property <bool> backup-unplugged;
@@ -161,6 +168,7 @@ export global App {
     in property <float> storage-value;
     in property <string> system;
     in property <string> system-next;    // "1.1 available"
+    in property <string> layout;         // how SteamOS is installed: alone or beside Horizon OS
     in property <string> message;
     in property <bool> disk-busy;
     in property <bool> logs-busy;
@@ -222,6 +230,7 @@ export global App {
     callback cancel-backup();
     callback retry-backup();
     callback install();
+    callback change-type();
     callback resume();
     callback copy-log();
     callback open-logs();
