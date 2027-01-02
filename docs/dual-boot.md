@@ -252,5 +252,11 @@ The dual-boot cutover was completed on the development headset (slot `b` active)
 - **Rollback:** flash the saved `boot_a.img` and `boot_b.img` back to `boot_a`/`boot_b` from the SD
   card, and if needed restore the old SteamOS userdata tarball kept with them; or use the app/CLI
   `--replace` path to convert the dual-boot headset to a whole-device SteamOS install.
+  The shipped app keeps its own copies before a dual flash: `app/src/engine/work.rs` fetches both boot
+  slots into the PC's cache as `stock-boot-<serial>-a.img` and `stock-boot-<serial>-b.img` (keyed by
+  headset and refreshed on each install), so a user who did not make SD-card copies still has the
+  images that were in the slots before the selector replaced them; flash the matching serial's files
+  back with `fastboot flash boot_a ...` / `boot_b ...`. Note that a slot already holding our selector
+  yields our image, not Meta's — the SD-card copies above are the known stock ones on the dev PC.
   The development notes keep the current image hashes, the staged selector image and the
   step-by-step restore from `steamos-userdata-20261228.tar.zst` on the SD card.

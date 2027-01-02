@@ -116,6 +116,8 @@ struct State {
     saves_count: Option<usize>,
     /// The headset the job is about, "" until it says its number.
     job_who: String,
+    /// The kind the last install was started as, so installed() records the layout it just made.
+    installed_kind: Option<work::InstallType>,
     restarting: Option<Instant>, // the app restarted it
     asked: Option<Instant>,      // when the headset's state was last asked for
     asking: bool,                // ... and it has not answered yet
@@ -1792,11 +1794,12 @@ impl State {
         let size = self.chosen_size();
         let (kind, size, replace) = if replace { (work::InstallType::Whole, 24.0, true) } else if beside { (work::InstallType::Beside, size, false) } else { (work::InstallType::Whole, 24.0, false) };
         // A resume (the app was closed and started again mid-install) goes on with what was chosen then,
-        // not with what the page shows now: the wrong kind would erase Horizon OS (a whole install with
-        // replace) or make a beside one from nothing. begun is the normal state of one in progress
-        // (settings::begun sets it when the agent takes the order), so it says nothing here and is not
-        // asked; a leftover Running is exactly an unfinished installation. A deliberate layout change
-        // (change_from) has the user's fresh yes and wins. The CLI resume does the same (cli.rs).
+        // not with what the page shows now, when the saved Running says beside or replace: the wrong kind
+        // would erase Horizon OS (a whole install with replace) or make a beside one from nothing. begun
+        // is the normal state of one in progress (settings::begun sets it when the agent takes the order),
+        // so it says nothing here and is not asked; a leftover Running is exactly an unfinished install.
+        // A saved *whole* resume has no kind stored and takes the page's current toggle. A deliberate
+        // layout change (change_from) has the user's fresh yes and wins. The CLI resume does the same.
         let (kind, size, replace) = match settings::running() {
             Some(r) if !replace && (r.beside || r.replace) => {
                 (if r.beside { work::InstallType::Beside } else { work::InstallType::Whole }, r.size, r.replace)
@@ -1805,6 +1808,7 @@ impl State {
         };
         a_ui.set_replacing_dual(replace);
         self.start(Job::Install, &steps);
+        self.installed_kind = Some(kind);
         let (folder, version) = (self.settings.backups.clone(), self.settings.known().map(|k| k.version.clone()).unwrap_or_default());
         let work = self.work(serial);
         if kind == work::InstallType::Beside {
@@ -1840,8 +1844,7 @@ impl State {
                 let ui = self.ui();
                 let a = ui.global::<App>();
                 // saves-beside (the saves stay on the PC by design on a beside install) is a note, not a
-                // failure: only a real fault gets the warn tint. Beside also tells the layout the install
-                // just made (change_type would refuse until the headset is seen again otherwise).
+                // failure: only a real fault gets the warn tint.
                 let beside_note = matches!(&put, Some(Err(engine::Fault::Told("saves-beside", _))));
                 a.set_saves_failed(matches!(&put, Some(Err(e)) if !beside_note));
                 if let Some(put) = put {
@@ -1853,7 +1856,8 @@ impl State {
                         && !matches!(e, engine::Fault::Told("saves-beside", _))
                     {
                         logs::line(&format!("the saves were not put back: {}", e.english()));
-                    }                    a.set_saves_back(said.into());
+                    }
+                    a.set_saves_back(said.into());
                 }
                 self.saves = None;
                 self.show_saves();
@@ -1861,7 +1865,11 @@ impl State {
                 self.show_course();
                 settings::set_running(None);
                 let who = self.job_who.clone();
-                self.settings.saw(Known { serial: who.clone(), storage: self.facts.storage, seen: work::now(), layout: if beside_note { "file" } else { "" }.into(), ..Default::default() });
+                // the layout the install just made is known now (beside: "file"); without it change_type
+                // refuses until the headset is seen again. Recorded for every beside install, not only
+                // when the saves note fired (N2).
+                let layout = if self.installed_kind == Some(work::InstallType::Beside) { "file" } else { "" };
+                self.settings.saw(Known { serial: who.clone(), storage: self.facts.storage, seen: work::now(), layout: layout.into(), ..Default::default() });
                 self.settings.chosen = who.clone();
                 if let Some(b) = &self.backup {
                     self.settings.backed_up(&who, b.clone());
@@ -3400,6 +3408,7 @@ fn begin(ui: &Main, s: Settings, running: Option<&Running>, dev: bool) {
             steamos_made: String::new(),
             saves_count: None,
             job_who: String::new(),
+            installed_kind: None,
             restarting: None,
             asked: None,
             asking: false,

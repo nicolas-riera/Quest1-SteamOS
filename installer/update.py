@@ -148,10 +148,26 @@ def mounted(a):
         # update.py on that image while the outer mount stays alive. Only an install (fresh/build) makes the
         # image: every other command (status, rollback, confirm...) mounts what is there and must not
         # create 24 GiB of SteamOS as a side effect of being asked its state.
-        size = getattr(a, "size", None) or 24.0
+        # Only an install (fresh/build) makes the image: every other command (status, rollback, confirm...)
+        # mounts what is there and must not create 24 GiB of SteamOS as a side effect of being asked its
+        # state, nor check the asked size against an image it is only looking at (N4).
         makes = getattr(a, "command", "install") in ("fresh", "build", "install") and not getattr(a, "again", False)
+        size = (getattr(a, "size", None) or 24.0) if makes else 16.0
+
+        def undo(top):
+            """Remove the image a refused attempt made — never an existing one it merely reused: that one
+            may hold 46 GiB of SteamOS and its versions (a documented recovery state after Meta's updater
+            replaced both boot slots). Deleting it there would be data loss, not cleanup."""
+            with contextlib.suppress(OSError):
+                os.remove(dual_image(top))
+            with contextlib.suppress(OSError):
+                os.remove(dual_path(top, DUAL_MARKER))
+            with contextlib.suppress(OSError):
+                os.rmdir(dual_path(top))
+
         if a.top:
-            if makes or dual_layout(a.top) is not None:
+            created = dual_layout(a.top) is None
+            if makes or not created:
                 img = beside_image(a.top, size)
             else:
                 # nothing of ours in this Horizon OS userdata and this command does not make it: it has
@@ -163,21 +179,16 @@ def mounted(a):
                     sr.dual = True
                     yield sr
             except BesideRefused:
-                # A refused attempt must not leave the headset marked dual with nothing on it: every app
-                # path would 409 from here on. The image and its marker are ours, made a moment ago.
-                with contextlib.suppress(OSError):
-                    os.remove(dual_image(a.top))
-                with contextlib.suppress(OSError):
-                    os.remove(dual_path(a.top, DUAL_MARKER))
-                with contextlib.suppress(OSError):
-                    os.rmdir(dual_path(a.top))
+                if created:
+                    undo(a.top)
                 raise
             return
         if a.device:
             outer = tempfile.mkdtemp(prefix="quest1-beside-")
             run("mount", "-t", "ext4", "-o", "noatime", a.device, outer)
             try:
-                if makes or dual_layout(outer) is not None:
+                created = dual_layout(outer) is None
+                if makes or not created:
                     img = beside_image(outer, size)
                     with _mounted_image(img) as sr:
                         sr.dual = True
@@ -186,12 +197,8 @@ def mounted(a):
                 yield Sysroot(outer)
                 return
             except BesideRefused:
-                with contextlib.suppress(OSError):
-                    os.remove(dual_image(outer))
-                with contextlib.suppress(OSError):
-                    os.remove(dual_path(outer, DUAL_MARKER))
-                with contextlib.suppress(OSError):
-                    os.rmdir(dual_path(outer))
+                if created:
+                    undo(outer)
                 raise
             finally:
                 for _ in range(20):
@@ -661,7 +668,19 @@ def choose(a, sr, fresh):
     return man, get_release(a, sr, man, fresh)
 
 
-def selector_ready(a, sr):
+def child_flags(tree):
+    """The --flags the update.py of this *downloaded* version understands. start() may be running a
+    version older than this branch (a published release): the child is built from that tree, so only
+    hand it flags its own argparse defines — otherwise it dies with 'unrecognized arguments'."""
+    p = os.path.join(tree, "installer", "update.py")
+    try:
+        with open(p, encoding="utf-8") as f:
+            return set(re.findall(r'add_argument\("--([a-z0-9-]+)"', f.read()))
+    except OSError:
+        return set()
+
+
+def selector_ready(a, sr, tree=None):
     """Whether the version this install is about to make has a boot image with the selector: downloaded
     already (get_release put it in the work folder, checked against the manifest) or local (--prebuilt),
     or a slot that holds the selector (kept by ready()). The actual bytes are looked at: a manifest row
@@ -701,7 +720,12 @@ def start(a, fresh):
             # system is checked when repair mounts it (an image that cannot be mounted fails there).
             log("storage: file-backed layout, the whole device is not fscked; the image is checked as it is mounted")
         elif fb is False:
-            check_storage(a.device)
+            # False means Horizon-only (or the device is labelled ours and checked below). An e2fsck of
+            # Horizon OS's userdata is what this branch exists to prevent, even when invoked by hand.
+            if label(a.device) == LABEL:
+                check_storage(a.device)
+            else:
+                log("storage: Horizon OS's userdata, not fscked here")
         else:
             # the check itself failed (dirty journal): fscking Horizon OS's userdata on a guess is what
             # this branch exists to prevent, and the SteamOS image may hold the versions — refuse.
@@ -717,16 +741,20 @@ def start(a, fresh):
             if not got:
                 return
             man, tree = got
-            # Will anything be able to start what this beside install makes? Known only now: the version's
-            # own boot image is downloaded and checked (choose/get_release put it in the work folder), and
-            # only a slot that already holds the selector can answer before that. Every published version
-            # before the dual-boot work has a boot-native-holo.img row in its manifest and no selector in
-            # it, so the manifest row alone proves nothing — the image itself is read. The check stands
-            # before the long build begins, and a refusal takes the image it made with it (BesideRefused):
-            # a beside install without anything to start would put SteamOS on the headset that nothing can
-            # boot, and a leftover image would mark the headset dual with nothing on it.
-            if getattr(a, "beside", False) and not getattr(a, "no_selector_ok", False) and not selector_ready(a, sr):
-                raise BesideRefused(a.top)
+            # Will anything be able to start what this beside install makes, and does the version being
+            # built know the file-backed layout at all? Both are known only now: the version's tree and
+            # its boot image were downloaded and checked (choose/get_release put them in the work folder),
+            # and only a slot that already holds the selector can answer before that. Every published
+            # version before the dual-boot work has a boot-native-holo.img row in its manifest and no
+            # selector in it, and its update.py has no --dual, so the tree and the image are both read.
+            # The check stands before the long build begins, and a refusal takes only an image this
+            # attempt made with it (BesideRefused): a beside install without anything to start would put
+            # SteamOS on the headset that nothing can boot, and a leftover image would mark the headset
+            # dual with nothing on it — but an existing dual install is never deleted here.
+            if getattr(a, "beside", False) and not getattr(a, "no_selector_ok", False):
+                flags = child_flags(tree)
+                if "dual" not in flags or not selector_ready(a, sr, tree):
+                    raise BesideRefused(a.top)
             mf = os.path.join(sr.work, "manifest.json")
             put(mf, json.dumps(man))
             # an installed version calls its successors' update.py this way: "build" and these options must stay understood
@@ -735,11 +763,11 @@ def start(a, fresh):
             cmd += ["--fresh"] if fresh else []
             cmd += ["--prebuilt", os.path.abspath(a.prebuilt)] if a.prebuilt else []
             cmd += ["--no-boot"] if a.no_boot else []
-            cmd += ["--no-selector-ok"] if getattr(a, "beside", False) else []
+            cmd += ["--no-selector-ok"] if getattr(a, "beside", False) and "no-selector-ok" in flags else []
             cmd += ["--parts", a.parts] if a.parts else []
             cmd += ["--live"] if not (a.top or a.device) else []
             cmd += ["--whole"] if a.whole else []
-            if file_backed(sr):
+            if file_backed(sr) and "dual" in flags:
                 cmd += ["--dual"]
             p = subprocess.Popen(cmd)
             for s in (signal.SIGTERM, signal.SIGINT):
@@ -1474,11 +1502,18 @@ def main():
             try:
                 start(a, fresh=True)
             except BesideRefused:
-                # The image and its marker were removed by the mounted() that made them, on the way out.
+                # The image this attempt made (if any) was removed by the mounted() that made it, on
+                # the way out; an image that was there before was reused and kept.
                 raise Error("nothing can start a beside install from this version: neither its boot image "
-                            "nor either boot slot holds the selector. Update the PC app, or use a version that has it.")
+                            "nor either boot slot holds the selector, or this version does not know the "
+                            "file-backed layout. Update the PC app, or use a version that has the selector.")
         elif a.command == "install":
-            start(a, fresh=False)
+            try:
+                start(a, fresh=False)
+            except BesideRefused:
+                raise Error("nothing can start a beside install from this version: neither its boot image "
+                            "nor either boot slot holds the selector, or this version does not know the "
+                            "file-backed layout. Update the PC app, or use a version that has the selector.")
         elif a.command == "cancel":
             with mounted(a) as sr, lock(sr):
                 cancel(sr, a.no_boot)

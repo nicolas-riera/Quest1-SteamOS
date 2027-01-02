@@ -525,7 +525,18 @@ class H(BaseHTTPRequestHandler):
         import update
         res = state.get("result") or {}
         rel = res.get("boot")
-        if state["state"] == "running" or not rel:
+        if state["state"] == "running":
+            return None
+        if system.get("layout") == "file" and not rel:
+            # result() announces no boot path when the version's own image lacks the selector (expecting
+            # the app to flash the one already in a slot). Serve that slot's selector here, or a version
+            # built from an older tree would fail with "the headset made no boot image" despite a slot
+            # holding the selector.
+            cur = bootimg.slot()
+            if cur is not None and bootimg.has_selector(cur):
+                return cur.rstrip(b"\0")
+            return None
+        if not rel:
             return None
         if system.get("layout") == "file":
             # the image lives inside Horizon OS's mounted userdata

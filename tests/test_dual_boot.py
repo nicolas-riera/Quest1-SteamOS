@@ -1,5 +1,6 @@
 """Dual boot groundwork (issue #72): file-backed SteamOS beside Horizon OS, the install guards, the initramfs selector
 and its tiny menu. These tests never touch a headset, a real partition or a real boot slot."""
+import contextlib
 import os
 import shutil
 import subprocess
@@ -472,3 +473,108 @@ def test_selector_preflight_uses_the_real_image(tmp_path, monkeypatch):
     img[4096:4096 + len(gz)] = gz
     (tmp_path / "dl" / "boot-native-holo.img").write_bytes(bytes(img))
     assert update.selector_ready(A(), FakeSr()) is True
+
+
+def test_beside_refusal_removes_only_an_image_it_made(tmp_path, monkeypatch):
+    """B1 regression (MiMo review): a refused beside attempt that *reused* an existing 46 GiB dual
+    image (e.g. Meta's updater replaced both boot slots and no version has the selector) must keep
+    that image and its marker; deleting it there destroys the install the user is trying to repair."""
+    import bootimg
+    import struct, gzip
+
+    top = tmp_path / "userdata"
+    top.mkdir()
+    d = top / "steamos"
+    d.mkdir()
+    img = d / "holo.img"
+    img.write_bytes(b"\0" * (2 << 20))
+    sb = bytearray(2048)
+    sb[1080:1082] = b"\x53\xef"  # ext4 magic
+    with open(img, "r+b") as f:
+        f.write(sb)
+    marker = d / "layout.json"
+    marker.write_text('{"format": 1, "image": "holo.img", "size": 2097152}\n')
+    monkeypatch.setattr(update, "detect_layout", lambda *a, **k: ("both", {}))
+    monkeypatch.setattr(update, "_mounted_image", lambda p, **k: contextlib.nullcontext(FakeSr()))
+    monkeypatch.setattr(update, "beside_image", lambda t, s: str(img))  # reuse the existing image
+    monkeypatch.setattr(bootimg, "PARTS", str(tmp_path))
+    monkeypatch.setattr(bootimg, "cmdline_slot", lambda: "a")
+
+    class A:
+        beside = True
+        device = None
+        command = "fresh"
+        size = 24.0
+    A.top = top
+
+    class FakeSr:
+        work = str(tmp_path)
+        dual = False
+    FakeSr.top = str(top)
+
+    with pytest.raises(update.BesideRefused):
+        with update.mounted(A()) as sr:
+            raise update.BesideRefused(A.top)
+    assert img.exists() and marker.exists(), "an existing dual install must never be deleted by a refusal"
+
+    # Fresh (no prior layout): the refusal removes the image and marker it made, so the headset is
+    # not left falsely marked dual.
+    (top / "steamos").rename(top / "saved")
+    monkeypatch.setattr(update, "detect_layout", lambda *a, **k: ("horizon", {}))
+    monkeypatch.setattr(update, "beside_image", lambda t, s: (os.makedirs(os.path.join(t, "steamos"), exist_ok=True),
+                                                             open(os.path.join(t, "steamos/holo.img"), "wb").close(),
+                                                             open(os.path.join(t, "steamos/layout.json"), "w").write("{}"),
+                                                             os.path.join(t, "steamos/holo.img"))[3])
+    with pytest.raises(update.BesideRefused):
+        with update.mounted(A()) as sr:
+            raise update.BesideRefused(A.top)
+    assert not (top / "steamos").exists(), "a fresh image made by a refused attempt must be removed again"
+
+
+def test_mounted_beside_does_not_create_an_image_for_status(tmp_path, monkeypatch):
+    """S3 regression: status/rollback/confirm with --beside on a Horizon-only userdata look at the
+    plain top; they must not create a 24 GiB image as a side effect (nor run the size check)."""
+    top = tmp_path / "userdata"
+    top.mkdir()
+    monkeypatch.setattr(update, "detect_layout", lambda *a, **k: ("horizon", {}))
+    monkeypatch.setattr(update, "beside_image", lambda *a: pytest.fail("beside_image must not run for status"))
+
+    class A:
+        beside = True
+        device = None
+        command = "status"
+    A.top = top
+
+    with update.mounted(A()) as sr:
+        assert sr.top == str(top)
+
+
+def test_child_flags_reads_the_downloaded_tree(tmp_path):
+    """S1 regression: start() hands --dual/--no-selector-ok only to a release tree whose own
+    update.py defines them — a pre-PR release would die with argparse's 'unrecognized arguments'."""
+    tree = tmp_path / "old"
+    (tree / "installer").mkdir(parents=True)
+    (tree / "installer/update.py").write_text('ap.add_argument("--top")\nap.add_argument("--no-boot")\n')
+    assert update.child_flags(str(tree)) == {"top", "no-boot"}
+    (tree / "installer/update.py").write_text('ap.add_argument("--dual")\nap.add_argument("--no-selector-ok")\n')
+    assert update.child_flags(str(tree)) == {"dual", "no-selector-ok"}
+
+
+def test_ramdisk_rejects_an_out_of_bounds_size():
+    """S3 regression: a boot header claiming rsize beyond the data must not make ramdisk() copy the
+    whole buffer or raise; it returns None."""
+    import bootimg
+    import struct
+    img = bytearray(4096)
+    img[:8] = b"ANDROID!"
+    struct.pack_into("<8I", img, 8, 0, 0, 1 << 30, 0, 0, 0, 0, 4096)
+    assert bootimg.ramdisk(bytes(img)) is None
+    # a valid small header still works (the check did not disable ramdisk altogether)
+    import gzip
+    gz = gzip.compress(b"etc/holo-mode\x00bin/q1bootmenu\x00", mtime=0)
+    good = bytearray(4096)
+    good[:8] = b"ANDROID!"
+    struct.pack_into("<8I", good, 8, 0, 0, len(gz), 0, 0, 0, 0, 4096)
+    good[4096:4096 + len(gz)] = gz
+    assert bootimg.has_selector(bytes(good)) is False  # cpio has no dual_saved
+    assert b"etc/holo-mode" in bootimg.ramdisk(bytes(good))
