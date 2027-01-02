@@ -135,13 +135,15 @@ def holds(part, image):
     return read(part, len(image)) == image
 
 
-def write(part, image):
-    """image into the partition, read back. The partition is only written when it holds something else."""
+def write(part, image, replace_foreign=False):
+    """image into the partition, read back. The partition is only written when it holds something else.
+    replace_foreign: the deliberate dual-boot handoff, where Meta's updater wrote a stock image into the
+    other slot of a file-backed headset and this version's selector image must take its place."""
     if holds(part, image):
         return False
     if not is_ours(image):
         raise Error("not a boot image of ours")
-    if not is_ours(read(part, 64 << 20)):
+    if not is_ours(read(part, 64 << 20)) and not replace_foreign:
         raise Error("%s does not hold a boot image of ours: not written" % part)
     if not PARTS and os.path.getsize(part) == 0:
         with open(part, "rb") as f:

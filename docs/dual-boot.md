@@ -155,7 +155,9 @@ Changes this took, and were made (see the dated sections after 2026-12-28):
 - `initrd/init`: the selector before the USB gadget is set up (Android sets up its own), a `horizon` branch;
 - `installer/agent.py`, `update.py`: an install into a file on an existing `userdata`, never a format; `/info` says "both";
 - `installer/blocks.py`, `app/`: the states and flows above; boot images written per slot;
-- `device/`: a "Restart into Horizon OS" entry. An update already leaves a partition alone that does not hold our image [R]
+- `device/`: AGENTS.md's planned "Restart into Horizon OS" entry is not made; instead `installer/agent.py`'s
+  `POST /reboot {"target":"horizon"}` writes the one-shot `boot-next` on a dual headset, and the app does
+  not yet expose a button for it. An update already leaves a partition alone that does not hold our image [R]
   `bootimg.py`.
 
 ### 6. Ways, ranked

@@ -268,10 +268,11 @@ export component Help-page inherits Body {
             Help-row { first: true; name: T.dead; clicked => { App.go(Page.dead); } }
             Help-row { name: T.repair-steamos; enabled: !App.at-work; fate: T.keeps-data; keeps: true; folds: true; effect: T.repair-effect; action: T.repair; open: root.open == 1; fold => { root.open = root.open == 1 ? 0 : 1; } acted => { App.repair(); } }
             Help-row { name: T.rollback; fate: T.keeps-data; keeps: true; folds: true; enabled: App.previous != "" && !App.at-work; effect: T.rollback-effect; action: T.rollback-do; open: root.open == 2; fold => { root.open = root.open == 2 ? 0 : 2; } acted => { App.rollback(); } }
-            Help-row { name: T.restore-steamos; enabled: !App.at-work; fate: T.erases; clicked => { App.go(Page.restore); } }
-            Help-row { name: T.reinstall; enabled: !App.at-work; fate: T.erases; clicked => { App.reinstall(); } }
             if App.dual-boot : Help-row { name: T.change-type; enabled: !App.at-work; fate: T.erases; clicked => { App.change-type(); } }
-            Help-row { name: T.to-horizon; enabled: !App.at-work; fate: T.erases; clicked => { App.go(Page.horizon); } }
+            // Restore and stock are refused by the agent on a dual layout: offer them only on one that is not dual.
+            if !App.dual-boot : Help-row { name: T.to-horizon; enabled: !App.at-work; fate: T.erases; clicked => { App.go(Page.horizon); } }
+            if !App.dual-boot : Help-row { name: T.restore-steamos; enabled: !App.at-work; fate: T.erases; clicked => { App.go(Page.restore); } }
+            Help-row { name: T.reinstall; enabled: !App.at-work; fate: T.erases; clicked => { App.reinstall(); } }
         }
     }
     Card {

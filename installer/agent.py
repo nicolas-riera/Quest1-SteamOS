@@ -642,7 +642,7 @@ class H(BaseHTTPRequestHandler):
                 return self.reply(409, {"error": "a job is running"})
             return self.reply(202, {"job": name, "state": "running"})
         if u.path == "/reboot":
-            if state["state"] == "running":
+            if state["state"] == "running" or erasing.locked():
                 return self.reply(409, {"error": "a job is running"})
             target = b.get("target") or ""
             if target == "horizon" and system.get("layout") == "file":

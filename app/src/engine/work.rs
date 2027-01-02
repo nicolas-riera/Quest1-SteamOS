@@ -722,8 +722,12 @@ impl Work {
         let slot = info["result"]["slot"].as_str().unwrap_or("").to_string();
         let mut todo: Vec<Vec<String>> = Vec::new();
         let boot = sys::cache_dir().join("boot.img");
-        if info["result"]["boot"].is_string() {
-            std::fs::write(&boot, agent.bytes("/boot.img")?)?;
+        // On a beside install the version's own image may lack the selector while a boot slot holds
+        // it: result() then announces no boot path, and the agent's /boot.img serves that slot's
+        // selector (agent.py). Asking for /boot.img here instead of gating on result.boot lets the
+        // install finish with the right image; a 404 is still "the headset made no boot image".
+        if let Ok(img) = agent.bytes("/boot.img") {
+            std::fs::write(&boot, img)?;
             let b = boot.to_string_lossy().into_owned();
             let c = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
             if what != Flash::Slot {

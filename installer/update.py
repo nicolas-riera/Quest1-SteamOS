@@ -145,13 +145,11 @@ def mounted(a):
     """The file system that holds the versions, as a Sysroot."""
     if getattr(a, "beside", False):
         # Create or reuse the file-backed image inside the still-mounted outer Horizon OS userdata, and run
-        # update.py on that image while the outer mount stays alive. Only an install (fresh/build) makes the
-        # image: every other command (status, rollback, confirm...) mounts what is there and must not
-        # create 24 GiB of SteamOS as a side effect of being asked its state.
-        # Only an install (fresh/build) makes the image: every other command (status, rollback, confirm...)
-        # mounts what is there and must not create 24 GiB of SteamOS as a side effect of being asked its
-        # state, nor check the asked size against an image it is only looking at (N4).
-        makes = getattr(a, "command", "install") in ("fresh", "build", "install") and not getattr(a, "again", False)
+        # update.py on that image while the outer mount stays alive. Only a fresh install or a build makes
+        # the image: every other command (status, rollback, confirm, install...) mounts what is there and
+        # must not create 24 GiB of SteamOS as a side effect of being asked its state, nor check the asked
+        # size against an image it is only looking at (N4, N15).
+        makes = getattr(a, "command", "install") in ("fresh", "build") and not getattr(a, "again", False)
         size = (getattr(a, "size", None) or 24.0) if makes else 16.0
 
         def undo(top):
@@ -185,8 +183,18 @@ def mounted(a):
             return
         if a.device:
             outer = tempfile.mkdtemp(prefix="quest1-beside-")
-            run("mount", "-t", "ext4", "-o", "noatime", a.device, outer)
+            # A read-only look first: a manual status/rollback --beside on a device whose journal needs
+            # replay must not mount Horizon OS's userdata read-write on a guess (N12).
+            if not makes and subprocess.run(["mount", "-t", "ext4", "-o", "ro,noload", a.device, outer],
+                                            stderr=subprocess.DEVNULL).returncode:
+                with contextlib.suppress(OSError):
+                    os.rmdir(outer)
+                raise Error("%s cannot be read read-only; refusing to mount it read-write" % a.device)
             try:
+                if makes:
+                    run("mount", "-t", "ext4", "-o", "noatime", a.device, outer)
+                else:
+                    run("mount", "-o", "remount,rw", outer)
                 created = dual_layout(outer) is None
                 if makes or not created:
                     img = beside_image(outer, size)
@@ -393,8 +401,8 @@ def may_format(dev, replace):
     userdata (or a fresh one); a file-backed SteamOS inside it is never an accident to erase. Refuses when
     DEV holds a valid marker with an image (dual_layout: even one whose inner file system cannot be looked
     at — a corrupt image is exactly nobody's to wipe), when the marker is there but wrong (an unexpected
-    SteamOS: detect_layout says so), and when a mounted device can be read but holds nothing of ours and
-    nothing of Meta's (unlabelled SteamOS leftovers). Blank media (no file system) is the accepted wipe:
+    SteamOS: detect_layout says so), and when an unlabelled whole-device SteamOS is left there (quest1/ or
+    systemd: ours by contents, not by label). Blank media (no file system) is the accepted wipe:
     --accept-wipe was given for exactly that, and the app's flow and CI both depend on it."""
     lbl = label(dev)
     if replace or lbl == LABEL:
@@ -408,14 +416,17 @@ def may_format(dev, replace):
         if mounted:
             if dual_layout(t) is not None:
                 raise Error("%s may hold both SteamOS and Horizon OS; refusing to format it (use a deliberate replace flow)" % dev)
+            if os.path.isdir(os.path.join(t, "quest1")) or os.path.isfile(os.path.join(t, "usr/lib/systemd/systemd")):
+                raise Error("%s holds an unlabelled SteamOS installation; refusing to format it (use a deliberate replace flow)" % dev)
             kind, more = detect_layout("", top=t)
-            if kind in ("both", "both-partial") or more.get("unexpected_steamos"):
+            if kind in ("both", "both-partial", "steamos", "partial") or more.get("unexpected_steamos"):
                 raise Error("%s may hold both SteamOS and Horizon OS; refusing to format it (use a deliberate replace flow)" % dev)
             return  # Horizon OS's userdata: the accepted wipe
-        # there is an ext4 (blkid saw it) that cannot be mounted read-only: a dirty journal is replayed by
-        # any rw mount, so refuse — unknown is not empty. A deliberate replace of a headset in this state
-        # goes through the agent's own look, which fails the same way, so nothing valid is blocked.
-        raise Error("%s may hold both SteamOS and Horizon OS; refusing to format it (use a deliberate replace flow)" % dev)
+        # there is an ext4 (blkid saw it) that cannot be mounted read-only: a dirty journal is replayed
+        # by any rw mount, so refuse — unknown is not empty. Note this device may hold only Horizon OS,
+        # so do not promise a replace flow that would erase Meta's data; the user must look at it first.
+        raise Error("%s may hold both SteamOS and Horizon OS; refusing to format it (it cannot be read "
+                    "read-only; repair or erase it first)" % dev)
     finally:
         if sysroot.is_mount(t):
             subprocess.run(["umount", t], stderr=subprocess.DEVNULL)
@@ -994,7 +1005,7 @@ def ready(sr, vid, cur, no_boot):
                         "it gets this version's own, and the update goes on")
                     back = "b" if slot == "a" else "a"
                     bootimg.tell(back, False)
-                    bootimg.write(other, img)
+                    bootimg.write(other, img, replace_foreign=True)
                     bootimg.write(part, img)
                     sr.unset("failed")
                     if not sr.get("default"):
@@ -1476,8 +1487,8 @@ def main():
             if getattr(a, "beside", False):
                 if a.accept_wipe:
                     raise Error("--beside keeps Horizon OS and does not accept --accept-wipe")
-                if a.size is not None and a.size < 16:
-                    raise Error("the SteamOS image must be at least 16 GiB (asked %.1f GiB)" % a.size)
+                if a.size is not None and not (16 <= a.size <= 1024):
+                    raise Error("the SteamOS image must be between 16 and 1024 GiB (asked %.1f GiB)" % a.size)
                 a.dual = True
                 a.beside = True
                 if not a.top and not a.device:
@@ -1506,14 +1517,14 @@ def main():
                 # the way out; an image that was there before was reused and kept.
                 raise Error("nothing can start a beside install from this version: neither its boot image "
                             "nor either boot slot holds the selector, or this version does not know the "
-                            "file-backed layout. Update the PC app, or use a version that has the selector.")
+                            "file-backed layout. Use a version whose boot image and installer have the selector.")
         elif a.command == "install":
             try:
                 start(a, fresh=False)
             except BesideRefused:
                 raise Error("nothing can start a beside install from this version: neither its boot image "
                             "nor either boot slot holds the selector, or this version does not know the "
-                            "file-backed layout. Update the PC app, or use a version that has the selector.")
+                            "file-backed layout. Use a version whose boot image and installer have the selector.")
         elif a.command == "cancel":
             with mounted(a) as sr, lock(sr):
                 cancel(sr, a.no_boot)

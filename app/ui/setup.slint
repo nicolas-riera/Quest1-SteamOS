@@ -470,7 +470,7 @@ export component Confirm-page inherits Body {
             Label { text: T.install-type; font-weight: 600; vertical-alignment: center; wrap: no-wrap; }
             Select {
                 label: T.install-type;
-                options: App.can-beside ? [T.install-whole, T.install-beside] : [T.install-whole];
+                options: App.only-beside ? [T.install-beside] : App.can-beside ? [T.install-whole, T.install-beside] : [T.install-whole];
                 index <=> App.install-type;
                 chosen(i) => { App.install-type = i; }
             }

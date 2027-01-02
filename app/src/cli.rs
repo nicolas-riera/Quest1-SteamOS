@@ -97,7 +97,7 @@ pub fn run(args: &[String]) -> ExitCode {
                 match said.as_deref().map(|s| s.parse::<f64>()) {
                     Some(Ok(n)) if (16.0..=1024.0).contains(&n) => o.size = n,
                     _ => {
-                        eprintln!("{}", tf("err-size", &[&said.unwrap_or_default()]));
+                        eprintln!("{}", tf("err-size", &[said.as_deref().unwrap_or("16–1024")]));
                         return ExitCode::from(2);
                     }
                 }
@@ -387,7 +387,7 @@ impl Cli {
         title(3, "part-confirm");
         let size = if self.o.size >= 16.0 { self.o.size } else { 24.0 };
         println!("{}\n", bad(&t("confirm-beside")));
-        println!("  {}  {}", bad(&t("erased")), t("erased-beside"));
+        println!("  {}  {}", good(&t("kept")), t("erased-beside"));
         println!("  {}  {}", good(&t("kept")), t("kept-text"));
         println!("  {}  {size} {}", t("beside-size"), t("unit-gb"));
         println!("  {}  {}", t("steamos-version"), match self.installs() {

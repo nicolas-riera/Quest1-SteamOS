@@ -341,8 +341,12 @@ impl State {
         // A dual-boot headset can only be installed as beside (its userdata holds Horizon OS); a
         // whole-device headset can switch to beside only by starting over from Horizon OS.
         let layout_whole = self.facts.layout == "whole" || self.known.as_ref().is_some_and(|k| k.layout == "whole");
+        let layout_dual = self.facts.layout == "file" || self.known.as_ref().is_some_and(|k| k.layout == "file");
         let can_beside = !layout_whole && self.known.as_ref().is_none_or(|k| k.layout != "whole");
         a.set_can_beside(can_beside);
+        // An existing dual layout has no valid Whole choice on the Confirm page: the agent 409s any
+        // non-replace whole install there. The deliberate replace goes through change_type instead.
+        a.set_only_beside(can_beside && layout_dual && self.change_from.is_none());
         if !can_beside && self.install_type == 1 {
             a.set_install_type(0);
         }
@@ -352,18 +356,8 @@ impl State {
     }
 
     fn chosen_size(&self) -> f64 {
-        match self.ui().global::<App>().get_beside_size() {
-            0 => 16.0,
-            1 => 20.0,
-            2 => 24.0,
-            3 => 28.0,
-            4 => 32.0,
-            5 => 40.0,
-            6 => 46.0,
-            7 => 48.0,
-            8 => 56.0,
-            _ => 64.0,
-        }
+        const SIZES: [f64; 10] = [16.0, 20.0, 24.0, 28.0, 32.0, 40.0, 46.0, 48.0, 56.0, 64.0];
+        SIZES[self.ui().global::<App>().get_beside_size().clamp(0, 9) as usize]
     }
 
     // --- pages ---------------------------------------------------------------------------------------------------------------
@@ -447,8 +441,7 @@ impl State {
         if matches!(to, Page::Confirm | Page::Backup | Page::Checks) {
             self.show_installs();
             // A dual headset's userdata holds Horizon OS: only a beside install can succeed there (the
-            // agent refuses a whole one with a 409). Default to what can work; the user can still pick
-            // Whole deliberately (a replace asks its own consent).
+            // agent refuses a whole one with a 409). Default to what can work.
             let dual = self.facts.layout == "file" || self.known.as_ref().is_some_and(|k| k.layout == "file");
             if dual && self.install_type == 0 && self.ui().global::<App>().get_can_beside() {
                 self.install_type = 1;

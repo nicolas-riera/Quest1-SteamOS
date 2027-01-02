@@ -38,7 +38,7 @@ COMPONENTS = {
                               headset="the settings page, the quick menu and the microphones' names in another language"),
     "installer-update": dict(owns=["installer/update.py", "installer/sysroot.py", "installer/bootimg.py", "installer/gpt.py", "initrd/rootsel.sh",
                                    "device/holo-update.sh"], build=None,
-                             tests=["tests/test_update.py", "tests/test_update_steam.py", "tests/test_gpt.py"],
+                             tests=["tests/test_update.py", "tests/test_update_steam.py", "tests/test_gpt.py", "tests/test_dual_boot.py"],
                              headset="an update from one release to the next, a version that does not start, the boot partitions"),
     "app": dict(owns=["app/"], build="cargo", tests=[], headset="an installation, a backup and a restore, on a real Quest 1"),
     # --- native code: the driver, the layer, Monado ------------------------------------------------------------

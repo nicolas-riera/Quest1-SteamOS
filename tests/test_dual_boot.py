@@ -578,3 +578,89 @@ def test_ramdisk_rejects_an_out_of_bounds_size():
     good[4096:4096 + len(gz)] = gz
     assert bootimg.has_selector(bytes(good)) is False  # cpio has no dual_saved
     assert b"etc/holo-mode" in bootimg.ramdisk(bytes(good))
+
+
+@pytest.mark.skipif(not shutil.which("sh"), reason="needs a shell")
+def test_init_dual_present_executes_against_the_real_marker(tmp_path):
+    """B1 regression (Qwen4 review): dual_present's grep must be a valid regex that accepts the marker
+    the installer actually writes ({"format": 1, "image": "holo.img", ...}) and rejects format: 10.
+    Checking the source string for 'format' cannot catch a bad bracket expression — run the function."""
+    init = open(os.path.join(ROOT, "initrd/init"), encoding="utf-8").read()
+    body = init[init.index("dual_present() {"):init.index("# Does userdata hold a whole-device")]
+    d = tmp_path / "steamos"
+    d.mkdir()
+    (d / "holo.img").write_bytes(b"\0" * 1024)
+    script = f'DUAL_DIR="{d}"\nDUAL_IMG="{d}/holo.img"\n{body}\ndual_present && echo YES || echo NO\n'
+
+    def run(marker):
+        (d / "layout.json").write_text(marker)
+        return subprocess.run(["sh", "-c", script], capture_output=True, text=True)
+
+    for good in ('{"format": 1, "image": "holo.img", "size": 2097152}\n',
+                 '{"format":1,"image":"holo.img"}\n',
+                 '{"image": "holo.img", "format": 1}'):
+        r = run(good)
+        assert r.returncode == 0 and "YES" in r.stdout, (good, r.stdout, r.stderr)
+    for bad in ('{"format": 10, "image": "holo.img"}\n',
+                '{"format": 2, "image": "holo.img"}\n',
+                '{"format": 1, "image": "other.img"}\n'):
+        r = run(bad)
+        assert r.returncode == 0 and "NO" in r.stdout, (bad, r.stdout, r.stderr)
+
+
+def test_ready_recovers_a_dual_headset_after_meta_updated_the_other_slot(tmp_path, monkeypatch):
+    """B2 regression (Qwen4 review): ready()'s dual path writes this version's own selector image into
+    the other slot even though Meta's updater put a stock image there — bootimg.write's foreign-slot
+    guard must be lifted deliberately there, or every later update fails forever."""
+    import bootimg
+    import gzip, struct
+
+    def image(selector, extra=b""):
+        rd = (b"etc/holo-mode\x00bin/q1bootmenu\x00dual_saved\x00TRAILER!!!\x00" + extra) if selector else b"Meta stock boot"
+        gz = gzip.compress(rd, mtime=0)
+        img = bytearray(4096)
+        img[:8] = b"ANDROID!"
+        struct.pack_into("<10I", img, 8, 0, 0, len(gz), 0, 0, 0, 0, 4096, 0, 0)
+        img[4096:4096 + len(gz)] = gz
+        return bytes(img)
+
+    ours, meta, active = image(True, b"v2"), image(False), image(True, b"v1")
+    parts = tmp_path / "parts"
+    parts.mkdir()
+    (parts / "boot_a").write_bytes(active)
+    (parts / "boot_b").write_bytes(meta)
+    monkeypatch.setattr(bootimg, "PARTS", str(parts))
+    monkeypatch.setattr(bootimg, "cmdline_slot", lambda: "a")
+    monkeypatch.setattr(update, "boot_file", lambda sr, vid: ours)
+    monkeypatch.setattr(update, "battery_ok", lambda: None)
+    monkeypatch.setattr(update, "file_backed", lambda sr: True)
+    monkeypatch.setattr(bootimg, "tell", lambda *a: None)
+
+    class FakeSr:
+        top = str(tmp_path / "image")
+        def path(self, *a): return self.top
+        def unset(self, k): pass
+        def get(self, k): return None
+        def set(self, k, *a): pass
+        def info(self, v): return {}
+    assert update.ready(FakeSr(), "v2", "v1", False) == "a"
+    assert (parts / "boot_b").read_bytes() == ours, "Meta's image must be replaced by the selector image"
+    assert (parts / "boot_a").read_bytes() == ours
+
+
+def test_may_format_refuses_an_unlabelled_whole_device_steamos(tmp_path, monkeypatch):
+    """S3 regression (Qwen4 review): an unlabelled whole-device SteamOS (quest1/ present, detected by
+    contents, not by the ext4 label) must not be wiped by an ordinary --accept-wipe install."""
+    dev = tmp_path / "userdata"
+    dev.write_bytes(b"\0" * 4096)
+    monkeypatch.setattr(update, "label", lambda p: "")
+    _mount_ok(monkeypatch)
+    real_run = update.subprocess.run
+
+    def mount_with_quest1(cmd, *a, **k):
+        if cmd and "mount" in cmd:
+            os.makedirs(os.path.join(cmd[-1], "quest1"), exist_ok=True)
+        return real_run(cmd, *a, **k)
+    monkeypatch.setattr(update.subprocess, "run", mount_with_quest1)
+    with pytest.raises(update.Error, match="unlabelled SteamOS"):
+        update.guarded_format(str(dev))

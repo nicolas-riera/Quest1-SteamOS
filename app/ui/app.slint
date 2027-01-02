@@ -61,6 +61,7 @@ export global App {
     in property <[string]> beside-sizes;
     in-out property <int> beside-size;
     in property <bool> can-beside: true; // the headset can take a beside install
+    in property <bool> only-beside: false; // it already has a dual layout: only a beside install can succeed
     in property <bool> dual-boot;        // SteamOS is installed beside Horizon OS
     in property <bool> replacing-dual;   // the confirm page will replace a dual-boot layout with SteamOS only
     in property <bool> again;   // SteamOS is on the headset already: there is no backup to speak of
