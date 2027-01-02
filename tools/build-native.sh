@@ -380,6 +380,7 @@ C=$D/usr/local/share/quest1/games
 install -d $C
 JOBS=$J "$R/src/steamgames/dxvk/build.sh" $S/dxvk-sarek $D/usr/local/share/quest1/dxvk-sarek >/dev/null
 install -m755 "$R/src/steamgames/q1-proton" $C/
+install -D -m644 -t $C/fixes "$R/src/steamgames/fixes/q1_fixes.py" "$R/src/steamgames/fixes/fixes.tree"
 cc -fPIC -shared -fvisibility=hidden -Wextra -o $C/libquest1_games.so "$R/src/steamgames/quest1_games.c" -ldl
 # Steam Audio's simulation thread, paused beside a game (device/holo-steam-session.sh, q1-proton)
 cc -std=gnu11 -O2 -Wall -Wextra -o $C/q1-sndsim "$R/src/steamgames/q1_sndsim.c"

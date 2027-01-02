@@ -16,6 +16,8 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 SHIM = "/usr/local/lib/quest1-vk-steam/"
 # in this order: Android's thread-local storage before the driver that uses it. In place of what is preloaded already, Steam's overlay
 PRELOAD = ("/opt/hybris/lib/libbionictls.so", SHIM + "libquest1_vkredirect.so", "/usr/local/share/quest1/games/libquest1_games.so")
+# what a game gets by its engine (src/steamgames/fixes)
+FIXES = "/usr/local/share/quest1/games/fixes"
 # for a game that asks for it (QUEST1_SNDSIM=1): pauses Steam Audio's simulation thread (src/steamgames/q1_sndsim.c)
 HELPER = "/usr/local/share/quest1/games/q1-sndsim"  # in the container: /run/host/...
 
@@ -55,13 +57,32 @@ def settings(free_mb):
     }
 
 
+def tree():
+    """fixes/q1_fixes.py: what a game gets by the engine it was made with. None where the image does not have it."""
+    folder = in_container(FIXES)
+    folder = folder if os.path.isdir(folder) else os.path.join(HERE, "fixes")
+    if not os.path.exists(os.path.join(folder, "q1_fixes.py")):
+        return None
+    sys.path.insert(0, folder)
+    sys.dont_write_bytecode = True
+    import q1_fixes
+    return q1_fixes
+
+
 def command(argv, env, free_mb):
     """The program and its environment."""
     env = dict(env, LD_PRELOAD=":".join(in_container(p) for p in PRELOAD))
     # this process's pid is the one q1-sndsim is given: the game carries it in its environment (Steam's container reparents the game)
     env["QUEST1_SNDSIM_PID"] = str(os.getpid())
+    known = tree()
+    for k, v in (known.for_game(argv, env) if known else {}).items():
+        env.setdefault(k, v)
     for k, v in settings(free_mb).items():
         env.setdefault(k, v)
+    # Wine asks the disk service (udisks2) for its whole list some four times a second for as long as a game runs, 13 to 35 % of a core with the
+    # answers. It finds no system bus here, so the game is not told of drives as they come. (Steam's container sets the address: no setdefault.)
+    if env.get("QUEST1_SYSTEM_BUS") != "1":
+        env["DBUS_SYSTEM_BUS_ADDRESS"] = "unix:path=/dev/null"
     return [sys.executable, os.path.join(HERE, "proton")] + argv, env
 
 

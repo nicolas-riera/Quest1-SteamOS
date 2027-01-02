@@ -127,6 +127,14 @@ def test_the_tool_starts_a_game_through_q1_proton(tmp_path):
     subprocess.run([sh, str(tool_script)], check=True)
     assert (tool / "toolmanifest.vdf").read_text() == '"commandline" "/q1-proton %verb%"\n'
     assert (tool / "q1-proton").read_text() == "ours\n" and (tool / "q1-proton").stat().st_mode & 0o111 == 0o111
+    mods = steam / "compatibilitytools.d/quest1-sarek-mods"
+    assert "(anti-cheat friendly)" in (tool / "compatibilitytool.vdf").read_text()
+    listed = (mods / "compatibilitytool.vdf").read_text()
+    assert '"quest1-sarek-mods"' in listed and "(with mods)" in listed and "anti-cheat" not in listed
+    assert (mods / "toolmanifest.vdf").read_text() == '"commandline" "/q1-proton-mods %verb%"\n'
+    (tool / "q1-proton").write_text('#!/bin/sh\necho "$QUEST1_MODS $*"\n')  # what the second entry starts, and with what
+    ran = subprocess.run([sh, str(mods / "q1-proton-mods"), "run", "a b.exe"], capture_output=True, text=True, check=True)
+    assert ran.stdout == "1 run a b.exe\n"
     assert (proton / "toolmanifest.vdf").read_text() == valves
 
 

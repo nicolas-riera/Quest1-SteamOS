@@ -205,6 +205,7 @@ SAREK=/usr/local/share/quest1/dxvk-sarek
 GAMES=/usr/local/share/quest1/games
 LISTED=$STEAM/compatibilitytools.d/quest1-sarek
 TOOL=$STEAM/.quest1-sarek.new # made here and put in place whole: Steam and a game may be reading the other
+MODS=$STEAM/compatibilitytools.d/quest1-sarek-mods # the second entry in Steam's list: the same, with the mods
 
 # A failure here (disk full, a missing file, a read error, the unit's time limit) costs only this tool, never Steam: say
 # so once in the journal. Steam lists a tool by its compatibilitytool.vdf, written last but perhaps cut short (disk
@@ -213,7 +214,7 @@ report() {
 	rc=$?
 	[ "$rc" -ne 0 ] || return 0
 	echo "quest1-sarek-tool: failed (status $rc), no \"Proton with DXVK-Sarek\" until a later Steam start" >&2
-	[ "${1:-}" = --if-new ] || rm -f "$LISTED/compatibilitytool.vdf" || true
+	[ "${1:-}" = --if-new ] || rm -f "$LISTED/compatibilitytool.vdf" "$MODS/compatibilitytool.vdf" || true
 	rm -rf "$TOOL" || true
 	[ ! -d "${LISTED%/*}" ] || chown steamos:steamos "${LISTED%/*}" || true
 }
@@ -344,7 +345,7 @@ cat > "$TOOL/compatibilitytool.vdf" <<'VDF'
     "quest1-sarek"
     {
       "install_path" "."
-      "display_name" "Proton with DXVK-Sarek"
+      "display_name" "Proton with DXVK-Sarek (anti-cheat friendly)"
       "from_oslist" "windows"
       "to_oslist" "linux"
     }
@@ -358,6 +359,18 @@ rm -rf "$TOOL.old"
 [ ! -e "$LISTED" ] || mv "$LISTED" "$TOOL.old"
 mv "$TOOL" "$LISTED"
 rm -rf "$TOOL.old"
+# The second entry. The mod is code inside the game, which an anti-cheat may object to: the entry above, which a game gets unless somebody
+# chooses another, leaves it out, and this one asks for it (QUEST1_MODS=1). It is only that: q1-proton and Proton are the other folder's.
+if [ -f "$LISTED/q1-proton" ]; then
+	mkdir -p "$MODS"
+	printf '#!/bin/sh\nQUEST1_MODS=1 exec "${0%%/*}/../quest1-sarek/q1-proton" "$@"\n' > "$MODS/q1-proton-mods"
+	chmod 755 "$MODS/q1-proton-mods"
+	sed 's|"/q1-proton |"/q1-proton-mods |' "$LISTED/toolmanifest.vdf" > "$MODS/toolmanifest.vdf"
+	sed -e 's|"quest1-sarek"|"quest1-sarek-mods"|' -e 's|(anti-cheat friendly)|(with mods)|' "$LISTED/compatibilitytool.vdf" > "$MODS/compatibilitytool.vdf"
+	chown -R steamos:steamos "$MODS"
+else
+	rm -rf "$MODS"
+fi
 EOF
 chmod 755 /usr/local/bin/quest1-sarek-tool
 rm -f /usr/local/bin/quest1-bind-sarek

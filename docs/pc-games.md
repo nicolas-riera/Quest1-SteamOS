@@ -92,12 +92,85 @@ flowchart LR
 | --- | --- | --- |
 | The compatibility tool | `quest1-sarek-tool` in `device/holo-steam-session.sh`, `src/steamgames/q1-proton` | A folder of links stands for Proton, with our Direct3D in the place of Valve's, which wants Vulkan 1.3. `q1-proton` starts it with the values a game needs, limits by the memory that is free |
 | Direct3D | `src/steamgames/dxvk` | DXVK-Sarek 1.15.0 (zlib licence), built from its source with `quest1.patch` |
-| Waiting, and what a VR game is told | `src/steamgames/quest1_games*` | Preloaded into the game |
+| Waiting, the game's code, and what a VR game is told | `src/steamgames/quest1_games*` | Preloaded into the game |
 | Textures | `src/vklayer-steamvr/quest1_vkshim_bc.c` | On with `QUEST1_VKSHIM_BC=1`, which only the tool sets |
 | The container | `src/vklayer-steamvr/quest1_steamrt.h`, `device/holo-steam-session.sh` | It has a `/usr` of its own, ours at `/run/host` |
 
 A game's launch options go before the tool's values: `QUEST1_VR_SIZE=900x1000 %command%` for smaller pictures, `QUEST1_VR_RATE=off`,
 `QUEST1_VKSHIM_BC_MAX=1024` for larger textures, `PROTON_NO_FSYNC=1`, `FEX_DISKCACHE=0` for no kept translations.
+
+## The tree of fixes (2026-12-30)
+
+**Work in progress (2026-12-30): the list, the detection and the pacing are there, and nothing is switched on yet.** Making Budget Cuts run found many fixes. Some help
+any game, some only games of one engine, some only that one game. `src/steamgames/fixes/fixes.tree` lists them by what they are for, and `q1-proton` gives a game
+what is proven for it.
+
+```mermaid
+flowchart TD
+  any["any PC game"] --> vr["VR games"]
+  any --> unity["Unity"]
+  any --> unreal["Unreal"]
+  unity --> il2cpp["IL2CPP: the game's code as machine code"]
+  unity --> mono["Mono: translated as it runs"]
+  unity --> version["one version of the engine"]
+  unreal --> uversion["Unreal 4, Unreal 5"]
+  il2cpp --> game["one game"]
+  version --> game
+```
+
+A game goes through every part that is true of it, from top to bottom. A later part wins over an earlier one, and the game's launch options win over all.
+
+| Mark in the list | What it means |
+| --- | --- |
+| `+` | proven for all that the part stands for: given to the game |
+| `?` | not proven yet: only with `QUEST1_FIXES=all` in the launch options |
+| `-` | tried and dropped, kept so that nobody tries it again |
+
+A fix moves up the tree when a second kind of game has shown it, with its picture looked at. A frame rate alone does not count: Aperture Hand Lab ran at 25 pictures a second and
+was black. `QUEST1_FIXES=off` leaves everything out.
+
+**The folders are a plan, and may change** as more games are tried and in review. "here" is in the repository, "planned" is not:
+
+```
+src/steamgames/
+  q1-proton                 starts every PC game, asks the tree             here
+  quest1_games_pace.h       even pacing for any VR game                     here
+  dxvk/                     Direct3D: what helps below the engine           here, more to come
+  fixes/
+    fixes.tree              which fix is for which game                     here
+    q1_fixes.py             finds out the engine and its version            here
+    any/                    small Windows calls, the desktop's window       planned
+    vr/                     what needs SteamVR but no engine                planned
+    unity/                  screen effects, bones out of sight              planned
+      mono/  il2cpp/        the two ways into a Unity game                  planned
+      2018.4.23/            by place in this one version's code             planned
+    unreal/                 nothing found yet                               planned
+    games/
+      budget-cuts/          what only this game has                         planned
+tests/test_pc_game_fixes.py                                                 here
+```
+
+What is planned exists as one library for Unity games on a test build. It has to be taken apart first.
+
+**What a game is made with** is read from its files, in 0.1 s on the headset; nothing in the game is run or changed. Unity: `UnityPlayer.dll`, the version in `globalgamemanagers` or
+`data.unity3d`, `GameAssembly.dll` for IL2CPP. Unreal: a program in `Binaries/Win64`, the version in the name of its branch (`++UE4+Release-4.27`). Seen to be right on the headset for
+Budget Cuts, Budget Cuts 2 (both Unity 2018.4.23f1, IL2CPP) and Aperture Hand Lab (2018.2.10f1, Mono). Unreal games were only made up for the tests. By hand:
+`python3 q1_fixes.py FOLDER [APPID]`.
+
+**Even pacing for any VR game**, `QUEST1_VR_PACE=2`: a game that is too slow for each refresh shows its pictures for one, two or three of them, as it comes. With this each one is begun
+in the next pair of refreshes. It waits where every VR game asks for the head's place (`WaitGetPoses`), by SteamVR's own count of refreshes.
+
+Which moment of the pair is best depends on the game. A first version always began them with the refresh; this one tries eight moments and keeps the first at which no more than one picture in
+ten is uneven, or the best of them, by SteamVR's `GetFrameTiming` (IVRCompositor_020 to _022). Budget Cuts' lobby, panels at 60 Hz, nobody wearing the headset (2026-12-30), of about
+150 pictures each time:
+
+| | Pictures a second | Uneven |
+| --- | --- | --- |
+| Without | 37 to 41 | 133 to 145 |
+| Always with the refresh | 26.3 to 29.9 | 3 to 63 |
+| The moment searched for (it took 8.4 ms after the refresh) | 29.5 to 29.9 | 0 to 11 |
+
+One start each of the last kind and without, two of the other. Not tried: another game, another engine, somebody wearing the headset.
 
 ## What each part had to solve
 
@@ -138,15 +211,17 @@ an eye at 800x890 took 11 MB and 15 ms for each picture, and Budget Cuts' lobby 
 (`quest1_games_rate.h`), a third of the panels' at least.
 
 **Waiting.** Proton 11 has "fsync", but it needs `futex_waitv` (Linux 5.16), so each wait went through wineserver: 12.6 % of the main thread's time, 0.8 %
-with `quest1_games_waitv.h`. Wine makes the call through libc's `syscall()`, so nothing of Wine is changed.
+with `quest1_games_waitv.h`. Wine makes the call through libc's `syscall()`, so nothing of Wine is changed. Until 2026-12-30 it
+woke threads that waited for something else: 79,000 wake-ups a second in Budget Cuts' first level, 17 % of its main thread's time. They are now told apart by
+address, and idle threads stay asleep (20.9 to 23.5 pictures a second there, with other changes for the test the same).
 
 **Steam Audio's simulation.** Unity games with Steam Audio run the sound simulation (phonon.dll) on one of Wine's thread-pool threads, named
 `wine_threadpool`: in Budget Cuts' lobby it took 81 to 85 % of a core. With `QUEST1_SNDSIM=1` in a game's launch options, `q1-proton` starts
 `q1-sndsim` (`src/steamgames/q1_sndsim.c`) beside it and gives it `QUEST1_SNDSIM_PID`, its own pid, in the game's environment (Steam's
 container reparents the game under `steam`, so the game is not a child of Proton's process). Without it the game is left alone: the helper
 stops a thread with ptrace, and an online game with an anti-cheat is no place to find out what that does. The helper waits for a
-`wine_threadpool` thread over 45 % of a core for 2 s, samples it 8 times 60 ms apart, and when 4 or more samples are inside FEX's cached copy
-of `phonon.dll` (the inode in the cache file's name: `80a-1e00cf-...`), it pauses that thread with ptrace for 380 ms of every 400. Before it
+`wine_threadpool` thread over 45 % of a core for 2 s, samples it 8 times 60 ms apart, and when 4 or more samples are inside our aligned copy
+of `phonon.dll` ("The game's code" below; the inode is in the copy's name: `80a-1e00cf-...`), it pauses that thread with ptrace for 380 ms of every 400. Before it
 holds the thread, it looks at where the thread itself is (its own pc): only inside FEX's translated code, a cached copy or its JIT area
 (`[anon:FEXMemJIT]`). Elsewhere - in Wine's heap, FEX's runtime or a library's mutex - it could hold a lock that the thread drawing, and the
 one mixing the sound, wait for. There it is let go for 1 ms and looked at again, up to 20 times, then runs on to the next turn. Budget Cuts'
@@ -154,6 +229,26 @@ lobby: 22.1-23.1 to 25.9-26.5 pictures a second with the same pacing done by han
 the tool (2026-12-28, the second after a restart with memory tight); the thread from 80 % of a core to 3-4 %. The longest time between two
 pictures with and without the helper has not been measured yet (the owner asked for it before it is on by default). `QUEST1_SNDSIM_ON` and
 `QUEST1_SNDSIM_OFF` (ms) change how long it runs and rests. It writes what it found to `~/.cache/quest1/q1-sndsim.log` and ends with the game.
+
+**The game's code.** Wine maps a piece of a .dll from its file only if the piece starts at a multiple of 4 KB there. Microsoft's linker uses 512
+bytes, so Wine reads the code into the process's own memory, which can only be compressed or swapped. `quest1_games_pe.h` answers such a
+read (256 KB or more) with a mapping of an aligned copy, made once in `~/.cache/quest1/pe`: the kernel can drop those pages and read them again. At most
+1 GB of copies, none with less than 1 GB free on the disk, and the plain read if anything fails. `QUEST1_PE_MAP=0` switches it off. `q1-sndsim` needs it:
+it knows the module by the copy's name.
+
+**The wait for controllers.** Wine's controller driver waits in SDL, which without a window looks for events and sleeps 1 ms, over and over: 1117
+wake-ups a second, 5.6 % of a core beside Sopwith VR (2026-12-27). `quest1_games_sdl.h` makes such a sleep of SDL's own 4 ms. A VR game's
+controllers come through SteamVR, not this way.
+
+**The flat window.** A VR game also draws its window on the desktop, a copy and a swap chain (28 MB) for each picture, and here nobody sees it.
+`quest1.patch` leaves that out from 120 frames after the game's first picture to SteamVR, and draws it again when those stop
+(`d3d11.hideWindowInVr = False` in `DXVK_CONFIG` for as before). It also gives back what loading left: empty memory chunks, command and
+descriptor pools, once no memory was asked for in 240 frames. Both together, Budget Cuts' lobby at 800x890, nobody wearing the headset: 25.4 to 27.7-28.4
+pictures a second, each in a start of its own (2026-12-29); how much each of the two gives was not measured.
+
+**The disk service.** Wine asks udisks2 for its whole list about four times a second for as long as a game runs, 13 to 35 % of a core of ours
+(Budget Cuts, 2026-12-29). `q1-proton` gives the game no system bus, so it does not ask; it is not told of drives that are plugged in either.
+`QUEST1_SYSTEM_BUS=1` in the launch options gives it back.
 
 **Two more things a game does not need.** `q1-proton` tells Wine not to load Unity's crash reporter and the screen keyboard
 (`WINEDLLOVERRIDES=unitycrashhandler64.exe,unitycrashhandler32.exe,tabtip.exe=d`), and keeps glibc from holding up to 64 MB free in each
@@ -321,3 +416,20 @@ timed, and nothing there looks worth a change.
   Unity and Unreal games have a Direct3D 11 mode: `-force-d3d11`, `-dx11`.
 - **Geometry shaders and stream output:** the driver has none.
 - **Large games:** memory. Hand Lab leaves about 200 MB available while it loads its first level, and stands still.
+
+## Mods and anti-cheat (2027-01-01)
+
+Steam's compatibility list has two entries that are the same but for one thing:
+
+- **Proton with DXVK-Sarek (anti-cheat friendly)**, what a game gets unless another is chosen: `fixes.tree`'s settings, no mod.
+- **Proton with DXVK-Sarek (with mods)**: also the `mod:` lines, by `QUEST1_MODS=1`. The mod is code inside the game.
+
+"Friendly" means that the mod and `q1-sndsim` are left out. The Vulkan layer, `libquest1_games` and DXVK-Sarek are still there, and no
+game with an anti-cheat has been tried. In the image nothing loads the mod yet. What does later must load it only when `QUEST1_MOD_ON`
+is set.
+
+## A game that stays paused (2027-01-01)
+
+A Unity game with Valve's plugin stops its clock when SteamVR's dashboard opens. One that misses the dashboard closing stays black and
+paused. `QUEST1_VR_FOCUS=1` in the game's launch options has `libquest1_games` tell it (`quest1_games_focus.h`). Off unless asked for.
+Aperture Hand Lab was black and paused in most starts, and in none of 20 with it (test build, 2026-12).

@@ -1,0 +1,38 @@
+# fixes.tree: what a PC game gets beside q1-proton's own values, by what it is (docs/pc-games.md, "The tree of fixes").
+#
+# A game goes through every [part] that is true of it, from top to bottom; a later one wins over an earlier one, the game's launch options over all.
+#   # Nothing is on yet: what is listed was found on test builds, and most of it needs parts that are not in the image so far. "needs" names them.
+#   the graphics build: Direct3D (src/steamgames/dxvk) that draws both eyes at once and leaves loads out
+#   the game mod: a library inside the game (quest1_mod.dll)
+#   the translator build: FEX with the list of programs whose memory order is plain
+# The mod is code inside the game, which an anti-cheat may object to: mod: lines and QUEST1_MOD_ values are given only with QUEST1_MODS=1 in the
+# game's launch options. Without it a game gets the other settings alone.
+
+[any]
+? DXVK_SPARED_LOADS=15 # loads and stores of whole pictures that nobody needs. Budget Cuts: yes. Needs the graphics build
+? mod:c # small Windows calls answered in the game. Budget Cuts: no gain. Needs the game mod
+- DXVK_RELAXED=1 # half precision: speckles on pots and window frames in Budget Cuts, 1 % saved
+- busiest thread alone on core 7 # Budget Cuts: yes. Hand Lab: 19.4 pictures a second, 22.3 with all four fast cores open
+
+[vr]
+? QUEST1_VR_PACE=2 # a picture in every second refresh, in any engine (quest1_games_pace.h). Budget Cuts' lobby at 60 Hz: 29.9 pictures a second, 0 to 11 of 150 uneven, without it 133 to 145
+
+[unity]
+? DXVK_BOTH_EYES=1 # both eyes drawn at once. Budget Cuts: yes. Hand Lab: picture right, gain not measured. Needs the graphics build
+? mod:oK # no screen effects; bones out of sight left alone. Budget Cuts: yes. Needs the game mod
+? mod:fuealmw # Budget Cuts: used together, not measured one by one elsewhere. Needs the game mod
+
+[unity il2cpp]
+? FEX_EXTENDEDVOLATILEMETADATA=GameAssembly.dll:UnityPlayer.dll # Budget Cuts: 18 % less processor time. Needs the translator build
+
+[unity mono]
+? FEX_EXTENDEDVOLATILEMETADATA=UnityPlayer.dll:mono-2.0-bdwgc.dll # Hand Lab: no sure number yet. Needs the translator build
+
+[unity 2018.4.23f1]
+? mod:qxF # by where they are in this one UnityPlayer.dll. Budget Cuts: yes. Budget Cuts 2 has the same file: not tried. Needs the game mod
+
+[unreal]
+? FEX_EXTENDEDVOLATILEMETADATA={exe} # an Unreal game is one program. Not tried
+
+[app 400940]
+? mod:VYDHIPp@85&2999 # Budget Cuts: steady 30 at 60 Hz with all of the above (2026-12-30, nobody wearing the headset). Needs the game mod

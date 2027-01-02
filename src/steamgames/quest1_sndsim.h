@@ -89,7 +89,7 @@ static int sndsim_is_phonon_dll(const char *name)
 	return n >= 10 && !strncasecmp(b, "phonon", 6) && !strcasecmp(b + n - 4, ".dll");
 }
 
-//! Is this mapping one of FEX's cached copies of a file with one of these inodes? Its names start "80a-<inode>-..." (hex, no zeros).
+//! Is this mapping one of our own aligned copies (pe_name in quest1_games_pe.h) of a file with one of these inodes? Named "<device>-<inode>-..." in hex.
 static int sndsim_is_cached(const char *map, const unsigned long *ino, int n)
 {
 	for (int i = 0; i < n; i++) {

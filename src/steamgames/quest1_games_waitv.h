@@ -9,6 +9,9 @@
 //   of them, looks at them once more, and sleeps on its own.
 // - Whoever wakes a futex looks in the table and wakes those slots as well. The table goes by the place in the page, which is the same in
 //   every process. Two futexes at the same place cost a needless wake-up: Wine looks again and goes on waiting.
+// - Within a process the address tells them apart, for Wine maps each page once: a second table, the process's own, goes by it. Without
+//   that a big game wakes itself for nothing: 79,000 times a second in Budget Cuts, 17 % of its main thread's time (2026-12-30).
+// - A slot that was woken and has not gone back to sleep is not woken again, nor is one whose thread ended in its sleep.
 //
 // Everything else goes to the kernel as it is, and so does futex_waitv where the kernel has it. PROTON_NO_FSYNC=1, Proton's own switch,
 // goes back to wineserver.
@@ -16,6 +19,7 @@
 #define QUEST1_GAMES_WAITV_H
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -29,17 +33,22 @@
 #define WAITV_SLOTS 1024
 #define WAITV_PLACES 256
 #define WAITV_MOST 128 // futexes in one call, as in the kernel
-#define WAITV_FILE "/dev/shm/quest1-waitv"
+#define WAITV_HERE 2048 // places in the process's own table
+#define WAITV_FILE "/dev/shm/quest1-waitv2" // another number whenever the lines below change
 
 enum { WAITV_WAKE = 1, WAITV_WAIT_BITSET = 9, WAITV_REALTIME = 256 };
 
 struct waitv_shared {
 	_Atomic uint64_t waiting[WAITV_PLACES][WAITV_SLOTS / 64];
 	struct {
-		_Atomic int changed;
+		_Atomic int woken; //!< 0: asleep or about to be
 		_Atomic int owner; //!< a thread's id; 0: free
+		_Atomic int process; //!< the owner's
 	} slot[WAITV_SLOTS];
 };
+
+static _Atomic uint64_t waitv_here[WAITV_HERE][WAITV_SLOTS / 64]; //!< who of this process waits, by address
+static _Atomic int waitv_process; //!< its id; 0: not asked yet
 
 struct waitv_one { //!< struct futex_waitv
 	uint64_t value, address;
@@ -69,6 +78,21 @@ static long waitv_answer(long r)
 		return -1;
 	}
 	return r;
+}
+
+static void waitv_forked(void) { atomic_store(&waitv_process, 0); }
+
+static int waitv_me(void)
+{
+	static _Atomic bool told;
+	int me = atomic_load(&waitv_process);
+	if (!me) {
+		if (!atomic_exchange(&told, true))
+			pthread_atfork(NULL, NULL, waitv_forked);
+		me = (int)waitv_raw(SYS_getpid, 0, 0, 0, 0, 0, 0);
+		atomic_store(&waitv_process, me);
+	}
+	return me;
 }
 
 static struct waitv_shared *waitv_file(void)
@@ -115,10 +139,16 @@ static int waitv_slot(struct waitv_shared *s)
 		if (waitv_raw(SYS_kill, owner, 0, 0, 0, 0, 0) == -ESRCH && waitv_take(s, i, owner, me))
 			mine = (int)i + 1;
 	}
+	if (mine) {
+		atomic_store(&s->slot[mine - 1].process, waitv_me());
+		for (unsigned p = 0; p < WAITV_PLACES; p++) // what a thread that ended in its sleep left
+			atomic_fetch_and(&s->waiting[p][(mine - 1) / 64], ~(1ull << ((mine - 1) & 63)));
+	}
 	return mine - 1;
 }
 
 static unsigned waitv_place(uint64_t address) { return (unsigned)(address & 4095) >> 4; }
+static unsigned waitv_place_here(uint64_t address) { return (unsigned)((address >> 2) * 0x9E3779B97F4A7C15ull >> 53); }
 
 static long waitv_sleep(const void *on, int value, const struct timespec *end, int clock)
 {
@@ -137,18 +167,22 @@ static long waitv_any(const struct waitv_one *w, unsigned n, const struct timesp
 		waitv_raw(SYS_nanosleep, (long)&ms, 0, 0, 0, 0, 0);
 		return -EAGAIN;
 	}
-	_Atomic int *own = &s->slot[mine].changed;
+	_Atomic int *own = &s->slot[mine].woken;
 	const uint64_t bit = 1ull << (mine & 63);
-	int before = atomic_load(own);
-	for (unsigned i = 0; i < n; i++)
+	atomic_store(own, 0); // before the values are looked at: who finds it 1 from here on has changed one that is looked at below
+	for (unsigned i = 0; i < n; i++) {
+		atomic_fetch_or(&waitv_here[waitv_place_here(w[i].address)][mine / 64], bit); // first: who sees the other looks here
 		atomic_fetch_or(&s->waiting[waitv_place(w[i].address)][mine / 64], bit);
+	}
 	atomic_thread_fence(memory_order_seq_cst);
 	bool same = true;
 	for (unsigned i = 0; i < n && same; i++)
 		same = atomic_load((_Atomic int *)(uintptr_t)w[i].address) == (int)w[i].value;
-	long r = same ? waitv_sleep(own, before, end, clock) : -EAGAIN;
-	for (unsigned i = 0; i < n; i++)
+	long r = same ? waitv_sleep(own, 0, end, clock) : -EAGAIN;
+	for (unsigned i = 0; i < n; i++) {
 		atomic_fetch_and(&s->waiting[waitv_place(w[i].address)][mine / 64], ~bit);
+		atomic_fetch_and(&waitv_here[waitv_place_here(w[i].address)][mine / 64], ~bit);
+	}
 	return r;
 }
 
@@ -159,11 +193,15 @@ static void waitv_wake(uint64_t address)
 	if (!s)
 		return;
 	atomic_thread_fence(memory_order_seq_cst);
+	const int me = waitv_me();
+	const unsigned place = waitv_place(address), here = waitv_place_here(address);
 	for (unsigned i = 0; i < WAITV_SLOTS / 64; i++)
-		for (uint64_t m = atomic_load(&s->waiting[waitv_place(address)][i]); m; m &= m - 1) {
-			_Atomic int *own = &s->slot[i * 64 + (unsigned)__builtin_ctzll(m)].changed;
-			atomic_fetch_add(own, 1);
-			waitv_raw(SYS_futex, (long)own, WAITV_WAKE, 1, 0, 0, 0);
+		for (uint64_t m = atomic_load(&s->waiting[place][i]); m; m &= m - 1) {
+			const unsigned k = i * 64 + (unsigned)__builtin_ctzll(m);
+			if (atomic_load(&s->slot[k].process) == me && !(atomic_load(&waitv_here[here][i]) & (m & -m)))
+				continue; // one of ours, and it waits for another
+			if (!atomic_exchange(&s->slot[k].woken, 1))
+				waitv_raw(SYS_futex, (long)&s->slot[k].woken, WAITV_WAKE, 1, 0, 0, 0);
 		}
 }
 

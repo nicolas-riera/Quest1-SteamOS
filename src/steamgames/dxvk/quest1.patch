@@ -1,3 +1,246 @@
+diff --git a/dxvk.conf b/dxvk.conf
+index 093a286..9f910e5 100644
+--- a/dxvk.conf
++++ b/dxvk.conf
+@@ -288,6 +288,15 @@
+ # d3d11.disableMsaa = False
+ 
+ 
++# While a game hands its pictures to a VR compositor (SteamVR through
++# Proton), its flat window is not drawn and holds no swap chain. The
++# window is drawn again some 120 frames after the last such picture.
++#
++# Supported values: True, False
++
++# d3d11.hideWindowInVr = True
++
++
+ # Zero-initialize workgroup (TGSM) memory in compute shaders. Some games
+ # don't do this and rely on undefined behaviour. Enabling may reduce
+ # performance.
+diff --git a/src/d3d11/d3d11_device.h b/src/d3d11/d3d11_device.h
+index 5a99bd6..c839f86 100644
+--- a/src/d3d11/d3d11_device.h
++++ b/src/d3d11/d3d11_device.h
+@@ -396,6 +396,16 @@ namespace dxvk {
+       return m_dxvkDevice->getShaderPipelineStages();
+     }
+     
++    /// Proton's vrclient asks for a layout transition for each picture
++    /// that a game submits, so this tells whether a game is in VR.
++    void NotifyVrSubmit() {
++      m_vrSubmitCount.fetch_add(1u, std::memory_order_relaxed);
++    }
++
++    uint32_t GetVrSubmitCount() const {
++      return m_vrSubmitCount.load(std::memory_order_relaxed);
++    }
++
+     DXGI_VK_FORMAT_INFO LookupFormat(
+             DXGI_FORMAT           Format,
+             DXGI_VK_FORMAT_MODE   Mode) const;
+@@ -431,6 +441,8 @@ namespace dxvk {
+             D3D_FEATURE_LEVEL featureLevel);
+     
+   private:
++
++    std::atomic<uint32_t>           m_vrSubmitCount = { 0u };
+     
+     IDXGIObject*                    m_container;
+ 
+diff --git a/src/d3d11/d3d11_initializer.h b/src/d3d11/d3d11_initializer.h
+index 8c96bab..7e0dd74 100644
+--- a/src/d3d11/d3d11_initializer.h
++++ b/src/d3d11/d3d11_initializer.h
+@@ -16,7 +16,7 @@ namespace dxvk {
+    * zero-initialization for buffers and images.
+    */
+   class D3D11Initializer {
+-    constexpr static size_t MaxTransferMemory    = 32 * 1024 * 1024;
++    constexpr static size_t MaxTransferMemory    = 8 * 1024 * 1024;
+     constexpr static size_t MaxTransferCommands  = 512;
+   public:
+ 
+diff --git a/src/d3d11/d3d11_interop.cpp b/src/d3d11/d3d11_interop.cpp
+index 8fa5028..0dfe988 100644
+--- a/src/d3d11/d3d11_interop.cpp
++++ b/src/d3d11/d3d11_interop.cpp
+@@ -75,6 +75,8 @@ namespace dxvk {
+     const VkImageSubresourceRange*  pSubresources,
+           VkImageLayout             OldLayout,
+           VkImageLayout             NewLayout) {
++    m_device->NotifyVrSubmit();
++
+     Com<ID3D11DeviceContext> deviceContext = nullptr;
+     m_device->GetImmediateContext(&deviceContext);
+     
+diff --git a/src/d3d11/d3d11_options.cpp b/src/d3d11/d3d11_options.cpp
+index dd24f6e..84ecfaa 100644
+--- a/src/d3d11/d3d11_options.cpp
++++ b/src/d3d11/d3d11_options.cpp
+@@ -20,6 +20,7 @@ namespace dxvk {
+     this->invariantPosition     = config.getOption<bool>("d3d11.invariantPosition", true);
+     this->floatControls         = config.getOption<bool>("d3d11.floatControls", true);
+     this->disableMsaa           = config.getOption<bool>("d3d11.disableMsaa", false);
++    this->hideWindowInVr        = config.getOption<bool>("d3d11.hideWindowInVr", true);
+     this->deferSurfaceCreation  = config.getOption<bool>("dxgi.deferSurfaceCreation", false);
+     this->numBackBuffers        = config.getOption<int32_t>("dxgi.numBackBuffers", 0);
+     this->maxFrameLatency       = config.getOption<int32_t>("dxgi.maxFrameLatency", 0);
+diff --git a/src/d3d11/d3d11_options.h b/src/d3d11/d3d11_options.h
+index ac0b372..f8ab8fe 100644
+--- a/src/d3d11/d3d11_options.h
++++ b/src/d3d11/d3d11_options.h
+@@ -107,6 +107,10 @@ namespace dxvk {
+     /// performs the required shader and resolve fixups.
+     bool disableMsaa;
+ 
++    /// While the game hands its pictures to a VR compositor, its flat
++    /// window is not drawn, and the swap chain's memory is given back.
++    bool hideWindowInVr;
++
+     /// Dynamic resources with the given bind flags will be allocated
+     /// in cached system memory. Enabled automatically when recording
+     /// an api trace.
+diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
+index 7a300c7..8c79b4c 100644
+--- a/src/d3d11/d3d11_swapchain.cpp
++++ b/src/d3d11/d3d11_swapchain.cpp
+@@ -200,6 +200,9 @@ namespace dxvk {
+           UINT                      SyncInterval,
+           UINT                      PresentFlags,
+     const DXGI_PRESENT_PARAMETERS*  pPresentParameters) {
++    if (!(PresentFlags & DXGI_PRESENT_TEST))
++      m_device->trimWhenQuiet();
++
+     auto options = m_parent->GetOptions();
+ 
+     if (options->syncInterval >= 0)
+@@ -212,6 +215,17 @@ namespace dxvk {
+       m_vsync  = vsync;
+     }
+ 
++    if (PresentFlags & DXGI_PRESENT_TEST) {
++      if (m_vrHidden)
++        return S_OK;
++    } else if (UpdateVrHidden()) {
++      if (m_device->getDeviceStatus() != VK_SUCCESS)
++        return DXGI_ERROR_DEVICE_RESET;
++
++      PresentHidden();
++      return S_OK;
++    }
++
+     if (m_presenter == nullptr)
+       CreatePresenter();
+ 
+@@ -327,6 +341,79 @@ namespace dxvk {
+   }
+ 
+ 
++  bool D3D11SwapChain::UpdateVrHidden() {
++    if (!m_parent->GetOptions()->hideWindowInVr)
++      return false;
++
++    uint32_t submitCount = m_parent->GetVrSubmitCount();
++    bool inVr = submitCount != std::exchange(m_vrSubmitCount, submitCount);
++
++    if (inVr == m_vrHidden) {
++      m_vrFrames = 0u;
++    } else if (++m_vrFrames >= VrSwitchFrames) {
++      m_vrFrames = 0u;
++      m_vrHidden = inVr;
++
++      Logger::info(inVr
++        ? "D3D11: Game is in VR, flat window no longer drawn"
++        : "D3D11: Game is not in VR, flat window drawn again");
++
++      // When the window comes back, Present finds that there
++      // is no swap chain and makes one. Order as in recreation.
++      if (inVr && m_presenter != nullptr) {
++        m_device->waitForSubmission(&m_presentStatus);
++        m_device->waitForIdle();
++
++        m_presentStatus.result = VK_SUCCESS;
++
++        m_imageViews.clear();
++        m_presenter->releaseSwapChain();
++      }
++    }
++
++    return m_vrHidden;
++  }
++
++
++  void D3D11SwapChain::PresentHidden() {
++    Com<ID3D11DeviceContext> deviceContext = nullptr;
++    m_parent->GetImmediateContext(&deviceContext);
++
++    auto immediateContext = static_cast<D3D11ImmediateContext*>(deviceContext.ptr());
++    immediateContext->Flush();
++
++    ++m_frameId;
++
++    if (m_framePacer)
++      m_framePacer->beginFrame();
++
++    // The game must still wait for the GPU as with a drawn window
++    m_context->beginRecording(
++      m_device->createCommandList());
++
++    m_context->signal(m_frameLatencySignal, m_frameId);
++
++    if (m_framePacer && m_framePacer->needsGpuSignal()) {
++      m_context->signal(m_framePacer->signal(), m_frameId);
++      m_framePacer->endFrame(m_frameId);
++    }
++
++    { auto lock = immediateContext->LockContext();
++
++      immediateContext->EmitCs([this,
++        cCommandList = m_context->endRecording()
++      ] (DxvkContext* ctx) {
++        m_device->submitCommandList(cCommandList,
++          VK_NULL_HANDLE, VK_NULL_HANDLE);
++      });
++
++      immediateContext->FlushCsChunk();
++    }
++
++    SyncFrameLatency();
++  }
++
++
+   void D3D11SwapChain::SubmitPresent(
+           D3D11ImmediateContext*  pContext,
+     const vk::PresenterSync&      Sync,
+diff --git a/src/d3d11/d3d11_swapchain.h b/src/d3d11/d3d11_swapchain.h
+index 08e11c3..a1f8819 100644
+--- a/src/d3d11/d3d11_swapchain.h
++++ b/src/d3d11/d3d11_swapchain.h
+@@ -117,11 +117,23 @@ namespace dxvk {
+     bool                    m_dirty = true;
+     bool                    m_vsync = true;
+ 
++    // Flat window of a game in VR: consecutive presents that speak
++    // for the other state, and the submits seen at the last present
++    constexpr static uint32_t VrSwitchFrames = 120u;
++
++    bool                    m_vrHidden      = false;
++    uint32_t                m_vrFrames      = 0u;
++    uint32_t                m_vrSubmitCount = 0u;
++
+     double                  m_displayRefreshRate = 0.0;
+     double                  m_targetFrameRate    = 0.0;
+ 
+     HRESULT PresentImage(UINT SyncInterval);
+ 
++    bool UpdateVrHidden();
++
++    void PresentHidden();
++
+     void SubmitPresent(
+             D3D11ImmediateContext*  pContext,
+       const vk::PresenterSync&      Sync,
 diff --git a/src/dxbc/dxbc_options.cpp b/src/dxbc/dxbc_options.cpp
 index 6193922..b74da7d 100644
 --- a/src/dxbc/dxbc_options.cpp
@@ -88,10 +331,28 @@ index 59e6493..2ff3bfd 100644
              DXGI_FORMAT           Format,
              VkFormat              Target,
 diff --git a/src/dxvk/dxvk_cmdlist.cpp b/src/dxvk/dxvk_cmdlist.cpp
-index 565b9a7..ac23c4c 100644
+index 565b9a7..d9cf74e 100644
 --- a/src/dxvk/dxvk_cmdlist.cpp
 +++ b/src/dxvk/dxvk_cmdlist.cpp
-@@ -231,4 +231,20 @@ namespace dxvk {
+@@ -145,8 +145,15 @@ namespace dxvk {
+     info.flags            = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+     info.pInheritanceInfo = nullptr;
+     
+-    if ((m_graphicsPool && m_vkd->vkResetCommandPool(m_vkd->device(), m_graphicsPool, 0) != VK_SUCCESS)
+-     || (m_transferPool && m_vkd->vkResetCommandPool(m_vkd->device(), m_transferPool, 0) != VK_SUCCESS))
++    // Loading screens record far more than a frame does. The memory
++    // stays with the pool unless we ask for it once they are over.
++    uint32_t trimEpoch = m_device->getTrimEpoch();
++
++    VkCommandPoolResetFlags resetFlags = std::exchange(m_trimEpoch, trimEpoch) != trimEpoch
++      ? VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT : 0;
++
++    if ((m_graphicsPool && m_vkd->vkResetCommandPool(m_vkd->device(), m_graphicsPool, resetFlags) != VK_SUCCESS)
++     || (m_transferPool && m_vkd->vkResetCommandPool(m_vkd->device(), m_transferPool, resetFlags) != VK_SUCCESS))
+       Logger::err("DxvkCommandList: Failed to reset command buffer");
+     
+     if (m_vkd->vkBeginCommandBuffer(m_execBuffer, &info) != VK_SUCCESS
+@@ -231,4 +238,20 @@ namespace dxvk {
    void DxvkCommandList::cmdInsertDebugUtilsLabel(VkDebugUtilsLabelEXT *pLabelInfo) {
      m_vki->vkCmdInsertDebugUtilsLabelEXT(m_execBuffer, pLabelInfo);
    }
@@ -113,7 +374,7 @@ index 565b9a7..ac23c4c 100644
 +
  }
 diff --git a/src/dxvk/dxvk_cmdlist.h b/src/dxvk/dxvk_cmdlist.h
-index 02549df..2992b9f 100644
+index 02549df..4347f94 100644
 --- a/src/dxvk/dxvk_cmdlist.h
 +++ b/src/dxvk/dxvk_cmdlist.h
 @@ -784,10 +784,7 @@ namespace dxvk {
@@ -128,8 +389,16 @@ index 02549df..2992b9f 100644
  
    private:
      
+@@ -798,6 +795,7 @@ namespace dxvk {
+     VkFence             m_fence;
+     
+     VkCommandPool       m_graphicsPool = VK_NULL_HANDLE;
++    uint32_t            m_trimEpoch    = 0u;
+     VkCommandPool       m_transferPool = VK_NULL_HANDLE;
+     
+     VkCommandBuffer     m_execBuffer = VK_NULL_HANDLE;
 diff --git a/src/dxvk/dxvk_device.cpp b/src/dxvk/dxvk_device.cpp
-index ccdc2f7..bce01bc 100644
+index ccdc2f7..1b6d4f4 100644
 --- a/src/dxvk/dxvk_device.cpp
 +++ b/src/dxvk/dxvk_device.cpp
 @@ -76,6 +76,12 @@ namespace dxvk {
@@ -155,6 +424,101 @@ index ccdc2f7..bce01bc 100644
    }
  
  
+@@ -196,6 +203,48 @@ namespace dxvk {
+   }
+ 
+ 
++  void DxvkDevice::trimWhenQuiet() {
++    std::lock_guard<dxvk::mutex> lock(m_trimMutex);
++
++    auto& memory = m_objects.memoryManager();
++    uint64_t allocCount = memory.getAllocationCount();
++
++    if (std::exchange(m_trimAllocCount, allocCount) != allocCount) {
++      m_trimFrames = 0u;
++      m_trimDone = false;
++      return;
++    }
++
++    if (m_trimDone)
++      return;
++
++    // A few allocations since the last time are what that freed and the
++    // game wanted back: wait longer. Many are a new scene: start anew.
++    if (allocCount - m_trimLastCount > 16u)
++      m_trimWait = TrimQuietFrames;
++
++    if (++m_trimFrames < m_trimWait)
++      return;
++
++    m_trimDone = true;
++    m_trimLastCount = allocCount;
++    m_trimWait = std::min(m_trimWait * 2u, TrimMaxFrames);
++
++    // The lists return their descriptor pools as they go
++    while (m_recycledCommandLists.retrieveObject() != nullptr);
++    while (m_recycledDescriptorPools.retrieveObject() != nullptr);
++
++    m_trimEpoch.fetch_add(1u, std::memory_order_release);
++
++    VkDeviceSize freed = memory.trim();
++    DxvkMemoryStats stats = memory.getMemoryStats(0);
++
++    Logger::info(str::format("DxvkDevice: Trimmed ", freed >> 20, " MB of empty chunks, ",
++      stats.memoryAllocated >> 20, " MB allocated, ",
++      stats.memoryUsed      >> 20, " MB used"));
++  }
++
++
+   void DxvkDevice::initResources() {
+     m_objects.dummyResources().clearResources(this);
+   }
+diff --git a/src/dxvk/dxvk_device.h b/src/dxvk/dxvk_device.h
+index 1e96316..b1af071 100644
+--- a/src/dxvk/dxvk_device.h
++++ b/src/dxvk/dxvk_device.h
+@@ -375,6 +375,23 @@ namespace dxvk {
+      */
+     uint32_t getCurrentFrameId() const;
+ 
++    /**
++     * \brief Gives unused memory back once loading is over
++     *
++     * To be called with each present. After a number of frames without
++     * a new allocation, empty chunks, idle command lists and idle descriptor
++     * pools are freed, and command pools in use give theirs back when
++     * they are next reset. Done once for each such quiet time.
++     */
++    void trimWhenQuiet();
++
++    /**
++     * \brief Changes when command pools should release their memory
++     */
++    uint32_t getTrimEpoch() const {
++      return m_trimEpoch.load(std::memory_order_acquire);
++    }
++
+     /**
+      * \brief Initializes dummy resources
+      *
+@@ -511,6 +528,17 @@ namespace dxvk {
+     DxvkRecycler<DxvkCommandList,    16> m_recycledCommandLists;
+     DxvkRecycler<DxvkDescriptorPool, 16> m_recycledDescriptorPools;
+ 
++    constexpr static uint32_t TrimQuietFrames = 240u;
++    constexpr static uint32_t TrimMaxFrames   = 32u * TrimQuietFrames;
++
++    dxvk::mutex                 m_trimMutex;
++    uint64_t                    m_trimAllocCount = 0u;
++    uint64_t                    m_trimLastCount  = 0u;
++    uint32_t                    m_trimFrames     = 0u;
++    uint32_t                    m_trimWait       = TrimQuietFrames;
++    bool                        m_trimDone       = false;
++    std::atomic<uint32_t>       m_trimEpoch      = { 0u };
++
+     DxvkSubmissionQueue m_submissionQueue;
+ 
+     DxvkDevicePerfHints getPerfHints();
 diff --git a/src/dxvk/dxvk_gpu_query.cpp b/src/dxvk/dxvk_gpu_query.cpp
 index 40d3a09..3310464 100644
 --- a/src/dxvk/dxvk_gpu_query.cpp
@@ -233,21 +597,141 @@ index 0c45d12..aed700b 100644
      DxvkGpuQueryHandle  m_handle;
      
 diff --git a/src/dxvk/dxvk_memory.cpp b/src/dxvk/dxvk_memory.cpp
-index bb0fc7e..a0995e8 100644
+index bb0fc7e..48245fc 100644
 --- a/src/dxvk/dxvk_memory.cpp
 +++ b/src/dxvk/dxvk_memory.cpp
-@@ -549,6 +549,14 @@ namespace dxvk {
+@@ -460,7 +460,7 @@ namespace dxvk {
+     VkDeviceSize maxUnusedMemory = pool.maxChunkSize;
+ 
+     if (&pool == &type.mappedPool)
+-      maxUnusedMemory *= 4u;
++      maxUnusedMemory *= type.heap->properties.size <= SmallHeapSize ? 2u : 4u;
+ 
+     // Factor the current memory allocation into the decision to free chunks
+     VkDeviceSize heapBudget = type.heap->memoryBudget;
+@@ -521,6 +521,39 @@ namespace dxvk {
+   }
+ 
+ 
++  VkDeviceSize DxvkMemoryAllocator::trim() {
++    std::lock_guard<dxvk::mutex> lock(m_mutex);
++    VkDeviceSize freed = 0u;
++
++    for (uint32_t i = 0; i < m_memTypeCount; i++) {
++      auto& type = m_memTypes[i];
++
++      for (auto pool : { &type.devicePool, &type.mappedPool }) {
++        for (uint32_t j = 0; j < pool->chunks.size(); j++) {
++          DxvkMemoryChunk& chunk = pool->chunks[j];
++
++          if (!chunk.memory.memHandle || pool->pageAllocator.pagesUsed(j))
++            continue;
++
++          freed += chunk.memory.memSize;
++          freeDeviceMemory(type, chunk.memory);
++
++          chunk = DxvkMemoryChunk();
++          pool->pageAllocator.removeChunk(j);
++        }
++      }
++    }
++
++    return freed;
++  }
++
++
++  uint64_t DxvkMemoryAllocator::getAllocationCount() {
++    std::lock_guard<dxvk::mutex> lock(m_mutex);
++    return m_nextCookie;
++  }
++
++
+   void DxvkMemoryAllocator::freeAllChunksInPool(
+           DxvkMemoryType&       type,
+           DxvkMemoryPool&       pool) {
+@@ -549,6 +582,12 @@ namespace dxvk {
      while (MinAllocationsPerHeap * size > type.heap->properties.size)
        size /= 2u;
  
 +    // Graphics memory that is the system's own few gigabytes, as on mobile
-+    // chips: up to one chunk per device pool and four per mapped pool are
-+    // kept with nothing in them, 256 MB each way with the sizes above.
-+    constexpr VkDeviceSize SmallHeap = VkDeviceSize(6u) << 30;
-+
-+    if (type.heap->properties.size <= SmallHeap)
-+      size = std::min<VkDeviceSize>(size, mappable ? (8u << 20) : (32u << 20));
++    // chips: keep little that is empty. Images over a quarter of a chunk
++    // get an allocation of their own, so 16 MB suits textures and buffers.
++    if (type.heap->properties.size <= SmallHeapSize)
++      size = std::min<VkDeviceSize>(size, mappable ? (8u << 20) : (16u << 20));
 +
      // Always use at least the minimum chunk size
      return std::max(size, DxvkMemoryPool::MinChunkSize);
    }
+diff --git a/src/dxvk/dxvk_memory.h b/src/dxvk/dxvk_memory.h
+index ed9cca9..6cbcded 100644
+--- a/src/dxvk/dxvk_memory.h
++++ b/src/dxvk/dxvk_memory.h
+@@ -275,6 +275,9 @@ namespace dxvk {
+ 
+     /// Minimum number of allocations we want to be able to fit into a heap
+     constexpr static uint32_t MinAllocationsPerHeap = 7u;
++
++    // Heaps up to this size are taken for system memory of a mobile chip
++    constexpr static VkDeviceSize SmallHeapSize = VkDeviceSize(6u) << 30;
+   public:
+ 
+     DxvkMemoryAllocator(const DxvkDevice* device);
+@@ -319,6 +322,20 @@ namespace dxvk {
+      */
+     DxvkMemoryStats getMemoryStats(uint32_t heap) const;
+ 
++    /**
++     * \brief Frees all chunks that hold nothing
++     * \returns Number of bytes given back to the driver
++     */
++    VkDeviceSize trim();
++
++    /**
++     * \brief Number of driver allocations made so far
++     *
++     * Stands still while no chunk and no dedicated allocation is
++     * added, which is how the end of a loading screen is seen.
++     */
++    uint64_t getAllocationCount();
++
+     /**
+      * \brief Whether mapped memory should be zero-initialized
+      * \returns \c true if zeroMappedMemory is enabled
+diff --git a/src/vulkan/vulkan_presenter.cpp b/src/vulkan/vulkan_presenter.cpp
+index 57c1737..a1be556 100644
+--- a/src/vulkan/vulkan_presenter.cpp
++++ b/src/vulkan/vulkan_presenter.cpp
+@@ -246,6 +246,14 @@ namespace dxvk::vk {
+   }
+ 
+ 
++  void Presenter::releaseSwapChain() {
++    if (m_swapchain)
++      destroySwapchain();
++
++    m_acquireStatus = VK_NOT_READY;
++  }
++
++
+   void Presenter::setFrameRateLimit(double frameRate) {
+     m_fpsLimiter.setTargetFrameRate(frameRate);
+   }
+diff --git a/src/vulkan/vulkan_presenter.h b/src/vulkan/vulkan_presenter.h
+index 8df19ea..bcd0dab 100644
+--- a/src/vulkan/vulkan_presenter.h
++++ b/src/vulkan/vulkan_presenter.h
+@@ -173,6 +173,14 @@ namespace dxvk::vk {
+       return m_swapchain;
+     }
+ 
++    /**
++     * \brief Destroys the swap chain and its images
++     *
++     * The surface stays. \ref recreateSwapChain makes a new one.
++     * The device must be idle, as for \ref recreateSwapChain.
++     */
++    void releaseSwapChain();
++
+   private:
+ 
+     Rc<InstanceFn>    m_vki;
