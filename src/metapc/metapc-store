@@ -1,0 +1,7 @@
+#!/bin/sh
+# metapc-store [encore-cli's arguments]: Meta's store for the PC versions (src/questgames encore/pc_games.h), with the account and the games of the window
+# "Meta PC games". The window calls it by the name encore-run. Steam starts the games: `play` asks it to.
+export ENCORE_PC=1 VENTURE_DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/meta-pc/data"
+unset LD_PRELOAD LD_LIBRARY_PATH
+if [ "$1" = play ]; then exec python3 "${0%/*}/encore-setup.py" "$@"; fi
+exec "${METAPC_ENCORE:-/usr/local/lib/encore}/encore-cli" "$@"
