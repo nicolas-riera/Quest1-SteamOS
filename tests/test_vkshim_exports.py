@@ -12,6 +12,7 @@ import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -187,3 +188,15 @@ def test_bc_texture_mapped_with_map_memory2(shim, tmp_path):
     env.pop("QUEST1_VKSHIM_WSI", None)
     r = subprocess.run([exe, out + "/libvulkan.so.1"], env=env, capture_output=True, text=True, timeout=120)
     assert r.returncode == 0 and r.stdout.splitlines()[-1] == "ok", r.stdout + r.stderr
+
+
+def test_both_builds_take_the_same_sources():
+    """tools/build-native.sh makes the shim for a version, device/holo-steam-session.sh (VKSRC=) on the headset: the second left out
+    quest1_vkshim_bc.c until 2026-12-30, and its library had an undefined symbol."""
+    root = Path(ROOT)
+    made = []
+    for script in ("tools/build-native.sh", "device/holo-steam-session.sh"):
+        text = (root / script).read_text(encoding="utf-8").replace("\\\n", " ")
+        line = next(x for x in text.splitlines() if "libvulkan.so.1" in x and "quest1_vkshim.c" in x)
+        made.append(set(re.findall(r"(quest1_\w+\.c)\b", line)))
+    assert made[0] == made[1] and "quest1_vkshim_bc.c" in made[0]

@@ -1,9 +1,9 @@
 // free_hands.h: a hand that put its controller down, as an OpenXR game knows it from a Quest (patches/35-free-hands.patch, docs/quest-games.md).
 //
-// Our SteamVR driver keeps one device for a hand, whatever it holds: with the controller away it follows the tracked hand and a pinch is its trigger, so
+// Our SteamVR driver gives a hand a Touch controller, whatever it holds: with the controller away it follows the tracked hand and a pinch is its trigger, so
 // that every SteamVR game can be played without controllers. SteamVR therefore says "Touch controller" all along, and the engine, which hides the hands of
 // somebody who holds controllers as a Quest does, hid them for good: Hand Physics Lab went on with its controllers in empty hands (worn, 2026-12-26).
-// What does change is the device's render model: a tracked hand has none. A game that tracks hands is told then that the hand holds nothing, and hears of
+// What does change is the device's render model: a tracked hand has none (a device of its own since 2026-12-30, docs/hand-tracking.md). A game that tracks hands is told then that the hand holds nothing, and hears of
 // it by the event of a Quest. One that does not goes on with the pinch as its trigger.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once

@@ -18,6 +18,8 @@
 // (quest1_overlayholder.c), and makes its uploads of the VR pages plain copies (quest1_overlayupload.c); both are
 // included below: one translation unit. And that process's message streams with Steam take memory as they are used (quest1_zerostream.h),
 // and it runs its sound service itself (quest1_fewprocs.h).
+//
+// And in every process of Steam, a game's included: who does not get OpenGL on the GPU (quest1_glchoice.h).
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <malloc.h>
@@ -28,6 +30,7 @@
 #include <unistd.h>
 
 #include "quest1_fewprocs.h"
+#include "quest1_glchoice.h"
 #include "quest1_overlayholder.c"
 #include "quest1_overlayupload.c"
 #include "quest1_zerostream.h"
@@ -121,6 +124,7 @@ __attribute__((constructor)) static void init(int argc, char **argv)
 	if (n <= 0)
 		return;
 	exe[n] = 0;
+	glchoice_init(exe);
 	const char *base = strrchr(exe, '/');
 	if (strcmp(base ? base + 1 : exe, "steamwebhelper") != 0)
 		return;

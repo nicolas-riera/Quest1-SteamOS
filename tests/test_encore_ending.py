@@ -112,7 +112,7 @@ def test_steamvr_is_told_at_the_end_of_each_start(tmp_path, asked):
     engine = tmp_path / "data/encore/engine/current"
     engine.mkdir(parents=True)
     (tmp_path / "bin").mkdir()
-    for path, text in ((engine / "encore-cli", "#!/bin/sh\necho started $QUEST1_VKSHIM_WSI\ntrap 'exit 0' TERM\n[ -z \"$SLOW\" ] || while :; do sleep 0.05; done\nexit 3\n"),
+    for path, text in ((engine / "encore-cli", "#!/bin/sh\ntrap 'exit 0' TERM\necho started $QUEST1_VKSHIM_WSI\n[ -z \"$SLOW\" ] || while :; do sleep 0.05; done\nexit 3\n"),
                        (tmp_path / "bin/vrdash", '#!/bin/sh\necho "$*" >>"%s/vrdash"\n' % tmp_path),
                        (tmp_path / "bin/python3", "#!/bin/sh\nsleep 0.3\necho steam.app.7\n")):
         path.write_text(text)

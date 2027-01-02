@@ -6,6 +6,8 @@
 quest1-sarek-tool (device/holo-steam-session.sh) makes the tool, puts this script into it and names it in its manifest. It sets what a game
 gets, and Proton's own script beside it does the rest.
 """
+import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -28,6 +30,8 @@ def settings(free_mb):
     return {
         "QUEST1_VK_REDIRECT": in_container(SHIM + "libvulkan.so.1"),
         "QUEST1_VKSHIM_WSI": "1",
+        # SteamVR's OpenXR runtime for Proton VR games (Beat Saber: XR_ERROR_RUNTIME_UNAVAILABLE)
+        "XR_RUNTIME_JSON": in_container("/opt/steamvr/steamxr_linuxarm64.json"),
         # PC textures, and none larger than this (src/vklayer-steamvr/quest1_vkshim_bc.c)
         "QUEST1_VKSHIM_BC": "1",
         "QUEST1_VKSHIM_BC_MAX": "1024" if free_mb >= 1200 else "512",
@@ -39,6 +43,8 @@ def settings(free_mb):
         "QUEST1_COMPAT_FAKE_EXTS": "VK_KHR_timeline_semaphore,VK_EXT_extended_dynamic_state3,VK_KHR_present_id,VK_KHR_present_wait,VK_EXT_display_control",
         "DXVK_CONFIG": "d3d11.disableMsaa = True;dxvk.numCompilerThreads = 2;dxvk.numShaderCompilerThreads = 2",
         "PROTON_DXVK_D3D8": "1",
+        # XNA games (Proton runs them on FNA) take SDL's Vulkan first, and Terraria then waits for ever before its window is shown (2026-12-30)
+        "FNA3D_FORCE_DRIVER": "OpenGL",
         # a helper for launchers' windows: 144 MB beside a game (2026-12-26)
         "PROTON_USE_XALIA": "0",
         # two more that a VR game does nothing with: Unity's crash reporter (x86, so with a translator of its own) and the screen keyboard
@@ -77,6 +83,41 @@ def start_sndsim(pid):
         return None
 
 
+def script_done(argv, env):
+    """Steam has a game's install script (registry values, Microsoft's libraries) looked through by a program of its own before each start: the whole
+    of Wine starts and ends for it, 11 s, and then again for the game (Terraria, 2026-12-30). On Windows it is run once. Here: twice to its end in a
+    prefix with the same version of Proton, then no more. A script that changed, another Proton and a new prefix begin anew.
+
+    None: argv is not that program. Else (whether there is nothing to do, a function to call with its exit status)."""
+    if len(argv) != 3 or os.path.basename(argv[1]) != "iscriptevaluator.exe" or not env.get("STEAM_COMPAT_DATA_PATH"):
+        return None
+    note = os.path.join(env["STEAM_COMPAT_DATA_PATH"], "quest1-install-script")
+    what = hashlib.sha256()
+    try:
+        # its path as Steam gives it is from Steam's own folder, with a backslash
+        for path in (os.path.join(HERE, "version"), os.path.join(os.path.dirname(os.path.dirname(argv[1])), argv[2].replace("\\", "/"))):
+            with open(path, "rb") as f:
+                what.update(f.read() + b"\0")
+    except OSError:
+        return None
+    what, runs = what.hexdigest(), {}
+    try:
+        with open(note) as f:
+            runs = json.load(f)
+        done = os.path.exists(os.path.join(env["STEAM_COMPAT_DATA_PATH"], "pfx", "system.reg")) and int(runs.get(what, 0)) >= 2
+    except (OSError, ValueError, TypeError, AttributeError):
+        runs, done = {}, False
+
+    def ended(status):
+        try:
+            with open(note + ".new", "w") as f:
+                json.dump({what: int(runs.get(what, 0)) + 1 if status == 0 else 0}, f)
+            os.replace(note + ".new", note)
+        except (OSError, ValueError, TypeError):
+            pass
+    return done, ended
+
+
 def available():
     with open("/proc/meminfo") as f:
         return next(int(line.split()[1]) >> 10 for line in f if line.startswith("MemAvailable:"))
@@ -85,6 +126,14 @@ def available():
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         sys.exit(__doc__)
+    script = script_done(sys.argv[1:], os.environ)
+    if script and script[0]:
+        sys.exit(0)
+    if script:
+        run = command(sys.argv[1:], os.environ, available())
+        status = subprocess.call(run[0], env=run[1])
+        script[1](status)
+        sys.exit(status if status >= 0 else 128 - status)
     start_sndsim(os.getpid())
     run = command(sys.argv[1:], os.environ, available())
     os.execve(run[0][0], *run)

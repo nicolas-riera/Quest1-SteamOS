@@ -71,7 +71,7 @@ if a[1] in ("run", "cuts"):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs bash")
-@pytest.mark.parametrize("broken", ["", "unplug", "notify", "a32run", "update", "trial", "after", "keep", "back", "back2"])
+@pytest.mark.parametrize("broken", ["", "unplug", "notify", "a32run", "readdir", "fexcheck", "update", "trial", "after", "keep", "back", "back2"])
 def test_the_scenarios_notice_what_goes_wrong(tmp_path, broken):
     import shutil
     import subprocess
@@ -85,6 +85,10 @@ def test_the_scenarios_notice_what_goes_wrong(tmp_path, broken):
     (d / "notify.sh").chmod(0o755)
     (d / "a32run.sh").write_text('#!/bin/sh\n[ "$BROKEN" != a32run ] && echo "ok  32-bit code" || { echo "FAILED a32run: Kernel panic"; exit 1; }\n')
     (d / "a32run.sh").chmod(0o755)
+    (d / "readdir.sh").write_text('#!/bin/sh\n[ "$BROKEN" != readdir ] && echo "ok  folders" || { echo "FAILED readdir: Kernel panic"; exit 1; }\n')
+    (d / "readdir.sh").chmod(0o755)
+    (d / "fexcheck.sh").write_text('#!/bin/sh\n[ "$BROKEN" != fexcheck ] && echo "ok  what FEX needs" || { echo "FAILED fexcheck: Kernel panic"; exit 1; }\n')
+    (d / "fexcheck.sh").chmod(0o755)
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "qemu-img").write_text("#!/bin/sh\nexit 0\n")
     (tmp_path / "bin" / "qemu-img").chmod(0o755)
@@ -96,7 +100,7 @@ def test_the_scenarios_notice_what_goes_wrong(tmp_path, broken):
     if broken:
         assert r.returncode == 1 and "FAILED %s:" % broken in r.stdout and "Kernel panic" in r.stdout
     else:
-        assert r.returncode == 0 and "ALL SCENARIOS PASSED" in r.stdout and r.stdout.count("ok  ") == 11, r.stdout + r.stderr
+        assert r.returncode == 0 and "ALL SCENARIOS PASSED" in r.stdout and r.stdout.count("ok  ") == 13, r.stdout + r.stderr
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs sh")

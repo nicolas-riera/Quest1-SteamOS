@@ -2,11 +2,14 @@
 //! told what happens through a `Tell`.
 pub mod agent;
 pub mod backup;
+pub mod cable;
 pub mod critical;
 #[cfg(test)]
 pub mod fake;
 pub mod headset;
 pub mod meta;
+#[cfg(target_os = "linux")]
+mod nm;
 pub mod saves;
 pub mod scan;
 pub mod serve;

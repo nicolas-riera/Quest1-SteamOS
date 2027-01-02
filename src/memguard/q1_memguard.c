@@ -777,7 +777,7 @@ int main(void)
 	long win_f[WINDOW] = {0};
 	unsigned int n = 0;
 	int nothing_logged = 0;
-	double nothing_since = 0;
+	double nothing_since = 0, danger_at = 0;
 	for (;;) {
 		if (menus_wait(POLL_MS))
 			menus_go_on(field(meminfo, "MemAvailable:") >> 10);
@@ -810,8 +810,9 @@ int main(void)
 			    (field(meminfo, "SwapTotal:") - field(meminfo, "SwapFree:")) >> 10, rate, THRASH_S);
 			logged_at = t;
 		}
-		if (avail_mb >= MIRE_MB)
-			nothing_since = 0;
+		if (low || thrash || mired)
+			danger_at = t;
+		nothing_since = avail_mb >= MIRE_MB ? 0 : hoard_nothing(nothing_since, danger_at, t);
 		if ((!low && !thrash && !mired) || t < quiet_until)
 			continue;
 

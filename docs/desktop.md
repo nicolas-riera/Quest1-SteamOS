@@ -71,8 +71,9 @@ Everything above is the same, except gamescope:
   `q1-wait-dashboard`). Not yet measured on the headset.
 - Memory: Plasma with an app or two holds next to Steam and SteamVR since 2026-12-22 (end of this page). A stream as well
   was not tried: 4 GB are short for it.
-- Everything in the desktop is drawn by llvmpipe (no GL driver for the Adreno outside libhybris), except the Flatpak
-  Chromium, which draws through Vulkan ("Chromium: the GPU and hardware video" below).
+- The desktop's OpenGL is on the Adreno through Mesa's Freedreno since 2026-12-30 ([freedreno-kgsl.md](freedreno-kgsl.md)); until then, and in the
+  measurements of this page, llvmpipe drew everything but the Flatpak Chromium, which draws through Vulkan ("Chromium: the GPU and hardware
+  video" below).
 - The keyboard types through the X keymap: characters missing from kwin's layout can't be typed.
 - Discover installs Flatpaks system-wide, through flatpak's system helper and polkit. SteamOS's rule allows it to wheel
   members in an active local session; here steamos has no seat session and is not in wheel, so our polkit rule
@@ -138,6 +139,9 @@ dashboard like on the Frame.
 
 - A black, override-redirect cover window sits on top of `:1` with an empty input shape and the X cursor hidden: the
   streamed screen shows no app windows and no Linux cursor, and clicks still reach the windows under it.
+- **A window with nothing to show gets no panel** (2026-12-30, `src/q1desktop/nameless.h`). Beside Terraria stood a second window, black and without an icon (the owner, worn): Wine keeps one of 1 x 1 pixel,
+  see-through and without a name, for as long as a game runs, and it was shown as large as the game. It gets none now until it grows. Steam and Proton also open windows without a name for some 2 s as they start:
+  a window without a name waits until it has one, 3 s at most.
 - Windows are grouped by main window (2026-12-15, below; before, by X client: one app = one overlay). Each window is
   redirected on its own
   (`XCompositeRedirectWindow`); the root's subwindows are not, because that changed the pixmaps of Steam's own

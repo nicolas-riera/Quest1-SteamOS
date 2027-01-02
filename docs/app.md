@@ -11,10 +11,8 @@ How it is built and where its code is: [app/README.md](../app/README.md).
 - **Finding the headset.** adb and fastboot are asked once a second; the installer's micro Linux and SteamOS are looked for on the
   USB network (`192.168.77.1`, ports 8077 and 22). An Oculus Quest among other devices is taken without a question.
   Something else may have that address: a router, a virtual machine, a proxy (2026-12-27, a tester's log: the headset still in Horizon OS on
-  USB, ssh answering at `192.168.77.1` and nothing behind it, so the app showed SteamOS as installed, and no terminal, files or backup worked). Only a
-  connection whose own end is `192.168.77.2` counts, the one address that the headset gives a PC; the log says it when another one answers.
-  Not tried on such a network. A PC that has it and the headset on the same addresses may still not reach the headset once it runs the installer. **So the checks say it before anything is erased** (2026-12-27, issue #276): a line "Other networks, 192.168.77.x", orange, with what to do, when
-  this PC has an address of its own in `192.168.77.0/24` that is not the one a headset gives. The system is asked which address it would use on the way there, and nothing is sent. It holds nothing up: most of the time the headset is found all the same. A VPN that leads there through another address is not seen by it.
+  USB, ssh answering at `192.168.77.1` and nothing behind it, so the app showed SteamOS as installed, and no terminal, files or backup worked). So only what
+  answers at the end of the headset's cable counts, and everything that goes to the headset leaves by it: [below](#another-network-with-the-headsets-addresses-2026-12-30-issue-276).
 - **Several headsets** ([below](#several-headsets-2026-12-24)): each is known by its serial number, and a work only touches the one it was
   started for.
 - **A headset that restarts and does not come back on USB** (its boot menu, the installer) is told after 60 s, on the page of a pulled cable: the cable
@@ -116,7 +114,8 @@ How it is built and where its code is: [app/README.md](../app/README.md).
 - **A version built on this PC** ("Dev (local)" and its commit) is offered beside the releases when there is one, for an installation
   and, on the headset's page, for an update (app/README.md, "Installing what you built"), unless it is the one the headset
   runs already. Nothing of it shows otherwise.
-- **The app updates itself** at each start from the last release, before anything else; never in the middle of an installation.
+- **The app updates itself** at each start from the last release, before anything else; never in the middle of an installation. One that winget
+  installed leaves that to winget ([below](#winget-2026-12-30-issue-275)).
 - **Its versions are chosen apart from SteamOS'** (2026-12-27): in the settings, "SteamOS versions" is what the headset is offered, "App versions" what
   the app becomes, "Stable" or "Test". A change takes effect as the settings are closed. A test build says so ("test-" and its commit) and stays on the test
   versions until somebody chooses, so one that was fetched by hand is not made a release at its first start; back on "Stable" it becomes the last
@@ -248,6 +247,116 @@ in [app/README.md](../app/README.md#macos). **Nothing was tried on a Mac, and no
 - **The headset's network** is CDC-NCM, which macOS drives itself. The headset gives the Mac `192.168.77.2` by DHCP, without a
   router, so the Mac's internet should stay where it is. Untested: no Mac has had a headset plugged in.
 - **The process that watches** is the one macOS starts; it shows no icon of its own (`LSUIElement`), the window's process does.
+
+## Another network with the headset's addresses (2026-12-30, issue #276)
+
+The headset is always `192.168.77.1` and the PC `192.168.77.2`. When another network of the PC is `192.168.77.0/24` too, the PC has two ways to the same
+address and takes the one it prefers. In made-up networks on Linux (6.6), with another machine at `192.168.77.1`:
+
+| This PC on the other network | A plain connection reaches | From `192.168.77.2` | From `192.168.77.2`, by the cable's interface |
+| --- | --- | --- | --- |
+| `192.168.77.50` | the other machine | the other machine | the headset |
+| `192.168.77.2` too | the other machine | the other machine | the headset |
+| `192.168.77.50`, `rp_filter` 1 (strict) | the other machine | the other machine | nobody |
+| `192.168.77.1` itself (a virtual machine's network) | this PC | this PC | nobody |
+
+**So the app leaves by the cable's interface** (`app/src/engine/cable.rs`). The interface is the one that has `192.168.77.2`, the newest if there are two. A
+connection is bound to that address, and to the interface on Linux (`SO_BINDTODEVICE`, free for every user since Linux 5.7) and macOS (`IP_BOUND_IF`).
+Windows needs the address only: what leaves from an address leaves by its interface (Microsoft's "strong host" sends, the default since Vista).
+No setting of the PC changes, no administrator is asked, and the headset does not change: it works with every version installed already.
+
+ssh, the HTTP library and the desktop's file sharing choose no interface (OpenSSH's `-b` and `-B` only choose the address, which Linux does not follow).
+**When the routes lead somewhere else, and only then, they are given a door**: a port of `127.0.0.1` whose connections the app carries on by the
+cable. Without such a network nothing changes for them. The installation, the backups, the updates, the terminal, the logs, the saves
+and the command line all go through one of these two ways. What a door means:
+
+- it lives as long as the app: a terminal ends with it, and `q1steamos files` stays until `q1steamos files --close`;
+- **the files on Windows do not go through one**: Windows opens a share at the address and port it knows. Another port exists since Windows 11 24H2 only,
+  and a share on a port of the PC itself is also what a known attack on Windows looks like. The app says which network is in the way instead of
+  giving the share's password to the other machine.
+
+**Where it cannot work, the checks stop before anything is erased**: this PC itself has `192.168.77.1` on the other network, so that what is sent there never leaves
+the PC (Linux drops what the headset answers, too), or its `rp_filter` is strict. The line "Other networks, 192.168.77.x" is red then, and goes by itself once that network is off. With the
+other networks it stays orange and holds nothing up.
+
+Left out:
+
+- **IPv6 link-local**: the ports of a headset installed already are IPv4 only (ssh's maybe not), and the pairing comes before ssh. It would be the way for a
+  PC that is `192.168.77.1` itself, once the headset listens there.
+- **Another subnet on a clash**: the headset cannot know the PC's networks, and an old one would not follow.
+
+**What was run.** In network namespaces, as an ordinary user, with this version and the one before: OpenSSH's server behind the app's own pairing, Samba, and the
+installer's own `agent.py`. With the first two networks of the table, status, a command in the headset, an update of a version built on this PC, 30 MB of logs, the disk
+(read, written, closed), and 200 MB downloaded by the installer through the app's tunnels all worked and the bytes were the same; the version before found no headset.
+Without another network everything goes straight as before. `cargo test` makes these networks again on Linux where it may
+(`the_headset_is_reached_beside_a_network_with_its_addresses`).
+
+**Not run:** anything with a headset; Windows and macOS with such a network (on Windows, the tests of the loopback only; for macOS the code was compiled). Two
+networks that both give a Windows PC `192.168.77.2`: not known what Windows does. A VPN that leads to `192.168.77.0/24` through an address of its own is not named by the
+checks, but the cable is taken all the same.
+
+## A Linux PC that leaves the headset's network alone (2027-01-01, issue #313)
+
+The headset gives the PC `192.168.77.2` by DHCP, and somebody on the PC has to ask for it. NetworkManager makes a profile for a new Ethernet interface only when none of its own
+fits it. A profile that names no interface fits them all: when it is in use for the PC's own network already, the headset's interface stays "disconnected", without an address, and
+what is sent to `192.168.77.1` goes to the router. The installation then stopped at 8% and said that the headset was unplugged.
+
+**The app asks NetworkManager for that interface alone** (`app/src/engine/nm.rs`), when it looks for the headset, the PC has no address of its network, and NetworkManager has left the
+interface "disconnected" for 4 s:
+
+- the headset is known by its USB device: `1d6b:0104`, made by "Valve-on-Quest". The numbers alone are those of any Linux device;
+- the profile is in NetworkManager's memory only (`save no`), for that interface and this user (so that no administrator is asked), gives no way to the internet and no name server, and
+  is deleted as the headset goes. If the app ends first, it stays until the next time or the PC's next start. No other profile changes: `nmcli device connect` would have
+  moved the PC's own one from its network to the headset;
+- an interface that is "unmanaged" is somebody's choice and stays so. Three refusals, and it is not asked again before the cable comes back.
+
+Where nobody gives the PC the address (no NetworkManager, or a refusal), the app says after 60 s that the PC has to be connected to the headset's network, and no longer that the headset
+was unplugged. A command that only looks once, such as `q1steamos status`, ends before the 4 s are over.
+
+**What was run**, without a headset: Debian 13 (NetworkManager 1.52) in a virtual machine, with a made-up USB device of the same numbers, names and functions as the installer's
+(Linux's `dummy_hcd`), its DHCP server and a web server on port 8077. With one Ethernet profile for any interface, in use for the machine's own network, the fault was there: "disconnected",
+no address. The app's own way to look for the headset then found it after 4.8 s, as an ordinary user at the machine's own screen, without a password. The other network kept its
+address and its route. The headset taken away and brought back twice was found again each time, and its profile had gone in between. Over ssh NetworkManager refuses an ordinary user
+("Insufficient privileges"): it is then for an administrator. **Not run:** a whole installation on such a PC, and other systems than Debian.
+
+## winget (2026-12-30, issue #275)
+
+**Not submitted yet**: what is here is ready for the maintainer's yes. `winget install` would then fetch `Quest1-SteamOS.exe` from the release on GitHub
+as it is (a "portable" package): a copy in winget's own folder and the command `Quest1-SteamOS`. No shortcut in the Start menu, winget makes none for
+such a package.
+
+- **The package is written by `tools/ci/winget.py`**, from a release: its number, the sha256 of its file (downloaded, and compared with GitHub's), its date.
+  The identifier and the publisher stand at the top of that file and nowhere else; an accepted identifier cannot be changed. How a release is
+  handed in: [updates.md](updates.md), "The app's package for winget".
+- **The app does not replace itself there.** It keeps nothing of what winget did to it, so it looks in winget's own list, the registry's
+  `Uninstall` keys with `WinGetInstallerType` "portable", for the folder it runs from (`sys::winget_programs`, `update::package_of`). Not for its own
+  name: winget starts it through a link or, without the right to make links, by a second name of the same file. Left alone, it would have put the new program
+  where the link was, and winget refuses a program whose sha256 is not the one it installed ("modified"), to update it and to remove it.
+  With a later version it shows one line instead, with the command: "Version 0.1.2 of the app is out: winget upgrade ...". Only once winget-pkgs has that
+  version, some days after the release: before, the command would find nothing. The settings then have no "App versions": winget has the releases alone.
+- **The first version to submit is the next release**, not 0.1.1: the app of 0.1.1 knows nothing of this and replaces itself. `winget.py` refuses a program
+  without it.
+- **`VCRUNTIME140.dll`.** The program's imports (dumpbin, the file of 0.1.1) are all of Windows but this one, Visual C++'s runtime, which Windows does
+  not have: on a PC where no other program brought it the app does not start, however it was downloaded. It is in the program now
+  (`app/.cargo/config.toml`). For a release without that, `winget.py` names the runtime's package, which winget then installs first.
+- **The command is written as the file is, capitals included.** For another name winget makes a second file beside the first, and removes one that has the name
+  already: `quest1-steamos` is the same file on Windows (read in winget-cli's `PortableFlow.cpp` and `PortableInstaller.cpp`, not tried).
+
+**What Microsoft's checks may say** ([winget-pkgs](https://github.com/microsoft/winget-pkgs/blob/master/doc/Validation.md), its
+[policies](https://learn.microsoft.com/windows/package-manager/package/windows-package-manager-policies)):
+
+- *Antivirus*: several engines scan the file, and a detection (`Binary-Validation-Error`) cannot be waived by anybody there. Ours is unsigned and new with each
+  release, and it holds adb and fastboot packed, which it writes out and runs: what a scanner's guesswork dislikes. Not known before it is
+  submitted: nothing was sent to a scanner. Not being signed is no ground for refusal in their documents.
+- *SmartScreen* judges the addresses in the package there (GitHub's), not the program.
+- *Administrator*: neither the installation nor the start asks for it. Meta's USB driver does, later, with Windows' own question, when the PC lacks it.
+- *A person looks at it*: names and pictures of others need a right to them (policy 2.2: "SteamOS", Meta's picture of the headset), nothing above
+  PEGI 12 or profane (2.1, 2.9: the two languages that insult the user), and a program should be testable (1.3: without a headset only the first pages are).
+
+Checked: `winget validate` (1.30) accepts the three files made from 0.1.1, schema 1.28.0, with a warning that it does not look into the runtime's package;
+the unit tests (`tests/test_winget.py`, `app/src/update.rs`, `app/src/sys.rs`); the gallery's pictures of the line and of the settings, in German at 480x600
+and 1280x800; the imports of a debug build, where Visual C++'s runtime is gone (not of a release build yet). **Not checked**: an installation, an update and a removal
+by winget. Trying one from a file needs a setting of Windows that only an administrator can change (`LocalManifestFiles`), or Windows Sandbox.
 
 ## The design (2026-12-23)
 

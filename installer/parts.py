@@ -324,7 +324,7 @@ ETC_ONCE = ("machine-id", "pacman.d/gnupg", "ssh", "NetworkManager/system-connec
 
 
 # folders in which a file that no package lists is from our install, never the user's or the system's (parts.py record)
-OURS_ALONE = ("usr/local/", "opt/monado/", "opt/hybris/", "opt/quest1-steamvr/", "etc/systemd/system/", "etc/udev/rules.d/")
+OURS_ALONE = ("usr/local/", "opt/monado/", "opt/hybris/", "opt/quest1-steamvr/", "opt/quest1-freedreno/", "etc/systemd/system/", "etc/udev/rules.d/")
 
 
 def names_back(path, node, name):

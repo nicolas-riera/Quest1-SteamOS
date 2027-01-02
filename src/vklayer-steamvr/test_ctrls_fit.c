@@ -252,6 +252,36 @@ int main(void)
 		CHECK(!q1k_beam(beam, dot, &share, at));
 	}
 
+	// a laser through the face: as SteamVR recentres its room, one frame has the laser where it was in the old room, seen from the new one (#303). The numbers are a
+	// recording's: the hand at rest, the room turned by `turn` and moved, the laser from the hand to a panel in front
+	{
+		const float eye[2][3] = {{-0.032f, 0, 0}, {0.032f, 0, 0}};
+		const float held[12] = {0.0016f, 0, 0, 0.19f, 0, 0.0016f, 0, -0.28f, 0, 0, 0.99f, -0.41f}; // (points forward)
+		CHECK(!q1k_in_face(held, eye));
+		int through = 0, kept = 0;
+		for (int turn = -180; turn < 180; turn += 5)
+			for (int k = 0; k < 200; k++) {
+				const float c = cosf((float)turn * 0.0174533f), s = sinf((float)turn * 0.0174533f);
+				const float room[12] = {c, 0, s, rnd(-1, 1), 0, 1, 0, rnd(-0.1f, 0.5f), -s, 0, c, rnd(-1, 1)};
+				float seen[12], least = INFINITY;
+				q1k_mul(room, held, seen);
+				for (int e = 0; e < 2; e++)
+					for (int i = 0; i <= 400; i++) { // (along it, by hand)
+						const float f = (float)i / 400, x = seen[3] - f * seen[2] - eye[e][0], y = seen[7] - f * seen[6] - eye[e][1], z = seen[11] - f * seen[10] - eye[e][2];
+						least = fminf(least, sqrtf(x * x + y * y + z * z));
+					}
+				const bool in = q1k_in_face(seen, eye);
+				CHECK(in == (least < Q1K_FACE_M) || fabsf(least - Q1K_FACE_M) < 1e-3f);
+				through += in, kept += !in;
+			}
+		if (!(through > 50 && kept > 10000))
+			printf("%d through, %d kept\n", through, kept), fails++;
+		// wide as a wall, without a length, not a number
+		const float wall[12] = {0.16f, 0, 0, 0.19f, 0, 0.16f, 0, -0.28f, 0, 0, 0.99f, -0.41f}, point[12] = {0.0016f, 0, 0, 0.19f, 0, 0.0016f, 0, -0.28f, 0, 0, 0, -0.41f};
+		const float none[12] = {0.0016f, 0, 0, NAN, 0, 0.0016f, 0, -0.28f, 0, 0, 0.99f, -0.41f};
+		CHECK(q1k_in_face(wall, eye) && !q1k_in_face(point, eye) && q1k_in_face(none, eye));
+	}
+
 	// which frames: a stream's once its pictures go by themselves, and those without a stream
 	CHECK(q1k_may(false, false) && q1k_may(true, true) && !q1k_may(true, false));
 	// over nothing, a stream that goes by itself, SteamVR's surroundings; not over a picture that is bound to its frame, nor when they are in the frame

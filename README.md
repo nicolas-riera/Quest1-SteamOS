@@ -26,6 +26,18 @@
 SteamVR runs on the headset itself. Head tracking, the panels, the controllers and the
 Wi-Fi are driven natively.
 
+## New in 0.2.0
+
+- **Your Quest games run faster**: Beat Saber's hardest songs have about 58 pictures a second instead of 48, and the view stays steady at 80, 90 and 104 Hz
+- **Many more Quest games run**, from the very first 32-bit ones to Pistol Whip and POKER VR, in your own language when they have it
+- **PC games on the headset itself, without a PC** (experimental): install a small Windows game from your Steam library and press Play
+- **OpenGL games on the graphics chip**: Geometry Dash went from 24 to 59 pictures a second
+- **About 400 MB more memory for your games**, out of the headset's 4 GB
+- **The Steam Frame's own performance overlay**, in VR and on flat games
+- **Scroll with your bare hands** in the menus: pinch your thumb and middle finger, then move up or down
+
+And [everything that was fixed](https://github.com/nicolas-riera/Quest1-SteamOS/releases/latest).
+
 ## What works
 
 ### Hardware
@@ -53,12 +65,14 @@ Wi-Fi are driven natively.
 | --- | --- |
 | Boot | SteamOS with systemd, no Android underneath; the Steam Frame's logo and boot animation ([frame-mode](docs/frame-mode.md)) |
 | Steam Frame mode | Steam sees the headset as a Steam Frame; its VR UI is the main panel ([frame-mode](docs/frame-mode.md)) |
-| Hand tracking | Hands, pinch to click, laser, taking over by themselves when the controllers are put down, with Meta's v72 hand tracking from the Quest 2's public update ([hand-tracking](docs/hand-tracking.md)) |
+| Hand tracking | Hands, pinch to click, thumb and middle finger to scroll, laser, taking over by themselves when the controllers are put down, with Meta's v72 hand tracking from the Quest 2's public update ([hand-tracking](docs/hand-tracking.md)) |
 | Passthrough | The Steam Frame's room view, also during a stream, and a dark view where the controllers' lights shine ([passthrough](docs/passthrough.md)) |
 | Playspace | Floor height found by itself, boundary, SteamVR's room setup ([boundary](docs/boundary.md)) |
-| Quick menu | Performance tab and an Oculus Quest tab (hands or controllers, the power LED) ([steam-quick-menu](docs/steam-quick-menu.md)) |
+| Quick menu | Performance tab, with the Steam Frame's own overlay, and an Oculus Quest tab (hands or controllers, the power LED) ([steam-quick-menu](docs/steam-quick-menu.md)) |
 | Memory | Steam, SteamVR and a stream in 4 GB, with a guard that ends the biggest app before the system freezes ([performance](docs/performance.md)) |
 | Steam Link | PC games streamed in 2D and in VR, decoded in hardware ([streaming](docs/streaming.md)) |
+| PC games on the headset itself | Experimental: small Windows games installed from Steam, few tried ([pc-games](docs/pc-games.md)) |
+| OpenGL | On the graphics chip, in Steam and in Desktop mode ([freedreno-kgsl](docs/freedreno-kgsl.md)) |
 | Web browser | Chromium with hardware H.264 (YouTube up to 1080p60) |
 | Desktop mode | KDE Plasma in VR, apps in their own windows, fastfetch in its terminal ([desktop](docs/desktop.md)) |
 | Spectator | Steam's "share your view" |
@@ -93,7 +107,7 @@ Android underneath, and each installed game gets its entry in your Steam library
 - An APK of your own (a streaming client, a port of a game made for the Quest 1...) is taken from the headset's Downloads,
   from what you copied from your PC or from a USB stick: alone, or in a ZIP or a folder with its data files. It needs no Meta
   account, unless Meta's store sells the app: then the account that owns it.
-- The library shows all the games, the installed ones or the others, and a page follows the downloads.
+- The library shows all the games, the installed ones or the others, and a page follows the downloads, several one after the other.
 - It asks once whether it may send how a game ran (frames per second, how it ended), without a name, an account or a device
   number; until you agree nothing is sent. A game's page then shows how it runs for others ([docs/game-reports.md](docs/game-reports.md)).
 - Whether the store sells an APK's app is looked up in [OculusDB](https://oculusdb.rui2015.me), a community's public database,

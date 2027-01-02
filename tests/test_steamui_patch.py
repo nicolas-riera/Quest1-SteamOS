@@ -627,9 +627,10 @@ def test_steam_without_its_page_in_vr_is_started_again_once(tmp_path, monkeypatc
     assert not after(600, desktop)  # SteamVR is not running: no page to miss
     up.add("vrdashboard")
     assert not after(5, desktop) and not after(m.NO_PAGE_S - 1, desktop)
-    up.add("encore-cli")
-    assert not after(600, desktop)  # not under a game
-    up.discard("encore-cli")
+    for played in ("encore-cli", "vrlink", "streaming_client"[:15], "wineserver"):
+        up.add(played)
+        assert not after(600, desktop)  # not under a game
+        up.discard(played)
     assert after(5, desktop) and len(said) == 1
     flag.unlink()
     assert not after(600, desktop) and len(said) == 1  # once: the restart ends this program too

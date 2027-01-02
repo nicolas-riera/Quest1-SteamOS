@@ -9,7 +9,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const PORT: u16 = 8077;
-pub const ADDRESS: &str = "192.168.77.1:8077";
 
 /// Bytes that went through the cable, counted where they pass: the headset's downloads, the images, the backup.
 #[derive(Default)]
@@ -20,12 +19,13 @@ pub struct Meter {
 
 pub static CABLE: Meter = Meter { out: AtomicU64::new(0), back: AtomicU64::new(0) };
 
+/// Asked for each connection: the way there changes with this PC's networks.
 fn address() -> SocketAddr {
     #[cfg(test)]
     if true {
         return super::fake::address();
     }
-    ADDRESS.parse().unwrap()
+    super::cable::way(PORT)
 }
 
 pub fn answers() -> bool {
@@ -38,25 +38,28 @@ pub fn answers() -> bool {
 
 #[derive(Clone)]
 pub struct Agent {
-    address: SocketAddr,
+    /// None: the headset's, on the cable.
+    address: Option<SocketAddr>,
     http: ureq::Agent,
     /// The serial number of the headset that is meant, "" for any. They all have the same address.
     who: String,
 }
 
+/// The longest that a request's body may take, 4 MB at most: a headset that hangs in the middle of a restore closes nothing.
+const SEND: Duration = Duration::from_secs(60);
+
 impl Default for Agent {
     fn default() -> Self {
-        Agent::at(address())
+        Agent::sending(None, SEND)
     }
 }
 
 impl Agent {
     pub fn at(address: SocketAddr) -> Agent {
-        Agent::sending(address, Duration::from_secs(60))
+        Agent::sending(Some(address), SEND)
     }
 
-    /// `send`: the longest that a request's body may take, 4 MB at most: a headset that hangs in the middle of a restore closes nothing.
-    fn sending(address: SocketAddr, send: Duration) -> Agent {
+    fn sending(address: Option<SocketAddr>, send: Duration) -> Agent {
         let http = ureq::Agent::config_builder()
             .timeout_connect(Some(Duration::from_secs(4)))
             .timeout_send_body(Some(send))
@@ -74,9 +77,8 @@ impl Agent {
         Agent { who: serial.into(), ..Agent::default() }
     }
 
-    #[cfg(test)]
     pub fn address(&self) -> SocketAddr {
-        self.address
+        self.address.unwrap_or_else(address)
     }
 
     pub fn who(&self) -> &str {
@@ -95,7 +97,7 @@ impl Agent {
     }
 
     fn url(&self, path: &str) -> String {
-        format!("http://{}{path}", self.address)
+        format!("http://{}{path}", self.address())
     }
 
     fn read(r: Result<ureq::http::Response<ureq::Body>, ureq::Error>, path: &str) -> Res<Vec<u8>> {
@@ -165,7 +167,7 @@ impl Lent {
 struct Kept(Arc<Lent>, u64, Arc<TcpStream>);
 
 /// Both ways, for whoever waits on it in another thread too: on Windows that one waits on until its own call is cancelled.
-fn close(s: &TcpStream) {
+pub(super) fn close(s: &TcpStream) {
     let _ = s.shutdown(Shutdown::Both);
     #[cfg(windows)]
     unsafe {
@@ -187,11 +189,11 @@ impl Tunnels {
     pub fn lend(agent: &Agent, n: usize) -> Tunnels {
         let lent = Arc::new(Lent(Mutex::new(Some(HashMap::new()))));
         for _ in 0..n {
-            let (lent, address) = (lent.clone(), agent.address);
+            let (lent, agent) = (lent.clone(), agent.clone());
             std::thread::spawn(move || {
                 let mut said = String::new();
                 while !lent.over() {
-                    match offer(address, &lent) {
+                    match offer(agent.address(), &lent) {
                         // the connection to the server is made beside: it can take long, and the headset may want the next tunnel meanwhile
                         Ok((s, target)) => {
                             let lent = lent.clone();
@@ -285,21 +287,43 @@ fn carry(s: Kept, target: &str, lent: &Arc<Lent>) {
     }
 }
 
-/// The first of the server's addresses that answers. The headset waits for 45 s (installer/agent.py).
+/// The first of the server's addresses that answers.
 fn reach(target: &str) -> io::Result<TcpStream> {
-    let end = Instant::now() + Duration::from_secs(30);
-    let mut why = io::ErrorKind::NotFound.into();
-    for a in target.to_socket_addrs()? {
-        let left = end.saturating_duration_since(Instant::now()).min(Duration::from_secs(15));
-        if left.is_zero() {
-            break;
+    first_of(target.to_socket_addrs()?.collect(), |a| TcpStream::connect_timeout(&a, ANSWERS))
+}
+
+/// The headset gives a download up after 20 s without a byte (installer/q1net.py, SILENCE): what does not answer is known before that.
+const ANSWERS: Duration = Duration::from_secs(12);
+/// How long an address has for itself before the next one is asked too.
+const NEXT: Duration = Duration::from_millis(300);
+
+/// One address after the other, IPv6 and IPv4 in turn, without waiting for the one before to give up; the first that answers is taken. They were
+/// asked one by one, 15 s each: on a network whose IPv6 leads nowhere, Valve's server (two IPv6 addresses before its IPv4 ones) was never
+/// reached before the headset gave up, and GitHub, which has none, was (issue #301, 2026-12-30).
+fn first_of<T: Send + 'static>(addresses: Vec<SocketAddr>, connect: impl Fn(SocketAddr) -> io::Result<T> + Clone + Send + 'static) -> io::Result<T> {
+    let (six, four): (Vec<_>, Vec<_>) = addresses.into_iter().partition(SocketAddr::is_ipv6);
+    let (mut six, mut four) = (six.into_iter(), four.into_iter());
+    let mut turns = std::iter::from_fn(move || Some([six.next(), four.next()])).take_while(|t| t.iter().any(Option::is_some)).flatten().flatten().peekable();
+    let (tell, told) = std::sync::mpsc::channel();
+    let end = Instant::now() + ANSWERS;
+    let (mut asked, mut why) = (0, io::Error::from(io::ErrorKind::NotFound));
+    loop {
+        if let Some(a) = turns.next() {
+            let (tell, connect) = (tell.clone(), connect.clone());
+            std::thread::Builder::new().spawn(move || tell.send(connect(a)))?;
+            asked += 1;
         }
-        match TcpStream::connect_timeout(&a, left) {
-            Ok(t) => return Ok(t),
-            Err(e) => why = e,
+        if asked == 0 {
+            return Err(why);
+        }
+        let left = end.saturating_duration_since(Instant::now());
+        match told.recv_timeout(if turns.peek().is_some() { left.min(NEXT) } else { left }) {
+            Ok(Ok(t)) => return Ok(t),
+            Ok(Err(e)) => (asked, why) = (asked - 1, e),
+            Err(_) if left.is_zero() || turns.peek().is_none() => return Err(io::ErrorKind::TimedOut.into()),
+            Err(_) => {}
         }
     }
-    Err(why)
 }
 
 fn pump(mut from: &TcpStream, mut to: &TcpStream, count: &AtomicU64) {
@@ -348,7 +372,7 @@ mod tests {
     #[test]
     fn a_headset_that_takes_nothing_any_more_ends_the_request() {
         let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let agent = Agent::sending(l.local_addr().unwrap(), Duration::from_secs(1));
+        let agent = Agent::sending(Some(l.local_addr().unwrap()), Duration::from_secs(1));
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let start = Instant::now();
@@ -419,6 +443,28 @@ mod tests {
         drop(tunnels);
         let e = c.read(&mut b);
         assert!(!matches!(&e, Ok(1..)) && !e.is_err_and(|e| matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)), "still open");
+    }
+
+    /// Issue #301: a network whose IPv6 leads nowhere, and a server with two IPv6 addresses before its IPv4 one.
+    #[test]
+    fn addresses_that_never_answer_do_not_keep_the_others_waiting() {
+        let six = |n: u16| SocketAddr::from(([0x2001, 0xdb8, 0, 0, 0, 0, 0, n], 443));
+        let four = SocketAddr::from(([192, 0, 2, 1], 443));
+        let answers = move |a: SocketAddr| {
+            if a.is_ipv6() {
+                std::thread::sleep(Duration::from_secs(5));
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            Ok(a)
+        };
+        let start = Instant::now();
+        assert_eq!(first_of(vec![six(1), six(2), four], answers).unwrap(), four);
+        assert!(start.elapsed() < Duration::from_secs(2));
+        // one that is refused at once is followed at once, and the last one's reason is said
+        assert_eq!(first_of(vec![six(1), four], |a| if a.is_ipv6() { Err(io::ErrorKind::ConnectionRefused.into()) } else { Ok(a) }).unwrap(), four);
+        let refused = first_of(vec![six(1), four], |_| Err::<(), _>(io::ErrorKind::ConnectionRefused.into()));
+        assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::ConnectionRefused);
+        assert_eq!(first_of(vec![], |_| Ok(())).unwrap_err().kind(), io::ErrorKind::NotFound);
     }
 
     #[test]

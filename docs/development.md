@@ -31,6 +31,7 @@ the headset they are used from its own partitions, mounted read-only.
 | `installer/` | Installs and updates, on the headset itself: sources, components, versions side by side; the micro Linux's agent and the PC's side |
 | `app/` | The PC app (Rust, Slint): installs SteamOS and looks after the headset, on Windows, Linux and macOS ([app/README.md](../app/README.md)) |
 | `src/monado/` | The Monado patch: the Quest 1 driver and the display controller target |
+| `src/freedreno-mesa/` | Mesa 25.2.7 patch: Freedreno Gallium (`FD540`) OpenGL/GLES over `/dev/kgsl-3d0` for the desktop and OpenGL apps ([freedreno-kgsl.md](freedreno-kgsl.md)) |
 | `src/steamvr-quest1/` | The SteamVR driver: display, lens model, IPD, controllers, camera, dashboard tool |
 | `src/q1track/` | q1trackd: Meta's head and controller tracking into shared memory for Monado |
 | `src/ovrstub/` | Stand-ins for the Android system services Meta's tracking service talks to |
@@ -76,6 +77,7 @@ Each page is a dated engineering log of its area: what was tried, what was measu
 | [Steam Frame stack](steamframe-stack.md) | How the Steam Frame's software is put together, and what the Quest needs from it |
 | [SteamVR port](steamvr-port.md) | Running Valve's arm64 SteamVR on the Quest 1 |
 | [Steam on the GPU](steam-gpu.md) | The Steam client UI on the Adreno |
+| [Freedreno on KGSL](freedreno-kgsl.md) | OpenGL / GLES on the Adreno 540 via Mesa Freedreno over `/dev/kgsl-3d0` (replacing `llvmpipe` for desktop and GL apps) |
 | [Adreno Vulkan extensions](adreno-vk-extensions.md) | The Adreno 540 driver's hidden extensions and timeline semaphores |
 | [Vulkan 1.2 and 1.3](vulkan13.md) | What this GPU can be given of them for applications, who needs it, and the layer that does it |
 | [Headset IMU](syncboss-imu.md) | Reading the IMU through SyncBoss, without Android |

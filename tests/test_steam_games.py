@@ -48,6 +48,13 @@ def test_a_game_leaves_the_disk_service_alone():
     assert kept["DBUS_SYSTEM_BUS_ADDRESS"] == env["DBUS_SYSTEM_BUS_ADDRESS"]
 
 
+def test_an_xna_game_draws_with_opengl_unless_its_launch_options_say_otherwise():
+    """FNA tries Vulkan first: Terraria never showed its window with it (2026-12-30)."""
+    assert q.command(["run", "g.exe"], {"HOME": "/h"}, 1400)[1]["FNA3D_FORCE_DRIVER"] == "OpenGL"
+    own = {"HOME": "/h", "FNA3D_FORCE_DRIVER": "D3D11"}
+    assert q.command(["run", "g.exe"], own, 1400)[1]["FNA3D_FORCE_DRIVER"] == "D3D11"
+
+
 def test_a_game_is_not_told_of_both_eyes_in_one_drawing():
     """The driver layer claims it for SteamVR and drops it: Unity drew both eyes into one picture, and the other was black."""
     layer = open(os.path.join(ROOT, "src", "vklayer-steamvr", "quest1_compat.c")).read()
@@ -96,3 +103,36 @@ def test_the_sound_simulator_helper_runs_only_when_asked_for(monkeypatch):
 def test_the_build_makes_the_sound_simulator_helper():
     build = open(os.path.join(ROOT, "tools", "build-native.sh")).read()
     assert 'q1-sndsim "$R/src/steamgames/q1_sndsim.c"' in build and q.HELPER.endswith("/games/q1-sndsim")
+
+
+def test_an_install_script_is_looked_through_twice_and_then_no_more(tmp_path, monkeypatch):
+    """Steam has it done before each start of a game: the whole of Wine for nothing, 11 s of Terraria's 31 (2026-12-30)."""
+    steam, data, tool = tmp_path / "Steam", tmp_path / "compatdata/105600", tmp_path / "tool"
+    for d in (steam / "legacycompat", data / "pfx", tool):
+        d.mkdir(parents=True)
+    script, version = steam / "legacycompat/evaluatorscript_105600.vdf", tool / "version"
+    script.write_text("one"), version.write_text("11.0-3"), (data / "pfx/system.reg").write_text("")
+    monkeypatch.setattr(q, "HERE", str(tool))
+    argv = ["run", str(steam / "legacycompat/iscriptevaluator.exe"), "legacycompat\\evaluatorscript_105600.vdf"]
+    env = {"STEAM_COMPAT_DATA_PATH": str(data)}
+
+    def start(status=0):
+        done, ended = q.script_done(argv, env)
+        if not done:
+            ended(status)
+        return done
+
+    assert [start() for _ in range(4)] == [False, False, True, True]
+    script.write_text("two")  # the game was updated
+    assert [start(), start(1), start(), start(), start()] == [False, False, False, False, True]  # (one that failed does not count)
+    version.write_text("11.0-4")
+    assert [start(), start(), start()] == [False, False, True]
+    (data / "pfx/system.reg").unlink()  # the prefix is gone
+    assert not start()
+    (data / "quest1-install-script").write_text("[")
+    (data / "pfx/system.reg").write_text("")
+    assert [start(), start(), start()] == [False, False, True]
+    # a game's own start, and a script that is not there: as always
+    assert q.script_done(["waitforexitandrun", "/g/Terraria.exe"], env) is None
+    script.unlink()
+    assert q.script_done(argv, env) is None and q.script_done(argv, {}) is None

@@ -334,7 +334,7 @@ static bool qpg_hud_over(int eye, const float rect[4])
 	return over;
 }
 
-//! The page's part that is not drawn, in pixels: two inside of its rectangle, for the taps at its edge
+//! The page's part that is not drawn, in pixels: two inside of its rectangle, for the taps at its edge (Monado counts on it: Q1_PAGE_JOIN)
 static struct qhr qpg_hole(const struct q1d_page_half *p)
 {
 	const float w = (float)qs_scene_w, h = (float)qs_scene_h;

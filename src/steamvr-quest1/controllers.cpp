@@ -29,9 +29,11 @@
 #include "battery.h"
 #include "chaperone_frame.h"
 #include "controller_kind.h"
+#include "hand_device.h"
 #include "hand_draw.h"
 #include "hand_hold.h"
 #include "hand_pace.h"
+#include "hand_scroll.h"
 #include "hands.h"
 #include "quest_game.h"
 #include "handviz_shm.h"
@@ -376,13 +378,16 @@ const q1vthal_shm *HalSaid(double now)
 
 static bool MetaTracking(); // controllers_xr.cpp
 
+static_assert((int)SKELETON_PARTIAL == VRSkeletalTracking_Partial && (int)SKELETON_FULL == VRSkeletalTracking_Full, "hand_device.h");
+
 class TouchController : public ITrackedDeviceServerDriver
 {
 public:
-	explicit TouchController(bool left) : left(left) {}
+	//! `freeHand`: the device of the tracked hand, a Touch controller to every game but with no model, battery or press of its own
+	TouchController(bool left, bool freeHand) : left(left), freeHand(freeHand) {}
 	virtual ~TouchController() = default;
 
-	const char *Serial() const { return left ? "QUEST1-Touch-Left" : "QUEST1-Touch-Right"; }
+	const char *Serial() const { return SerialOf(freeHand, left); }
 
 	EVRInitError Activate(uint32_t objectId) override
 	{
@@ -392,10 +397,9 @@ public:
 		p->SetStringProperty(container, Prop_SerialNumber_String, Serial());
 		p->SetStringProperty(container, Prop_ManufacturerName_String, "Oculus");
 		p->SetStringProperty(container, Prop_TrackingSystemName_String, "quest1");
-		handModel = false;
 		ModelProperties();
 		p->SetStringProperty(container, Prop_RegisteredDeviceType_String,
-		                     left ? "quest1/QUEST1-Touch-Left" : "quest1/QUEST1-Touch-Right");
+		                     (std::string("quest1/") + Serial()).c_str());
 		p->SetStringProperty(container, Prop_InputProfilePath_String, "{quest1}/input/quest1_touch_profile.json");
 		p->SetStringProperty(container, Prop_ControllerType_String, "oculus_touch");
 		p->SetInt32Property(container, Prop_ControllerRoleHint_Int32,
@@ -440,8 +444,15 @@ public:
 		in->CreateBooleanComponent(container, "/input/grip/touch", &comp[C_GRIP_TOUCH]);
 		in->CreateScalarComponent(container, "/input/joystick/x", &comp[C_STICK_X], VRScalarType_Absolute,
 		                          VRScalarUnits_NormalizedTwoSided);
+		// The free hand's stick only scrolls (hand_scroll.h), and a fast hand needs more than a stick's full deflection. vrserver cuts the values of
+		// the two units there are to 0..1 and -1..1, and takes those of any other as they come (read in the PC's, 1796954977): where the headset's
+		// cuts them all the same, a fast drag goes less far.
+		EVRScalarUnits asItComes = VRScalarUnits_NormalizedTwoSided;
+		const int noneOfThem = 2;
+		static_assert(sizeof(asItComes) == sizeof(noneOfThem), "EVRScalarUnits");
+		memcpy(&asItComes, &noneOfThem, sizeof(asItComes));
 		in->CreateScalarComponent(container, "/input/joystick/y", &comp[C_STICK_Y], VRScalarType_Absolute,
-		                          VRScalarUnits_NormalizedTwoSided);
+		                          freeHand ? asItComes : VRScalarUnits_NormalizedTwoSided);
 		in->CreateBooleanComponent(container, "/input/joystick/click", &comp[C_STICK_CLICK]);
 		in->CreateBooleanComponent(container, "/input/joystick/touch", &comp[C_STICK_TOUCH]);
 		in->CreateBooleanComponent(container, "/input/thumbrest/touch", &comp[C_THUMBREST_TOUCH]);
@@ -452,7 +463,8 @@ public:
 			if (q1hands::CurledBones(left ? 0 : 1, gripCurl, grip)) {
 				EVRInputError e = in->CreateSkeletonComponent(
 				    container, left ? "/input/skeleton/left" : "/input/skeleton/right",
-				    left ? "/skeleton/hand/left" : "/skeleton/hand/right", "/pose/raw", VRSkeletalTracking_Full, grip,
+				    left ? "/skeleton/hand/left" : "/skeleton/hand/right", "/pose/raw",
+				    (EVRSkeletalTrackingLevel)LevelOf(freeHand), grip,
 				    q1hands::kBones, &skel);
 				if (e != VRInputError_None) {
 					CLog("quest1: %s skeleton component failed (%d)\n", left ? "left" : "right", (int)e);
@@ -473,14 +485,16 @@ public:
 			v = NAN; // send everything once
 		activated = true;
 		ControllerPointer();
-		Quest1BatteryAttach(left ? Quest1Battery_Left : Quest1Battery_Right, container); // battery.cpp, via Monado
-		CLog("quest1: %s Touch controller activated (device %u)\n", left ? "left" : "right", id.load());
+		if (!freeHand)
+			Quest1BatteryAttach(left ? Quest1Battery_Left : Quest1Battery_Right, container); // battery.cpp, via Monado
+		CLog("quest1: %s %s activated (device %u)\n", left ? "left" : "right", freeHand ? "free hand" : "Touch controller", id.load());
 		return VRInitError_None;
 	}
 
 	void Deactivate() override
 	{
-		Quest1BatteryAttach(left ? Quest1Battery_Left : Quest1Battery_Right, k_ulInvalidPropertyContainer);
+		if (!freeHand)
+			Quest1BatteryAttach(left ? Quest1Battery_Left : Quest1Battery_Right, k_ulInvalidPropertyContainer);
 		activated = false;
 		id = k_unTrackedDeviceIndexInvalid;
 	}
@@ -504,6 +518,10 @@ public:
 			v = forcedValue[c];
 		if (muted)
 			v = 0;
+		Send(c, v);
+	}
+	void Send(Comp c, float v)
+	{
 		if (!activated || last[c] == v)
 			return;
 		last[c] = v;
@@ -561,8 +579,8 @@ public:
 		const std::string own = q1kind::OwnRenderModel(quest2, left);
 		const bool ours = access(("/opt/quest1-steamvr/quest1/resources/rendermodels/" + own + "/" + own + ".json").c_str(), R_OK) == 0;
 		modelName = noModel ? "" : ours ? "{quest1}" + own : q1kind::RenderModel(quest2, left);
-		if (!handModel)
-			p->SetStringProperty(container, Prop_RenderModelName_String, modelName.c_str());
+		// (the free hand's goes a moment later, Publish)
+		p->SetStringProperty(container, Prop_RenderModelName_String, modelName.c_str());
 	}
 	//! Update thread: the hand now holds a Quest 2 controller, or a Quest 1 one (the device and its serial stay)
 	void SetQuest2(bool q2)
@@ -577,13 +595,18 @@ public:
 		if (!pointerOnHand)
 			ControllerPointer();
 	}
-	//! The render model: the controller's, or none while the tracked hand is the device (the hand has none)
-	void SetHandModel(bool handOnly)
+	//! Update thread: the hand's other device takes over: nothing pressed, not connected
+	void Park()
 	{
-		if (!activated || handOnly == handModel)
+		if (!added || parked)
 			return;
-		handModel = handOnly;
-		VRProperties()->SetStringProperty(container, Prop_RenderModelName_String, handOnly ? "" : modelName.c_str());
+		parked = activated; // (SteamVR may still be adding it: again at the next update)
+		for (int c = 0; c < C_COUNT; c++)
+			Send((Comp)c, 0);
+		DriverPose_t p{};
+		p.qWorldFromDriverRotation.w = p.qDriverFromHeadRotation.w = p.qRotation.w = 1;
+		p.result = TrackingResult_Running_OutOfRange;
+		Give(p);
 	}
 
 	//! The device is given to SteamVR once it has been connected for a second (at once for a simulated press), not at
@@ -597,24 +620,41 @@ public:
 				connectedAt = 0;
 			else if (connectedAt == 0)
 				connectedAt = now;
-			if (!p.deviceIsConnected || (!addNow && now - connectedAt < 1.0))
+			if (!p.deviceIsConnected || (!addNow && !freeHand && now - connectedAt < 1.0))
 				return;
 			added = true;
 			if (!VRServerDriverHost()->TrackedDeviceAdded(Serial(), TrackedDeviceClass_Controller, this))
 				CLog("quest1: TrackedDeviceAdded refused the %s controller\n", left ? "left" : "right");
 		}
+		parked = false;
+		if (freeHand) { // no model: q1handviz draws it, and Encore knows it by that (encore/free_hands.h)
+			const double now = MonoSeconds();
+			if (model.Step(now, activated))
+				VRProperties()->SetStringProperty(container, Prop_RenderModelName_String, "");
+			if (!model.Seen(now)) {
+				DriverPose_t unseen = p;
+				unseen.poseIsValid = false;
+				unseen.result = TrackingResult_Running_OutOfRange;
+				Give(unseen);
+				return;
+			}
+		}
+		Quest1SharePose(left ? 0 : 1, false, p, !pointerOnHand); // (the connected device's alone: the page has one place a hand)
+		Give(p);
+	}
+	void Give(const DriverPose_t &p)
+	{
 		{
 			std::lock_guard<std::mutex> lock(poseMutex);
 			lastPose = p;
 		}
-		Quest1SharePose(left ? 0 : 1, false, p, !pointerOnHand);
 		// id read once: Deactivate (another thread) sets it invalid after clearing `activated` (2026-12-12 review)
 		const uint32_t dev = id.load();
 		if (activated && dev != k_unTrackedDeviceIndexInvalid)
 			VRServerDriverHost()->TrackedDevicePoseUpdated(dev, p, sizeof(p));
 	}
 
-	const bool left;
+	const bool left, freeHand;
 	std::atomic<bool> activated{false};
 	bool muted = false; //!< a WMR controller has its place: nothing pressed, update thread only
 	bool forced[C_COUNT] = {}; //!< debug: Comps held at forcedValue (simulated presses), update thread only
@@ -627,14 +667,15 @@ public:
 	                                               k_ulInvalidInputComponentHandle, k_ulInvalidInputComponentHandle};
 	bool pointerOnHand = false; //!< update thread: tip and aim follow the tracked hand's pointer
 	std::string modelName;
-	bool handModel = false;
 	std::atomic<bool> quest2{false}; //!< SetQuest2
 
 private:
 	VRInputComponentHandle_t comp[C_COUNT] = {};
 	float last[C_COUNT];
 	bool added = false; //!< update thread: SteamVR has it
+	bool parked = false; //!< update thread: Park done
 	double connectedAt = 0;
+	ModelTakenAway model; //!< update thread, the free hand's
 	std::mutex poseMutex;
 	DriverPose_t lastPose{};
 };
@@ -830,7 +871,7 @@ bool Quest1Controllers::Init(const ControllerXr &xr)
 	s->LoadCalibration();
 
 	for (int h = 0; h < 2; h++)
-		s->dev[h] = new TouchController(h == 0); // given to SteamVR once it connects (Publish)
+		s->dev[h] = new TouchController(h == 0, false), s->freeHand[h] = new TouchController(h == 0, true); // given to SteamVR once connected (Publish)
 	s->running = true;
 	s->thread = std::thread(&State::Loop, s);
 	g_state = s;
@@ -854,8 +895,8 @@ void Quest1Controllers::Shutdown()
 	if (s->set)
 		cxrDestroyActionSet(s->set);
 	// the devices belong to vrserver until the driver is unloaded
-	for (TouchController *d : s->dev)
-		delete d;
+	for (int h = 0; h < 2; h++)
+		delete s->dev[h], delete s->freeHand[h];
 	g_state = nullptr;
 	delete s;
 }
@@ -873,7 +914,7 @@ void Quest1Controllers::OnEvent(const VREvent_t &e)
 	for (int h = 0; h < 2; h++) {
 		if (!s->dev[h] || hv.containerHandle != s->dev[h]->container)
 			continue;
-		// In hands mode the device is the hand (or the controller lying put down): SteamVR's haptic pulses (the
+		// In hands mode this device is the controller lying put down (the free hand's pulses are for nobody): SteamVR's haptic pulses (the
 		// dashboard's laser on hover) went to the controllers on the table (user, 2026-12-01)
 		if (s->wantHands || s->hands[h].handActive)
 			return;
