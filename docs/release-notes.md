@@ -39,6 +39,8 @@ and small things that belong together in one line. A release's text shows the li
 
 ## Fixes
 
+- PC games waste less of the processor: idle threads stay asleep, a VR game's window that nobody sees is not drawn, and the disks are no longer asked about four times a second
+- A Unity VR game that stays black and paused after the SteamVR menu closed can be woken, with `QUEST1_VR_FOCUS=1` in its launch options
 - Encore: older games made with Unity, such as POKER VR, no longer stay black as they start
 - Encore: games that open many files load faster: Pistol Whip is at its menu after 80 seconds instead of 110
 - Encore: a game no longer stands still for half a second or more right after its first picture (found by kd00r)

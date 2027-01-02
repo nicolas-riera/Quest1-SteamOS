@@ -99,7 +99,7 @@ flowchart LR
 A game's launch options go before the tool's values: `QUEST1_VR_SIZE=900x1000 %command%` for smaller pictures, `QUEST1_VR_RATE=off`,
 `QUEST1_VKSHIM_BC_MAX=1024` for larger textures, `PROTON_NO_FSYNC=1`, `FEX_DISKCACHE=0` for no kept translations.
 
-## The tree of fixes
+## The tree of fixes (2026-12-30)
 
 **Work in progress (2026-12-30): the list, the detection and the pacing are there, and nothing is switched on yet.** Making Budget Cuts run found many fixes. Some help
 any game, some only games of one engine, some only that one game. `src/steamgames/fixes/fixes.tree` lists them by what they are for, and `q1-proton` gives a game
@@ -417,7 +417,7 @@ timed, and nothing there looks worth a change.
 - **Geometry shaders and stream output:** the driver has none.
 - **Large games:** memory. Hand Lab leaves about 200 MB available while it loads its first level, and stands still.
 
-## Mods and anti-cheat
+## Mods and anti-cheat (2027-01-01)
 
 Steam's compatibility list has two entries that are the same but for one thing:
 
@@ -428,7 +428,7 @@ Steam's compatibility list has two entries that are the same but for one thing:
 game with an anti-cheat has been tried. In the image nothing loads the mod yet. What does later must load it only when `QUEST1_MOD_ON`
 is set.
 
-## A game that stays paused
+## A game that stays paused (2027-01-01)
 
 A Unity game with Valve's plugin stops its clock when SteamVR's dashboard opens. One that misses the dashboard closing stays black and
 paused. `QUEST1_VR_FOCUS=1` in the game's launch options has `libquest1_games` tell it (`quest1_games_focus.h`). Off unless asked for.
