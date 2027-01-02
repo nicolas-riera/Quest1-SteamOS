@@ -4,7 +4,7 @@ Many games bought for the Quest also come as a PC (Rift) version for the same ac
 entry in Steam's library with Meta's own pictures, and lets it run as Steam's PC games do ([pc-games.md](pc-games.md)), without a PC and without Meta's PC
 software. Marks: **[M]** measured on the headset, **[T]** tested on the PC, **[R]** read in the binaries, **[G]** guessed.
 
-**Experimental.** Three games were tried, one of them does not get past its loading. What each does is in the table below; none has been played worn with what is described here.
+**Experimental.** Three games were tried, one of them does not get past its loading. What each does is in the table below; one, I Expect You To Die, had its first level played through worn.
 
 **The rule** is Encore's: no copy, no way around a check. Meta is asked at each start whether the account owns the game, and without its yes nothing starts.
 
@@ -57,7 +57,7 @@ All three are Meta's PC builds, fetched with the account that owns them.
 | Game | Size | What it did |
 | --- | --- | --- |
 | Epic Fun 1.11 (64-bit, Unity) | 530 MB | Installed from the window in 13 s, its entry and pictures in Steam's library, started from the window; Meta's yes, its first 3D scene, about 6 pictures a second with 264 MB of memory available [M]. Not worn |
-| I Expect You To Die 1.2 (32-bit, Unity) | 2.3 GB | Starts through the service and loads [M], with a layer that has the fix of 2026-12-30 for 32-bit programs (`MapMemory`, `quest1_compat_cmdbuf.c`). With the older layer of the installed release it waited for ever, at no load [M] |
+| I Expect You To Die 1.2 (32-bit, Unity) | 2.3 GB | Starts through the service and loads [M], with a layer that has the fix of 2026-12-30 for 32-bit programs (`MapMemory`, `quest1_compat_cmdbuf.c`). With the older layer of the installed release it waited for ever, at no load [M]. **Level 1 played through, worn: playable** (reported by the player) |
 | The Climb 1.5 (64-bit, CryEngine) | 11.6 GB | Meta's yes, then a black picture: after 8 minutes it was still loading its first level, 2.1 GB of which 0.25 GB were in memory, 27,604 page faults from the swap in 8 s on its main thread [M]. **Not playable** |
 
 The Climb's run had a changed DXVK that is not part of this: the Adreno 540 cannot draw into R11G11B10 textures, which Direct3D 11 promises, and without the change the game's
