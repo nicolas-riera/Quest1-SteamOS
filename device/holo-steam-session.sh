@@ -363,7 +363,7 @@ rm -rf "$TOOL.old"
 # chooses another, leaves it out, and this one asks for it (QUEST1_MODS=1). It is only that: q1-proton and Proton are the other folder's.
 if [ -f "$LISTED/q1-proton" ]; then
 	mkdir -p "$MODS"
-	printf '#!/bin/sh\nQUEST1_MODS=1 exec "$(dirname "$0")/../quest1-sarek/q1-proton" "$@"\n' > "$MODS/q1-proton-mods"
+	printf '#!/bin/sh\nQUEST1_MODS=1 exec "${0%%/*}/../quest1-sarek/q1-proton" "$@"\n' > "$MODS/q1-proton-mods"
 	chmod 755 "$MODS/q1-proton-mods"
 	sed 's|"/q1-proton |"/q1-proton-mods |' "$LISTED/toolmanifest.vdf" > "$MODS/toolmanifest.vdf"
 	sed -e 's|"quest1-sarek"|"quest1-sarek-mods"|' -e 's|(anti-cheat friendly)|(with mods)|' "$LISTED/compatibilitytool.vdf" > "$MODS/compatibilitytool.vdf"
