@@ -23,7 +23,8 @@ int main(void)
 	CHECK(sndsim_is_phonon_dll("phonon.dll") && sndsim_is_phonon_dll("/x/y/Plugins/PHONON_x64.DLL"));
 	CHECK(!sndsim_is_phonon_dll("/x/y/phonon.dll.bak") && !sndsim_is_phonon_dll("/x/y/other.dll") && !sndsim_is_phonon_dll("phonon"));
 
-	// FEX's cached copy of a module: 80a-<inode in hex>-<base>-... (Budget Cuts' phonon.dll was 1e00cf)
+	// our aligned copy of a module's piece: <device>-<inode>-<offset>-... in hex (Budget Cuts' phonon.dll was 1e00cf). test_games_pe.c checks that
+	// quest1_games_pe.h really makes such names
 	const unsigned long inos[] = {0x1e00cf, 0x2a};
 	const char *cache = "/home/steamos/.cache/quest1/pe/80a-1e00cf-400-313000-a32e00-6b319cb2.1c49197b-6b319d3a.33e185f6";
 	CHECK(sndsim_is_cached(cache, inos, 2));

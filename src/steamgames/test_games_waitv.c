@@ -68,6 +68,48 @@ static void *taker(void *arg)
 	}
 }
 
+static void *giver(void *arg)
+{
+	for (unsigned i = 0; i < GIVES / 2; i++)
+		give(&page->s[(i * 7 + (unsigned)(uintptr_t)arg) % SEMAPHORES].count);
+	return NULL;
+}
+
+static void *sleeper(void *arg)
+{
+	_Atomic int **of = arg;
+	return take(of, 2, 5000) ? arg : NULL;
+}
+
+//! Two pages with their futexes at the same places: who waits for one page's is woken for those alone, and once.
+static const char *needless(void)
+{
+	struct page *other = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	_Atomic int *of[2] = {&page->ping[0].count, &page->ping[1].count};
+	struct waitv_shared *s = waitv_file();
+	pthread_t t;
+	void *got;
+	if (other == MAP_FAILED || pthread_create(&t, NULL, sleeper, of))
+		return "no thread";
+	unsigned k = WAITV_SLOTS;
+	for (int ms = 0; ms < 2000 && k == WAITV_SLOTS; ms++) {
+		waitv_raw(SYS_nanosleep, (long)&(struct timespec){0, 1000000}, 0, 0, 0, 0, 0);
+		for (unsigned i = 0; i < WAITV_SLOTS; i++)
+			if (atomic_load(&s->waiting[waitv_place((uintptr_t)of[1])][i / 64]) >> (i & 63) & 1 && atomic_load(&s->slot[i].process) == waitv_me())
+				k = i;
+	}
+	if (k == WAITV_SLOTS)
+		return "nobody waits";
+	give(&other->ping[0].count);
+	if (atomic_load(&s->slot[k].woken))
+		return "woken for another page's";
+	give(&page->ping[1].count);
+	if (pthread_join(t, &got) || !got)
+		return "not woken for its own";
+	munmap(other, 4096);
+	return NULL;
+}
+
 static int wait_for(pid_t *p, int n)
 {
 	int bad = 0;
@@ -86,23 +128,31 @@ int main(void)
 	if (waitv_syscall(WAITV_CALL, 0, 0, 0, 0, 0, 0) != -1 || errno != EINVAL) // Wine's question
 		return printf("FAIL: the call is not there\n"), 1;
 
-	pid_t takers[3], givers[2];
+	const char *wrong = needless();
+	if (wrong)
+		return printf("FAIL: %s\n", wrong), 1;
+
+	pid_t takers[3], other_giver; // one gives from outside, one beside those that take
 	for (unsigned p = 0; p < 3; p++)
 		if (!(takers[p] = fork())) {
-			pthread_t t[4];
+			pthread_t t[4], g;
+			if (!p)
+				pthread_create(&g, NULL, giver, (void *)1);
 			for (unsigned i = 0; i < 4; i++)
 				pthread_create(&t[i], NULL, taker, (void *)(uintptr_t)(p * 4 + i));
 			for (unsigned i = 0; i < 4; i++)
 				pthread_join(t[i], NULL);
+			if (!p)
+				pthread_join(g, NULL);
 			_exit(0);
 		}
-	for (unsigned g = 0; g < 2; g++)
-		if (!(givers[g] = fork())) {
-			for (unsigned i = 0; i < GIVES / 2; i++)
-				give(&page->s[(i * 7 + g) % SEMAPHORES].count);
-			_exit(0);
-		}
-	int bad = wait_for(givers, 2);
+	if (!(other_giver = fork())) {
+		giver(NULL);
+		_exit(0);
+	}
+	int bad = wait_for(&other_giver, 1);
+	for (int ms = 0; ms < 60000 && atomic_load(&page->taken) < GIVES; ms++)
+		waitv_raw(SYS_nanosleep, (long)&(struct timespec){0, 1000000}, 0, 0, 0, 0, 0);
 	atomic_store(&page->done, 1);
 	bad |= wait_for(takers, 3);
 	int left = 0;

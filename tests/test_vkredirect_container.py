@@ -261,3 +261,20 @@ def test_steam_starts_whatever_the_sarek_tool_does():
     m = re.fullmatch(r"ExecStartPre=-\+/usr/bin/timeout -k (\d+) (\d+) /usr/local/bin/quest1-sarek-tool", lines[0])
     assert m, lines[0]
     assert int(m[1]) + int(m[2]) < 90
+
+
+def test_proton_gets_steamvr_as_the_openxr_runtime():
+    """Beat Saber (Windows OpenXR under Proton) failed with XR_ERROR_RUNTIME_UNAVAILABLE: the native Khronos loader in
+    Steam's pressure-vessel container has no active runtime manifest unless XR_RUNTIME_JSON is set."""
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader("q1_proton", str(ROOT / "src/steamgames/q1-proton"))
+    spec = importlib.util.spec_from_loader("q1_proton", loader)
+    q1_proton = importlib.util.module_from_spec(spec)
+    loader.exec_module(q1_proton)
+    runtime = "/opt/steamvr/steamxr_linuxarm64.json"
+    import os
+    want = runtime if os.path.exists(runtime) else "/run/host" + runtime
+    assert q1_proton.settings(1200)["XR_RUNTIME_JSON"] == want
+    assert q1_proton.command([], {}, 1200)[1]["XR_RUNTIME_JSON"] == want
+    assert q1_proton.command([], {"XR_RUNTIME_JSON": "custom"}, 1200)[1]["XR_RUNTIME_JSON"] == "custom"

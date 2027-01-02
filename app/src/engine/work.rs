@@ -380,6 +380,11 @@ impl Work {
                 unseen.back();
                 return Ok(ours.then_some(agent));
             }
+            // it is there, and not unplugged: what is missing is its network on this PC, which the message names (issue #313)
+            if unseen.start.elapsed() >= unseen.after && super::cable::stranded() {
+                crate::logs::line("the headset is on USB, and this PC took no address on its network");
+                return Err(Fault::Told("err-installer", Vec::new()));
+            }
             if unseen.over() {
                 return Err(Fault::Told("err-installer", Vec::new()));
             }

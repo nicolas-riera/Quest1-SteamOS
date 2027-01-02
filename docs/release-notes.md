@@ -145,3 +145,5 @@ and small things that belong together in one line. A release's text shows the li
 - Encore: games built with older tools, ports of old PC games and some games played with others no longer end at a call of Android that was missing
 - A PC game that tracks hands no longer takes a hand that holds a controller for a free one each time a finger moves
 - With the hands, menus and windows scroll: pinch the thumb and the middle finger, then move up or down; let go while moving and the page goes on, any pinch stops it
+- PC app on Linux: an installation no longer stops at 8% with "The headset was unplugged" on a PC that leaves the headset's network without an address (reported by mrsheepsheep)
+- Windows VR games that use OpenXR, such as Beat Saber, find SteamVR on the headset itself, where they ran without VR (by wolfwolfnuke)

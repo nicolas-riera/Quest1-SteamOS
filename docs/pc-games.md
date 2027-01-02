@@ -31,7 +31,7 @@ in `test_the_tool_is_listed_before_steam_has_proton_and_filled_once_it_does` onl
 
 ```mermaid
 flowchart TB
-  game["Windows game, x86-64<br/>Direct3D 8 to 11, OpenVR"]
+  game["Windows game, x86-64<br/>Direct3D 8 to 11, OpenVR and OpenXR"]
   subgraph container["Steam's container"]
     tool["<b>q1-proton</b><br/>starts Proton with the parts below"]
     game
@@ -39,6 +39,7 @@ flowchart TB
       fex["FEX<br/>x86 code to arm64"]
       wine["Wine<br/>Windows' own functions, arm64"]
       vrc["vrclient<br/>OpenVR to SteamVR"]
+      oxr["wineopenxr<br/>Windows OpenXR to the Linux loader"]
     end
     dxvk["<b>DXVK-Sarek + quest1.patch</b><br/>Direct3D to Vulkan 1.1"]
     games["<b>libquest1_games.so</b><br/>fsync's futex_waitv; the size and rate a VR game is told"]
@@ -47,7 +48,7 @@ flowchart TB
   end
   layer["quest1_compat layer<br/>SteamVR's Vulkan on this driver"]
   blob["Qualcomm's driver, through libhybris<br/>Vulkan 1.1, Adreno 540"]
-  steamvr["SteamVR, then Monado on the panels"]
+  steamvr["SteamVR (OpenXR and OpenVR), then Monado on the panels"]
   kernel["Linux 4.4"]
 
   tool --> game
@@ -55,6 +56,7 @@ flowchart TB
   game -- "windows, files, threads" --> wine
   game -- "pictures" --> dxvk
   game -- "head, hands, eyes" --> vrc
+  game -- "OpenXR" --> oxr -- "XR_RUNTIME_JSON" --> steamvr
   wine -- "waits and wake-ups" --> games --> kernel
   vrc --> games -- "size, rate" --> steamvr
   dxvk --> redirect --> shim --> layer --> blob --> kernel
@@ -90,7 +92,7 @@ flowchart LR
 | --- | --- | --- |
 | The compatibility tool | `quest1-sarek-tool` in `device/holo-steam-session.sh`, `src/steamgames/q1-proton` | A folder of links stands for Proton, with our Direct3D in the place of Valve's, which wants Vulkan 1.3. `q1-proton` starts it with the values a game needs, limits by the memory that is free |
 | Direct3D | `src/steamgames/dxvk` | DXVK-Sarek 1.15.0 (zlib licence), built from its source with `quest1.patch` |
-| Waiting, and what a VR game is told | `src/steamgames/quest1_games*` | Preloaded into the game |
+| Waiting, the game's code, and what a VR game is told | `src/steamgames/quest1_games*` | Preloaded into the game |
 | Textures | `src/vklayer-steamvr/quest1_vkshim_bc.c` | On with `QUEST1_VKSHIM_BC=1`, which only the tool sets |
 | The container | `src/vklayer-steamvr/quest1_steamrt.h`, `device/holo-steam-session.sh` | It has a `/usr` of its own, ours at `/run/host` |
 
@@ -209,15 +211,17 @@ an eye at 800x890 took 11 MB and 15 ms for each picture, and Budget Cuts' lobby 
 (`quest1_games_rate.h`), a third of the panels' at least.
 
 **Waiting.** Proton 11 has "fsync", but it needs `futex_waitv` (Linux 5.16), so each wait went through wineserver: 12.6 % of the main thread's time, 0.8 %
-with `quest1_games_waitv.h`. Wine makes the call through libc's `syscall()`, so nothing of Wine is changed.
+with `quest1_games_waitv.h`. Wine makes the call through libc's `syscall()`, so nothing of Wine is changed. Until 2026-12-30 it
+woke threads that waited for something else: 79,000 wake-ups a second in Budget Cuts' first level, 17 % of its main thread's time. They are now told apart by
+address, and idle threads stay asleep (20.9 to 23.5 pictures a second there, with other changes for the test the same).
 
 **Steam Audio's simulation.** Unity games with Steam Audio run the sound simulation (phonon.dll) on one of Wine's thread-pool threads, named
 `wine_threadpool`: in Budget Cuts' lobby it took 81 to 85 % of a core. With `QUEST1_SNDSIM=1` in a game's launch options, `q1-proton` starts
 `q1-sndsim` (`src/steamgames/q1_sndsim.c`) beside it and gives it `QUEST1_SNDSIM_PID`, its own pid, in the game's environment (Steam's
 container reparents the game under `steam`, so the game is not a child of Proton's process). Without it the game is left alone: the helper
 stops a thread with ptrace, and an online game with an anti-cheat is no place to find out what that does. The helper waits for a
-`wine_threadpool` thread over 45 % of a core for 2 s, samples it 8 times 60 ms apart, and when 4 or more samples are inside FEX's cached copy
-of `phonon.dll` (the inode in the cache file's name: `80a-1e00cf-...`), it pauses that thread with ptrace for 380 ms of every 400. Before it
+`wine_threadpool` thread over 45 % of a core for 2 s, samples it 8 times 60 ms apart, and when 4 or more samples are inside our aligned copy
+of `phonon.dll` ("The game's code" below; the inode is in the copy's name: `80a-1e00cf-...`), it pauses that thread with ptrace for 380 ms of every 400. Before it
 holds the thread, it looks at where the thread itself is (its own pc): only inside FEX's translated code, a cached copy or its JIT area
 (`[anon:FEXMemJIT]`). Elsewhere - in Wine's heap, FEX's runtime or a library's mutex - it could hold a lock that the thread drawing, and the
 one mixing the sound, wait for. There it is let go for 1 ms and looked at again, up to 20 times, then runs on to the next turn. Budget Cuts'
@@ -225,6 +229,26 @@ lobby: 22.1-23.1 to 25.9-26.5 pictures a second with the same pacing done by han
 the tool (2026-12-28, the second after a restart with memory tight); the thread from 80 % of a core to 3-4 %. The longest time between two
 pictures with and without the helper has not been measured yet (the owner asked for it before it is on by default). `QUEST1_SNDSIM_ON` and
 `QUEST1_SNDSIM_OFF` (ms) change how long it runs and rests. It writes what it found to `~/.cache/quest1/q1-sndsim.log` and ends with the game.
+
+**The game's code.** Wine maps a piece of a .dll from its file only if the piece starts at a multiple of 4 KB there. Microsoft's linker uses 512
+bytes, so Wine reads the code into the process's own memory, which can only be compressed or swapped. `quest1_games_pe.h` answers such a
+read (256 KB or more) with a mapping of an aligned copy, made once in `~/.cache/quest1/pe`: the kernel can drop those pages and read them again. At most
+1 GB of copies, none with less than 1 GB free on the disk, and the plain read if anything fails. `QUEST1_PE_MAP=0` switches it off. `q1-sndsim` needs it:
+it knows the module by the copy's name.
+
+**The wait for controllers.** Wine's controller driver waits in SDL, which without a window looks for events and sleeps 1 ms, over and over: 1117
+wake-ups a second, 5.6 % of a core beside Sopwith VR (2026-12-27). `quest1_games_sdl.h` makes such a sleep of SDL's own 4 ms. A VR game's
+controllers come through SteamVR, not this way.
+
+**The flat window.** A VR game also draws its window on the desktop, a copy and a swap chain (28 MB) for each picture, and here nobody sees it.
+`quest1.patch` leaves that out from 120 frames after the game's first picture to SteamVR, and draws it again when those stop
+(`d3d11.hideWindowInVr = False` in `DXVK_CONFIG` for as before). It also gives back what loading left: empty memory chunks, command and
+descriptor pools, once no memory was asked for in 240 frames. Both together, Budget Cuts' lobby at 800x890, nobody wearing the headset: 25.4 to 27.7-28.4
+pictures a second, each in a start of its own (2026-12-29); how much each of the two gives was not measured.
+
+**The disk service.** Wine asks udisks2 for its whole list about four times a second for as long as a game runs, 13 to 35 % of a core of ours
+(Budget Cuts, 2026-12-29). `q1-proton` gives the game no system bus, so it does not ask; it is not told of drives that are plugged in either.
+`QUEST1_SYSTEM_BUS=1` in the launch options gives it back.
 
 **Two more things a game does not need.** `q1-proton` tells Wine not to load Unity's crash reporter and the screen keyboard
 (`WINEDLLOVERRIDES=unitycrashhandler64.exe,unitycrashhandler32.exe,tabtip.exe=d`), and keeps glibc from holding up to 64 MB free in each
@@ -274,6 +298,14 @@ part had never seen mapped. Wine maps with `vkMapMemory2KHR`, which the shim ans
 The BC part now sees that mapping too (`test_bc_map.c`, against a made-up driver: it fails without this). On the headset, on a build of this with
 `main` merged: 841 copies, none left as it was, and the textures look right. Loading is a little slower, as they are now rewritten. The game still
 shows 32 to 35 pictures a second.
+
+## Beat Saber: no OpenXR runtime (2026-12-31)
+
+A Windows OpenXR game's calls go `openxr_loader.dll` → `wineopenxr` → the native Khronos loader inside Steam's container. That
+container has no `active_runtime.json`, and `PROTON_VR_RUNTIME` only names Proton's OpenVR path, so `xrCreateInstance`
+failed with `XR_ERROR_RUNTIME_UNAVAILABLE` and Beat Saber sat running without VR. `q1-proton` now points `XR_RUNTIME_JSON`
+at SteamVR's `steamxr_linuxarm64.json` (through `in_container()`, `/run/host/opt/steamvr/...` inside pressure-vessel),
+still overridable from a game's launch options. Measured on the headset 2026-12-31: Beat Saber's `Player.log` reached `XR_SESSION_STATE_VISIBLE` with no `XR_ERROR_RUNTIME_UNAVAILABLE`.
 
 ## Terraria: OpenGL for XNA games (2026-12-30)
 
@@ -395,3 +427,9 @@ Steam's compatibility list has two entries that are the same but for one thing:
 "Friendly" means that the mod and `q1-sndsim` are left out. The Vulkan layer, `libquest1_games` and DXVK-Sarek are still there, and no
 game with an anti-cheat has been tried. In the image nothing loads the mod yet. What does later must load it only when `QUEST1_MOD_ON`
 is set.
+
+## A game that stays paused
+
+A Unity game with Valve's plugin stops its clock when SteamVR's dashboard opens. One that misses the dashboard closing stays black and
+paused. `QUEST1_VR_FOCUS=1` in the game's launch options has `libquest1_games` tell it (`quest1_games_focus.h`). Off unless asked for.
+Aperture Hand Lab was black and paused in most starts, and in none of 20 with it (test build, 2026-12).

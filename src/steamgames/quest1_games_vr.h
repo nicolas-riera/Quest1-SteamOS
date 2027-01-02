@@ -3,6 +3,7 @@
 //
 // - The display rate that a slow game is told (quest1_games_rate.h). QUEST1_VR_RATE=off leaves it alone.
 // - QUEST1_VR_PACE=2: a picture in every second refresh (quest1_games_pace.h). Off unless asked for.
+// - QUEST1_VR_FOCUS=1: a game that missed that the dashboard closed is told so (quest1_games_focus.h). Off unless asked for.
 // - QUEST1_VR_SIZE=1224x1360: the picture of each eye, when SteamVR's own is larger. SteamVR takes a picture of any size.
 //
 // Where the functions sit in each version was read from the calls in Proton 11's own vrclient.so (2026-12-26). A version that is not
@@ -20,6 +21,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "quest1_games_focus.h"
 #include "quest1_games_pace.h"
 #include "quest1_games_rate.h"
 
@@ -223,6 +225,79 @@ static int vr_wait_poses(vr_table *this, void *render, uint32_t renders, void *g
 	return r;
 }
 
+// ---- who has the controllers (quest1_games_focus.h)
+
+static struct {
+	vr_table *_Atomic object;
+	int available; //!< the slot of its IsInputAvailable
+	struct focus is;
+} vr_focus[4];
+static pthread_mutex_t vr_focus_lock = PTHREAD_MUTEX_INITIALIZER;
+
+//! IVRSystem's PollNextEvent and IsInputAvailable: looked up in Valve's headers and the plugin's own list; other versions are left alone
+static bool vr_focus_slots(unsigned version, int *poll, int *available)
+{
+	*poll = 30;
+	*available = version == 19 ? 39 : 42;
+	return version == 19 || version == 26;
+}
+
+// VREvent_t on Linux: type, device, age, then the process it is about and the one before
+static bool vr_poll(vr_table *this, uint32_t *event, uint32_t size)
+{
+	bool (*real)(vr_table *, uint32_t *, uint32_t) = (bool (*)(vr_table *, uint32_t *, uint32_t))vr_original(this, (void *)vr_poll);
+	struct focus *f = NULL;
+	int slot = 0;
+	for (int i = 0; i < 4 && !f; i++)
+		if (atomic_load(&vr_focus[i].object) == this)
+			f = &vr_focus[i].is, slot = vr_focus[i].available;
+	if (vr_inside || !f || !event || size < 20)
+		return real(this, event, size);
+	vr_inside = true; // an older interface asks a newer one, whose entry is ours too: that is the same question
+	bool told = false;
+	while (!told && real(this, event, size)) {
+		pthread_mutex_lock(&vr_focus_lock);
+		told = focus_event(f, event[0], event[3], event[4]);
+		pthread_mutex_unlock(&vr_focus_lock);
+		if (!told)
+			fprintf(stderr, "[quest1_games] the dashboard took the controllers: not said twice\n");
+	}
+	if (!told && f->away) {
+		const bool available = ((bool (*)(vr_table *))(*this)[slot])(this);
+		pthread_mutex_lock(&vr_focus_lock);
+		told = focus_missed(f, available, vr_now());
+		pthread_mutex_unlock(&vr_focus_lock);
+		if (told) {
+			memset(event, 0, size);
+			event[0] = FOCUS_RELEASED;
+			event[1] = UINT32_MAX; // about no device
+			fprintf(stderr, "[quest1_games] the game has the controllers again: said for SteamVR\n");
+		}
+	}
+	vr_inside = false;
+	return told;
+}
+
+static void vr_focus_on(vr_table *system, unsigned version)
+{
+	int poll, available;
+	const char *on = getenv("QUEST1_VR_FOCUS");
+	if (!on || strcmp(on, "1") || !vr_focus_slots(version, &poll, &available))
+		return;
+	pthread_mutex_lock(&vr_focus_lock);
+	for (int i = 0; i < 4; i++) {
+		vr_table *is = atomic_load(&vr_focus[i].object);
+		if (!is) {
+			vr_focus[i].available = available;
+			atomic_store(&vr_focus[i].object, system);
+			vr_replace(system, poll, (void *)vr_poll);
+		}
+		if (!is || is == system)
+			break;
+	}
+	pthread_mutex_unlock(&vr_focus_lock);
+}
+
 static void *vr_get_interface(vr_table *this, const char *name, int *error)
 {
 	vr_table *o = ((void *(*)(vr_table *, const char *, int *))vr_original(this, (void *)vr_get_interface))(this, name, error);
@@ -236,6 +311,8 @@ static void *vr_get_interface(vr_table *this, const char *name, int *error)
 			for (int i = 0; i < 4 && !vr_is_timed(o); i++, none = NULL)
 				atomic_compare_exchange_strong(&vr_timed[i], &none, o);
 		}
+		if (sscanf(name, "IVRSystem_%3u", &v) == 1)
+			vr_focus_on(o, v);
 		if (s.rate >= 0)
 			vr_replace(o, s.rate, (void *)vr_get_float);
 		if (s.size >= 0)
