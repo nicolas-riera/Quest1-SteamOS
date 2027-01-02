@@ -15,7 +15,9 @@ inline constexpr std::string_view kErrors[] = {"signed-out", "offline",  "meta",
                                                "headset",    "stopped",  "cancelled", "usage",     "kernel",
                                                // an APK the user brought (encore/sideload.h)
                                                "bad-apk",    "bad-archive", "no-apk",  "several-apks", "not-vr", "newer-quest",
-                                               "cpu",        "signature",   "certificate", "from-library", "sign-in-first"};
+                                               "cpu",        "signature",   "certificate", "from-library", "sign-in-first",
+                                               // a PC game (encore/pc_games.h)
+                                               "no-pc-version"};
 
 // Meta's number of an app: what the store's addresses hold.
 constexpr bool app_id(std::string_view id) {

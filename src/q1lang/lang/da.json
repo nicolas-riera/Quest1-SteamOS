@@ -133,6 +133,7 @@
  "encore.error.not-owned": "Ifølge Meta ejer denne konto ikke spillet",
  "encore.error.not-installed": "Spillet er ikke installeret",
  "encore.error.no-version": "Dette spil har ingen version til Quest 1",
+ "encore.error.no-pc-version": "Dette spil har ingen pc-version",
  "encore.error.space": "Ikke nok ledig plads",
  "encore.error.download": "Overførslen stoppede",
  "encore.error.running": "Spillet kører allerede",

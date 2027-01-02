@@ -112,6 +112,7 @@ Each page is a dated engineering log of its area: what was tried, what was measu
 | [Games on the headset](games-scouting.md) | What x86 games (FEX, Proton) and Android games (Lepton) need from the kernel, the GPU driver and the memory; 2026-12-26 notes on Wine, the translation layers and FEX, a test kernel for ID register reads and `MAP_FIXED_NOREPLACE`, and the 2026-12-27 headset measurements |
 | [PC games from Steam](pc-games.md) | Windows games on the headset itself: the layers from Direct3D to the Adreno, how to switch it on, what was measured |
 | [Quest games one owns](quest-games.md) | Encore, not in the releases yet: the app, its engine made from Venture, how ownership is asked, what was tried |
+| [PC games one owns at Meta](meta-pc-games.md) | The PC (Rift) versions from Meta's store in Steam's library: the window, what stands in the place of Meta's PC software, what was tried |
 | [Preparing Lepton](lepton-prep.md) | Open Brush through Lepton: the test kernel, the guarded steps on the headset; WayVR, WiVRn, and the Quest 1 games one owns |
 | [Valve's kernel 7.2](kernel-7.2-study.md) | A desk study, not started: what moving from Meta's 4.4 would take, give and cost, and what to backport instead |
 | [Steam quick menu](steam-quick-menu.md) | How our own tab could be added to Steam's quick menu (CEF remote debugging, Decky Loader's method) |

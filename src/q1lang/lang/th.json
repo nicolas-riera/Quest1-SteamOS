@@ -133,6 +133,7 @@
  "encore.error.not-owned": "Meta แจ้งว่าบัญชีนี้ไม่ได้เป็นเจ้าของเกมนี้",
  "encore.error.not-installed": "ยังไม่ได้ติดตั้งเกม",
  "encore.error.no-version": "เกมนี้ไม่มีเวอร์ชันสำหรับ Quest 1",
+ "encore.error.no-pc-version": "เกมนี้ไม่มีเวอร์ชันสำหรับ PC",
  "encore.error.space": "พื้นที่ว่างไม่พอ",
  "encore.error.download": "การดาวน์โหลดหยุดลง",
  "encore.error.running": "เกมกำลังทำงานอยู่แล้ว",

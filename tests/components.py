@@ -180,6 +180,8 @@ COMPONENTS = {
                              "Bluetooth page looks for devices)"),
     "encore": dict(owns=["src/encore/"], build="holo", tests=["src/encore/test_model.cpp", "src/encore/test_art.cpp", "tests/test_encore.py", "tests/test_encore_apk.py", "tests/test_encore_api.py", "tests/test_quest_saves.py"],
                    headset="the window in the dashboard, Meta's sign-in page, a game's entry in Steam"),
+    "metapc": dict(owns=["src/metapc/"], build="holo", tests=["tests/test_metapc.py"],
+                   headset="a PC game of Meta's store: installed, in Steam's library with its pictures, its start, its picture (docs/meta-pc-games.md)"),
     "xr-ahead": dict(owns=["src/xr-ahead/"], build="holo", tests=["src/xr-ahead/test_place.cpp", "tests/test_xr_ahead.py"],
                      headset="a Quest game's picture is drawn for the head at the time it is seen (tools/headset-dev)"),
     # a derivative of Venture under the GPL, fetched and built by its build.sh (src/questgames/NOTICE.md)

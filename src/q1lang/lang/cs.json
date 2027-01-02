@@ -133,6 +133,7 @@
  "encore.error.not-owned": "Podle Meta tento účet hru nevlastní",
  "encore.error.not-installed": "Hra není nainstalovaná",
  "encore.error.no-version": "Tato hra nemá verzi pro Quest 1",
+ "encore.error.no-pc-version": "Tato hra nemá verzi pro PC",
  "encore.error.space": "Není dost volného místa",
  "encore.error.download": "Stahování se zastavilo",
  "encore.error.running": "Hra už běží",

@@ -22,7 +22,7 @@ struct Game {
 	uint64_t bytes = 0, size = 0; // on the storage; to download, once Meta said it
 	std::string error; // why the last thing asked of it did not work: a word of encore-cli's
 	//! That was an answer about the game itself: installing it is not offered, and it is not asked again
-	bool refused() const { return error == "no-version" || error == "not-owned" || error == "cpu"; }
+	bool refused() const { return error == "no-version" || error == "no-pc-version" || error == "not-owned" || error == "cpu"; }
 };
 
 enum class Page { Start, Engine, SignIn, Library, Game, About, Files, Downloads, Ask };
@@ -86,7 +86,12 @@ struct Command {
 	bool none() const { return args.empty() && !stop; }
 };
 
+inline const char *window_name(bool pc) { return pc ? "Meta PC games" : "Encore"; }
+
 struct Model {
+	//! The window "Meta PC games" (src/metapc): the same pages for the PC versions of an account's games. They are not brought as files
+	bool pc = false;
+	const char *name() const { return window_name(pc); }
 	Page page = Page::Start, before = Page::Library;
 	bool engine = false;
 	std::string account, url;
@@ -232,7 +237,7 @@ struct Model {
 	//! The page of the files: with or without an account
 	Command pick()
 	{
-		if (!busy.empty())
+		if (!busy.empty() || pc)
 			return {};
 		error.clear();
 		files.clear();

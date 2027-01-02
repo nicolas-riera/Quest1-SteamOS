@@ -133,6 +133,7 @@
  "encore.error.not-owned": "Meta says this account does not own this game",
  "encore.error.not-installed": "The game is not installed",
  "encore.error.no-version": "This game has no version for the Quest 1",
+ "encore.error.no-pc-version": "This game has no PC version",
  "encore.error.space": "Not enough free space",
  "encore.error.download": "The download stopped",
  "encore.error.running": "The game is already running",

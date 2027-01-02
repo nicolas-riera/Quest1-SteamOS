@@ -133,6 +133,7 @@
  "encore.error.not-owned": "Menurut Meta, akun ini tidak memiliki game ini",
  "encore.error.not-installed": "Game belum terinstal",
  "encore.error.no-version": "Game ini tidak punya versi untuk Quest 1",
+ "encore.error.no-pc-version": "Game ini tidak punya versi PC",
  "encore.error.space": "Ruang kosong tidak cukup",
  "encore.error.download": "Unduhan terhenti",
  "encore.error.running": "Game sudah berjalan",

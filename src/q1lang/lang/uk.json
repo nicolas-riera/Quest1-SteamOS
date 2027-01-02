@@ -133,6 +133,7 @@
  "encore.error.not-owned": "За даними Meta, цей акаунт не має цієї гри",
  "encore.error.not-installed": "Гру не встановлено",
  "encore.error.no-version": "Ця гра не має версії для Quest 1",
+ "encore.error.no-pc-version": "Ця гра не має версії для ПК",
  "encore.error.space": "Недостатньо вільного місця",
  "encore.error.download": "Завантаження перервалося",
  "encore.error.running": "Гру вже запущено",

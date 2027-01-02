@@ -133,6 +133,7 @@
  "encore.error.not-owned": "Meta 表示此帐户未拥有该游戏",
  "encore.error.not-installed": "游戏未安装",
  "encore.error.no-version": "此游戏没有适用于 Quest 1 的版本",
+ "encore.error.no-pc-version": "此游戏没有 PC 版本",
  "encore.error.space": "可用空间不足",
  "encore.error.download": "下载已停止",
  "encore.error.running": "游戏已在运行",

@@ -133,6 +133,7 @@
  "encore.error.not-owned": "Σύμφωνα με τη Meta, αυτός ο λογαριασμός δεν έχει το παιχνίδι",
  "encore.error.not-installed": "Το παιχνίδι δεν είναι εγκατεστημένο",
  "encore.error.no-version": "Αυτό το παιχνίδι δεν έχει έκδοση για το Quest 1",
+ "encore.error.no-pc-version": "Αυτό το παιχνίδι δεν έχει έκδοση για PC",
  "encore.error.space": "Δεν υπάρχει αρκετός ελεύθερος χώρος",
  "encore.error.download": "Η λήψη σταμάτησε",
  "encore.error.running": "Το παιχνίδι εκτελείται ήδη",

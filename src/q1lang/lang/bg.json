@@ -133,6 +133,7 @@
  "encore.error.not-owned": "Според Meta този профил не притежава играта",
  "encore.error.not-installed": "Играта не е инсталирана",
  "encore.error.no-version": "Тази игра няма версия за Quest 1",
+ "encore.error.no-pc-version": "Тази игра няма версия за компютър",
  "encore.error.space": "Няма достатъчно свободно място",
  "encore.error.download": "Изтеглянето спря",
  "encore.error.running": "Играта вече работи",

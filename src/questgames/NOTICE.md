@@ -16,6 +16,8 @@ and has no code of this folder's in it; the two speak to each other as separate 
   - `files/src/runtime/hle/vulkan/bound_sets.cpp`: Venture's file of this name, changed (2026-12-30: what is bound where a game bound nothing; the reasons are at its top);
   - `files/src/runtime/hle/libc/guest_a64_math.c`: three functions of Arm's [optimized-routines](https://github.com/ARM-software/optimized-routines) v23.01, by Arm Limited
     (MIT OR Apache-2.0 WITH LLVM-exception; its changes are at the top of the file);
+  - `files/src/encore/pc_games.h`, `pc_rules.h`: the PC games of Meta's store. Ours; the names of Meta's documents, and how a build's list and pieces are asked for, were
+    learnt from Venture's sister project [RiftLift](https://github.com/Villagers654/RiftLift) (GPL-3.0), whose code is not in it;
   - `files/CMakeLists.txt`: our build, for the headset's CPU alone; `files/cmake/mimalloc.patch`: a change to the malloc that it downloads (mimalloc, Microsoft, MIT licence).
 - **Used unchanged, from Venture's own release of that version**, which the headset downloads from Venture's page: the Java half
   (`venture-java-bridge.jar`, dex2jar, ASM; `venture-framework.jar` gets the empty methods named in `src/encore/encore-setup.py`, on the headset), the Temurin JRE 21, ANGLE, FFmpeg (LGPL) and SQLite. Their licences are in

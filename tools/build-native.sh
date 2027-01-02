@@ -26,6 +26,7 @@
 #   /usr/local/sbin/mount.exfat-fuse (fuse-exfat), /usr/local/bin/ntfs-3g   USB drives in exFAT and NTFS
 #   /usr/local/bin/fastfetch            the project's own build of it (Holo has no package)
 #   /usr/local/lib/encore               Encore (src/encore) and its engine (src/questgames), with ENCORE= (device/holo-encore.sh)
+#   /usr/local/lib/metapc               Meta PC games (src/metapc), with ENCORE= too: it is in the same window (device/holo-metapc.sh)
 #   /usr/local/lib/quest1-vk, quest1-vk-steam   the Vulkan shim (vrcompositor; Steam's webhelper + vkredirect)
 #   /usr/local/lib/q1track/q1trackd, /data/local/tmp/{libq1camtap,libq1wmrhal,libq1jedi,libq1pmclient}.so   bionic tools (src/q1track, src/camtap, src/q1pmclient)
 #   /usr/local/lib/q1track/q1engines.so, q1hexagon.so                   the v72 hands (src/q1track)
@@ -321,6 +322,18 @@ if [ -n "${ENCORE:-}" ]; then
 		$(pkg-config --cflags --libs pangocairo cairo-xlib x11 libwebp libturbojpeg)
 	# the head as it will be when a game's picture is seen: an OpenXR layer in the games' process (device/holo-encore.sh has its manifest)
 	g++ -std=c++17 -O2 -Wall -fPIC -shared -fvisibility=hidden -o $D/usr/local/lib/libquest1_xr_ahead.so "$R/src/xr-ahead/xr_ahead.cpp"
+	# the PC games of Meta's store, in the same window: its programs for a game's start, and what stands behind Meta's own libraries
+	step metapc
+	M=$D/usr/local/lib/metapc
+	install -d $M
+	cd "$R/src/metapc"
+	gcc -std=gnu11 -O2 -Wall -Wextra -o $M/metapc-run metapc-run.c
+	x86_64-w64-mingw32-gcc -O2 -Wall -s -mwindows -o $M/metapc-start.exe metapc-start.c -lshell32
+	for b in 64 32; do
+		if [ $b = 64 ]; then C=x86_64-w64-mingw32-gcc; else C="i686-w64-mingw32-gcc -mstackrealign -msse2 -mfpmath=sse -Wl,--kill-at"; fi
+		$C -O2 -Wall -s -static-libgcc -shared -o $M/LibOVRRTImpl${b}_1.dll quest1_ovr.c -ld3d11 -ldxguid -luuid -lws2_32
+		$C -O2 -Wall -s -static-libgcc -shared -o $M/LibOVRPlatformImpl${b}_1.dll quest1_ovrplatform.c -lws2_32
+	done
 fi
 
 step monado

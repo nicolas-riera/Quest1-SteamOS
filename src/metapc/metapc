@@ -1,0 +1,10 @@
+#!/bin/sh
+# metapc: the window "Meta PC games" (docs/meta-pc-games.md): the PC (Rift) versions of the games that one owns in Meta's store, each with an entry in
+# Steam's library. The window is Encore's (src/encore), with programs of its own behind it and an account of its own.
+unset LD_PRELOAD LD_LIBRARY_PATH
+# Steam gives what it starts a PATH without /usr/local/bin, where its own command is here
+export PATH="/usr/local/bin:$PATH"
+export ENCORE_PC=1 ENCORE_LIB=/usr/local/lib/metapc
+ENCORE_WORDS=$(python3 /usr/local/lib/q1lang/q1lang.py file 2>/dev/null)
+export ENCORE_WORDS
+exec /usr/local/lib/encore/encore-app

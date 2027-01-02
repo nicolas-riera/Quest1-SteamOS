@@ -21,6 +21,12 @@
 //                                         of the headset's reports, what waits to be sent, and everybody's numbers.
 //                                         {"available": false} and nothing done while there is no server's address
 //
+// With ENCORE_PC=1 it is the program of the window "Meta PC games" (src/metapc, docs/meta-pc-games.md): the same words for the account's PC (Rift)
+// games, with an account and a folder of their own. `play` is Steam's there; these are added:
+//   encore-cli owned ID                   {"entitled": true or false}: Meta's answer now, for a game that asks (src/metapc/metapc-run.c)
+//   encore-cli who ID                     {"who": "..."}: the number of the account, for the same
+//   encore-cli fronts FOLDER              Meta's four signed libraries into FOLDER
+//
 // The last line has "ok": true, or "error" (a word of kErrors, which the app translates) and "text" (English, for the log).
 // The account's token is never printed, never on a command line, and stays in files of mode 0600 (common/secret_store.h).
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -63,6 +69,7 @@
 #include "encore/leftovers.h"
 #include "encore/logs.h"
 #include "encore/outcome.h"
+#include "encore/pc_games.h"
 #include "encore/perf_play.h"
 #include "encore/prepare.h"
 #include "encore/quit.h"
@@ -129,6 +136,7 @@ std::uint32_t steam_entry(const Here& here, const std::string& id) {
 Failure explain(const std::exception& e, const char* otherwise) {
   if (const auto* f = dynamic_cast<const Failure*>(&e)) return *f;
   if (const auto* r = dynamic_cast<const encore::sideload::Refusal*>(&e)) return {r->word, r->what()};
+  if (const auto* r = dynamic_cast<const encore::pc::Refusal*>(&e)) return {r->word, r->what()};
   if (dynamic_cast<const meta::RequestError*>(&e)) otherwise = "meta";
   return {encore::error_word(e.what(), otherwise), e.what()};
 }
@@ -385,7 +393,7 @@ int install(const Here& here, const std::string& id) {
   std::uint64_t have = 0;
   if (auto partial = here.installed(id)) have = partial->bytes;
   if (!encore::fits(plan.size(), have, fs::space(here.games).available))
-    throw Failure("space", "Not enough room: the game needs " + std::to_string(plan.size()) + " bytes");
+    throw Failure("space", "Not enough room: the game needs " + encore::pc::gigabytes(plan.size()));
   std::string name = plan.package;
   for (const auto& g : library::load(here.data / "library.json"))
     if (g.id == id) name = g.name;
@@ -526,7 +534,8 @@ void look(const Here& here, const Json& addresses, const std::string& id, bool a
     if (!all && !has("landscape") && !has("hero") && !has("square")) fetch(kind, str(mine, kind));
 }
 
-int art(const Here& here) {
+// `pictures`: who knows a game's, when the library's answer had none (Meta's for PC games).
+int art(const Here& here, const std::function<Json(const std::string&)>& pictures = {}) {
   Json addresses = Json::object();
   if (const auto file = here.data / "pictures.json"; fs::exists(file)) addresses = paths::read_json(file);
   for (std::string line; !stopping && std::getline(std::cin, line);) {
@@ -536,6 +545,7 @@ int art(const Here& here) {
       continue;
     }
     try {
+      if (pictures && !fs::exists(here.art / id / "hero")) addresses[id] = pictures(id);
       look(here, addresses, id, line.ends_with(" all"));
     } catch (const std::exception& e) {
       log::warn("encore", "Pictures of {}: {}", id, e.what());
@@ -754,6 +764,118 @@ int play(const Here& here, const std::string& id, const std::string& level) {
   say({{"ok", true}, {"exit", *exit}});
   return 0;
 }
+
+// --- the account's PC games (encore/pc_games.h)
+namespace pc = encore::pc;
+Json pc_line(const pc::Installed& i) {
+  return {{"id", i.id}, {"name", i.name}, {"version", i.version}, {"bytes", i.bytes}, {"complete", i.complete}, {"program", i.program}, {"arguments", i.arguments}};
+}
+int pc_status(const Here& here) {
+  Json games = Json::array();
+  for (const auto& i : pc::installed(here.data)) games.push_back(pc_line(i));
+  Json out{{"ok", true}, {"installed", games}, {"free", fs::space(here.data).available}, {"art", here.art.string()}};
+  if (auto a = here.account()) out["account"] = a->second.display_name.empty() ? a->second.alias : a->second.display_name;
+  say(out);
+  return 0;
+}
+int pc_library(const Here& here) {
+  const auto session = here.signed_in().second;
+  auto all = pc::library(meta::Store(session.access_token));
+  std::ranges::sort(all, {}, &meta::Game::name);
+  const auto here_now = pc::installed(here.data);
+  Json games = Json::array();
+  for (const auto& g : all) {
+    Json line{{"id", g.id}, {"name", g.name}, {"publisher", g.publisher}};
+    if (const auto i = std::ranges::find(here_now, g.id, &pc::Installed::id); i != here_now.end()) line["install"] = pc_line(*i);
+    games.push_back(line);
+  }
+  say({{"ok", true}, {"games", games}, {"complete", true}, {"free", fs::space(here.data).available}});
+  return 0;
+}
+int pc_details(const Here& here, const std::string& id) {
+  const auto session = here.signed_in().second;
+  const auto item = pc::item(meta::Store(session.access_token), id);
+  if (pc::owned(item, id) != true) throw Failure("not-owned", "Meta does not say that this account owns this game");
+  const auto build = pc::latest(item);
+  say({{"ok", true}, {"version", build.version}, {"bytes", build.bytes}, {"free", fs::space(here.data).available}});
+  return 0;
+}
+int pc_install(const Here& here, const std::string& id) {
+  const auto session = here.signed_in().second;
+  const auto item = pc::item(meta::Store(session.access_token), id);
+  if (pc::owned(item, id) != true) throw Failure("not-owned", "Meta does not say that this account owns this game");
+  const auto build = pc::latest(item);
+  const FileLock turn(here.data / "locks" / ("game-" + id + ".lock"), false);
+  pc::Installed mine{id, str(item, "display_name"), build.id, build.version, {}, {}, 0, false};
+  bool same = false;
+  for (const auto& i : pc::installed(here.data)) same |= i.id == id && i.build == build.id;
+  const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> c(curl_easy_init(), curl_easy_cleanup);
+  const auto list = pc::manifest(c.get(), session.access_token, build.id);
+  mine.program = pc::place(str(list, "launchFile")), mine.arguments = str(list, "launchParameters");
+  if (mine.program.empty() || !pc::windows_program(mine.program)) throw Failure("no-pc-version", "Meta's list names no Windows program to start");
+  for (const auto& [name, f] : field(list, "files").items()) mine.bytes += number(field(f, "size"));
+  fs::create_directories(pc::folder(here.data, id));
+  pc::note(here.data, mine);
+  pc::files(list, build.id, session.access_token, pc::folder(here.data, id), same, [](std::uint64_t done, std::uint64_t total) {
+    static std::uint64_t said = ~0ull;
+    if (done != said) say({{"done", said = done}, {"total", total}});
+    // the app closes our stdin to stop; what is whole stays, and the next install goes on from there
+    pollfd in{STDIN_FILENO, POLLIN, 0};
+    char b;
+    return !stopping && !(poll(&in, 1, 0) > 0 && read(STDIN_FILENO, &b, 1) <= 0);
+  });
+  if (!fs::is_regular_file(pc::folder(here.data, id) / mine.program)) throw Failure("download", "The game's program is not among its files");
+  pc::fronts(here.data / "fronts");  // small, and the first start needs no network for them
+  mine.complete = true;
+  pc::note(here.data, mine);
+  say({{"ok", true}, {"version", mine.version}, {"bytes", mine.bytes}, {"free", fs::space(here.data).available}});
+  return 0;
+}
+int pc_remove(const Here& here, const std::string& id) {
+  const FileLock turn(here.data / "locks" / ("game-" + id + ".lock"), false);  // not while it is installed or runs (metapc-run)
+  if (!fs::exists(pc::record(here.data, id))) throw Failure("not-installed", "The game is not installed");
+  fs::remove_all(pc::folder(here.data, id));
+  fs::remove(pc::record(here.data, id));
+  std::error_code none;
+  fs::remove_all(here.art / id, none);
+  say({{"ok", true}, {"free", fs::space(here.data).available}});  // its saves are in its own Windows folder, which stays (metapc-run)
+  return 0;
+}
+int pc_ask(const Here& here, const std::string& what, const std::string& id) {
+  const auto item = pc::item(meta::Store(here.signed_in().second.access_token), id);
+  if (what == "who") {
+    const auto who = pc::who(item);
+    if (who.empty()) throw Failure("meta", "Meta did not say who plays");
+    say({{"who", who}});
+  } else {
+    const auto yes = pc::owned(item, id);
+    if (!yes) throw Failure("meta", "Meta did not say whether the game is owned");
+    say({{"entitled", *yes}});
+  }
+  return 0;
+}
+int pc_main(const Here& here, const std::string& command, const std::string& id, const char*& otherwise) {
+  meta::set_store_headset("RIFT");
+  if (command == "status") return pc_status(here);
+  if (command == "sign-in") return sign_in(here);
+  if (command == "sign-out") return sign_out(here);
+  if (command == "library") return pc_library(here);
+  if (command == "art") {
+    const auto account = here.account();
+    const meta::Store store(account ? account->second.access_token : std::string());
+    return art(here, [&](const std::string& game) { return account ? Json(meta::card(pc::item(store, game)).pictures) : Json::object(); });
+  }
+  if (command == "fronts" && !id.empty()) return otherwise = "download", pc::fronts(id), say({{"ok", true}}), 0;
+  if (command == "reports") return say({{"ok", true}, {"available", false}}), 0;
+  if (encore::app_id(id)) {
+    if (command == "details") return pc_details(here, id);
+    if (command == "install") return otherwise = "download", pc_install(here, id);
+    if (command == "remove") return otherwise = "remove", pc_remove(here, id);
+    if (command == "owned" || command == "who") return pc_ask(here, command, id);
+  }
+  say({{"error", "usage"}, {"text", "see the head of src/encore/cli.cpp"}});
+  return 2;
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -783,6 +905,7 @@ int main(int argc, char** argv) {
       if (std::error_code none; fs::file_size(log_file, none) > (1u << 20) && !none) library::rotate_log(log_file);
       log::set_file(log_file.string());
     }
+    if (const char* windows = getenv("ENCORE_PC"); windows && *windows) return pc_main(here, command, id, otherwise);
     // the version made for this headset, not a newer Quest's
     meta::set_store_headset("MONTEREY");
     if (command == "status") return status(here);

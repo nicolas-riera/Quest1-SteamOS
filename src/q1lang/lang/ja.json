@@ -133,6 +133,7 @@
  "encore.error.not-owned": "Metaによると、このアカウントはこのゲームを所有していません",
  "encore.error.not-installed": "ゲームがインストールされていません",
  "encore.error.no-version": "このゲームにはQuest 1版がありません",
+ "encore.error.no-pc-version": "このゲームにはPC版がありません",
  "encore.error.space": "空き容量が足りません",
  "encore.error.download": "ダウンロードが止まりました",
  "encore.error.running": "ゲームはすでに実行中です",

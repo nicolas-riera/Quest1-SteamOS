@@ -133,6 +133,7 @@
  "encore.error.not-owned": "A Meta szerint ennek a fióknak nincs meg a játék",
  "encore.error.not-installed": "A játék nincs telepítve",
  "encore.error.no-version": "Ennek a játéknak nincs Quest 1-es verziója",
+ "encore.error.no-pc-version": "Ennek a játéknak nincs PC-s verziója",
  "encore.error.space": "Nincs elég szabad hely",
  "encore.error.download": "A letöltés leállt",
  "encore.error.running": "A játék már fut",
