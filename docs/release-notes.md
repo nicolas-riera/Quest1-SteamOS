@@ -16,6 +16,7 @@ and small things that belong together in one line. A release's text shows the li
 - **Updates from Steam's settings**, with the version before kept to go back to
 - **An app for the PC** that installs SteamOS, backs the headset up and can bring Horizon OS back
 - **The Quest 1 games you own**, in Encore (experimental): it installs and starts those of your own Meta account, and your APK files; some games do not start or run slowly
+- **Your Meta Rift (PC) games** on the headset, without a PC (experimental): installed from their own window, with an entry each in Steam's library; Meta is asked at each start whether you own the game
 - **Filters in Encore's library**: all the games, the installed ones or the others
 - **Encore shows that it is loading**, with something that turns, until the library, a game's page or a game is there
 - **A downloads page in Encore**: what is being downloaded, and what was installed or failed since Encore was opened
