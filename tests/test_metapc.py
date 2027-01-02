@@ -40,6 +40,7 @@ def status(tmp_path, games):
 GAME = {"id": "10001", "name": "One", "program": "Bin/One.exe", "arguments": "", "complete": True}
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="runs a shell script as the store program, as the headset does")
 def test_steams_library_gets_the_games_with_their_proton(setup, tmp_path):
     e = setup.encore()
     status(tmp_path, [GAME, dict(GAME, id="10002", name="Half", complete=False)])
@@ -64,6 +65,7 @@ def test_steams_library_gets_the_games_with_their_proton(setup, tmp_path):
     assert e.STATE == str(tmp_path / "share/meta-pc/steam.json") and "/meta-pc/" in e.art("10001")[0]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="runs a shell script as the store program, as the headset does")
 def test_only_plain_words_of_metas_reach_the_command_line(setup, tmp_path):
     e = setup.encore()
     for words, given in (("-vr -quality=low", " -vr -quality=low"), ("  ", ""), ('-gamemode="a b"', ' -gamemode="a b"'), ('-a "b', ""), ('"$(id)"', ""), ("-a; rm -r ~", ""), ("$(id)", ""), ("-a\n-b", ""), ("'", "")):
@@ -77,6 +79,7 @@ def test_steam_marks_the_entry_as_vr_and_takes_the_proton(setup):
     assert 'if (op.vr) await set("SetShortcutIsVR", true);' in js and 'if (op.tool) await set("SpecifyCompatTool", op.tool);' in js
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="runs a shell script as the store program, as the headset does")
 def test_play_starts_the_entry(setup, tmp_path, monkeypatch, capsys):
     (tmp_path / "bin").mkdir()
     steam = tmp_path / "bin/steam"
