@@ -133,6 +133,7 @@
  "encore.error.not-owned": "Meta'ya göre bu hesap bu oyuna sahip değil",
  "encore.error.not-installed": "Oyun yüklü değil",
  "encore.error.no-version": "Bu oyunun Quest 1 sürümü yok",
+ "encore.error.no-pc-version": "Bu oyunun PC sürümü yok",
  "encore.error.space": "Yeterli boş alan yok",
  "encore.error.download": "İndirme durdu",
  "encore.error.running": "Oyun zaten çalışıyor",

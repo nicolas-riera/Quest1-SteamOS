@@ -133,6 +133,7 @@
  "encore.error.not-owned": "Metan mukaan tämä tili ei omista peliä",
  "encore.error.not-installed": "Peliä ei ole asennettu",
  "encore.error.no-version": "Tästä pelistä ei ole versiota Quest 1:lle",
+ "encore.error.no-pc-version": "Tästä pelistä ei ole PC-versiota",
  "encore.error.space": "Vapaata tilaa ei ole tarpeeksi",
  "encore.error.download": "Lataus pysähtyi",
  "encore.error.running": "Peli on jo käynnissä",

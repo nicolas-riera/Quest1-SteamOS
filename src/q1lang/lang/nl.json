@@ -133,6 +133,7 @@
  "encore.error.not-owned": "Volgens Meta bezit dit account deze game niet",
  "encore.error.not-installed": "De game is niet geïnstalleerd",
  "encore.error.no-version": "Deze game heeft geen versie voor de Quest 1",
+ "encore.error.no-pc-version": "Deze game heeft geen pc-versie",
  "encore.error.space": "Niet genoeg vrije ruimte",
  "encore.error.download": "De download is gestopt",
  "encore.error.running": "De game is al gestart",

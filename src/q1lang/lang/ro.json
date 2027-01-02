@@ -133,6 +133,7 @@
  "encore.error.not-owned": "Potrivit Meta, acest cont nu deține jocul",
  "encore.error.not-installed": "Jocul nu este instalat",
  "encore.error.no-version": "Acest joc nu are versiune pentru Quest 1",
+ "encore.error.no-pc-version": "Acest joc nu are versiune pentru PC",
  "encore.error.space": "Spațiu liber insuficient",
  "encore.error.download": "Descărcarea s-a oprit",
  "encore.error.running": "Jocul rulează deja",

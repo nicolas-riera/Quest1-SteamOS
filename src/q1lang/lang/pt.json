@@ -133,6 +133,7 @@
  "encore.error.not-owned": "Segundo a Meta, esta conta não possui este jogo",
  "encore.error.not-installed": "O jogo não está instalado",
  "encore.error.no-version": "Este jogo não tem versão para o Quest 1",
+ "encore.error.no-pc-version": "Este jogo não tem versão para PC",
  "encore.error.space": "Espaço livre insuficiente",
  "encore.error.download": "A transferência parou",
  "encore.error.running": "O jogo já está em execução",

@@ -133,6 +133,7 @@
  "encore.error.not-owned": "Theo Meta, tài khoản này không sở hữu game này",
  "encore.error.not-installed": "Game chưa được cài đặt",
  "encore.error.no-version": "Game này không có phiên bản cho Quest 1",
+ "encore.error.no-pc-version": "Game này không có phiên bản cho PC",
  "encore.error.space": "Không đủ dung lượng trống",
  "encore.error.download": "Quá trình tải đã dừng",
  "encore.error.running": "Game đang chạy rồi",

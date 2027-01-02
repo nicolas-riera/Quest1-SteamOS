@@ -133,6 +133,7 @@
  "encore.error.not-owned": "Meta에 따르면 이 계정은 이 게임을 소유하고 있지 않습니다",
  "encore.error.not-installed": "게임이 설치되어 있지 않습니다",
  "encore.error.no-version": "이 게임은 Quest 1용 버전이 없습니다",
+ "encore.error.no-pc-version": "이 게임은 PC용 버전이 없습니다",
  "encore.error.space": "여유 공간이 부족합니다",
  "encore.error.download": "다운로드가 중단되었습니다",
  "encore.error.running": "게임이 이미 실행 중입니다",
