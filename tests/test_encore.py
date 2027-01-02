@@ -468,6 +468,19 @@ def test_a_new_steam_without_these_functions(setup):
     assert state == {"10001": 7}  # tried again later
 
 
+def test_a_removed_entry_takes_its_pictures_in_steams_folder_with_it(setup, monkeypatch, tmp_path):
+    """Steam's RemoveShortcut leaves them (seen on the headset, 2027-01-01). Another entry's stay."""
+    grid = tmp_path / "steam/userdata/123/config/grid"
+    grid.mkdir(parents=True)
+    gone = ["7.png", "7p.png", "7_hero.png", "7_logo.png", "7_icon.jpg", "7.json"]
+    kept = ["77.png", "77p.png", "17_hero.png", "7_own.png"]
+    for name in gone + kept:
+        (grid / name).write_bytes(b"x")
+    monkeypatch.setattr(setup, "STEAM", str(tmp_path / "steam"))
+    setup.drop_pictures(7)
+    assert sorted(p.name for p in grid.iterdir()) == sorted(kept)
+
+
 def test_an_entry_gets_its_pictures_when_they_come(setup):
     steam, want, state = Steam(), {"app": {"name": "Encore"}, "10001": {"name": "One"}}, {"app": 5, "10001": 6}
     drawn = []

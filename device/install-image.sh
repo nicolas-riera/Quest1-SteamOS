@@ -149,6 +149,8 @@ sh holo-update.sh install
 sh holo-pc-access.sh install
 # Encore, when the archive of our binaries has it (tools/build-native.sh, ENCORE=): a build by hand may be without
 if [ -x /usr/local/lib/encore/encore-engine ]; then sh holo-encore.sh install; fi
+# the PC versions of the same store's games, in the same window
+if [ -x /usr/local/lib/encore/encore-cli ] && [ -x /usr/local/lib/metapc/metapc-run ]; then sh holo-metapc.sh install; fi
 
 # --- the SteamVR driver: registered for steamos like `vrpathreg adddriver` does ------------------------------
 H=/home/steamos/.config/openvr

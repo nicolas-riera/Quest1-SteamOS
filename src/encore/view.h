@@ -29,6 +29,7 @@ struct Words {
 
 struct View {
 	Words words;
+	std::string name = "Encore"; // on the window's own picture
 	double px = -1, py = -1, scroll = 0; // the pointer; the library's scroll
 	bool pressed = false;
 	double now = 0; // seconds, of the clock that turns the spinners

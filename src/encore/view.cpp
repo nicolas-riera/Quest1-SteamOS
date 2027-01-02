@@ -248,7 +248,7 @@ void View::head(const Model &m)
 		x += 64;
 	}
 	const std::string title = m.page == Page::About ? words("about") : m.page == Page::Files ? words("add")
-				  : m.page == Page::Downloads ? words("downloads") : m.page == Page::Game ? "" : "Encore";
+				  : m.page == Page::Downloads ? words("downloads") : m.page == Page::Game ? "" : m.name();
 	text(x, 23, title, 30, Text, 0, true);
 	if (m.page == Page::Downloads || m.page == Page::Ask)
 		return;
@@ -278,11 +278,13 @@ void View::head(const Model &m)
 	const std::string again = !in ? words("signIn") : m.busy == "library" ? words("loading") : words("refresh");
 	right -= text_width(again, 20, true) + 48 + 16;
 	button(right, 18, again, in ? Act::Refresh : Act::SignIn, 0, 0, m.busy.empty());
-	const std::string add = words("add");
-	right -= text_width(add, 20, true) + 48 + 16;
-	button(right, 18, add, Act::AddApk, 0, 0, m.busy.empty());
-	if (in) { // in what is left beside the name "Encore"
-		const double room = right - 24 - (Margin + 64 + text_width("Encore", 30, true) + 24);
+	if (!m.pc) {
+		const std::string add = words("add");
+		right -= text_width(add, 20, true) + 48 + 16;
+		button(right, 18, add, Act::AddApk, 0, 0, m.busy.empty());
+	}
+	if (in) { // in what is left beside the name
+		const double room = right - 24 - (Margin + 64 + text_width(m.name(), 30, true) + 24);
 		if (room > 60)
 			text(right - 24, 31, m.account, 20, Dim, std::min(280.0, room), false, 2);
 	}
@@ -345,9 +347,10 @@ void View::library(const Model &m)
 	if (m.games.empty() && m.account.empty() && !wait) {
 		mark(W / 2 - 60, H / 2 - 190, 120);
 		const std::string in = words("signIn"), add = words("add");
-		const double wi = text_width(in, 20, true) + 48, wa = text_width(add, 20, true) + 48, all = wi + 16 + wa;
+		const double wi = text_width(in, 20, true) + 48, wa = text_width(add, 20, true) + 48, all = m.pc ? wi : wi + 16 + wa;
 		button(W / 2 - all / 2, H / 2 - 20, in, Act::SignIn, 1, 0, m.busy.empty());
-		button(W / 2 - all / 2 + wi + 16, H / 2 - 20, add, Act::AddApk, 0, 0, m.busy.empty());
+		if (!m.pc)
+			button(W / 2 - all / 2 + wi + 16, H / 2 - 20, add, Act::AddApk, 0, 0, m.busy.empty());
 		return;
 	}
 	if (m.games.empty()) {
@@ -667,7 +670,7 @@ void View::about(const Model &m)
 {
 	double y = m.reports.empty() ? H / 2 - 230 : Head + 16; // the reports' switch needs the room
 	mark(W / 2 - 60, y, 120);
-	text(W / 2, y + 140, "Encore", 34, Text, 0, true, 1);
+	text(W / 2, y + 140, m.name(), 34, Text, 0, true, 1);
 	y += 206;
 	for (const char *key : {"aboutVenture", "aboutSource", "aboutUnofficial"})
 		y += text(W / 2, y, words(key), 20, Text, W - 6 * Margin, false, 1, 2) + 14;
@@ -719,7 +722,7 @@ void View::art(cairo_t *c, double w, double h, const Game *g, cairo_surface_t *s
 		const double size = std::min(w, h) * .5;
 		mark((w - size) / 2, (h - size) / 2 - (h > w ? h * .06 : 0), size);
 		if (h > w)
-			text(w / 2, h * .72, "Encore", w / 9, Text, 0, true, 1);
+			text(w / 2, h * .72, name, w / (name.size() > 8 ? 12 : 9), Text, w - 60, true, 1);
 		return;
 	}
 	if (!s) {

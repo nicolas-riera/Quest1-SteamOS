@@ -33,6 +33,8 @@ static std::string env(const char *name, const std::string &otherwise)
 	return v && *v ? v : otherwise;
 }
 static const std::string Lib = env("ENCORE_LIB", "/usr/local/lib/encore");
+//! Started as the window "Meta PC games" (src/metapc): its programs are in ENCORE_LIB under the same names
+static const bool Pc = !env("ENCORE_PC", "").empty();
 
 //! One program: its lines come through `out`, `in` closed means "stop" to it.
 struct Child {
@@ -220,6 +222,7 @@ static int art(const std::string &name, const std::string &from, const std::stri
 	Game g;
 	g.name = name;
 	View v;
+	v.name = window_name(Pc);
 	for (auto &slot : steam_slots()) {
 		cairo_surface_t *picture = nullptr;
 		bool titled = true;
@@ -260,8 +263,8 @@ int main(int argc, char **argv)
 	}
 	int w = 1280, h = 800;
 	const Window win = XCreateSimpleWindow(dpy, DefaultRootWindow(dpy), 0, 0, w, h, 0, 0, 0x1b2838);
-	XStoreName(dpy, win, "Encore");
-	XClassHint cls{const_cast<char *>("encore"), const_cast<char *>("Encore")};
+	XStoreName(dpy, win, window_name(Pc));
+	XClassHint cls{const_cast<char *>(Pc ? "metapc" : "encore"), const_cast<char *>(Pc ? "MetaPC" : "Encore")};
 	XSetClassHint(dpy, win, &cls);
 	const long pid = getpid();
 	XChangeProperty(dpy, win, XInternAtom(dpy, "_NET_WM_PID", False), XA_CARDINAL, 32, PropModeReplace,
@@ -290,8 +293,9 @@ int main(int argc, char **argv)
 	cairo_surface_t *screen = cairo_xlib_surface_create(dpy, win, DefaultVisual(dpy, DefaultScreen(dpy)), w, h);
 
 	Model m;
+	m.pc = Pc;
 	View v;
-	const std::string filter_file = env("XDG_DATA_HOME", env("HOME", "/home/steamos") + "/.local/share") + "/encore/filter";
+	const std::string filter_file = env("XDG_DATA_HOME", env("HOME", "/home/steamos") + "/.local/share") + (Pc ? "/meta-pc/filter" : "/encore/filter");
 	m.filter = load_filter(filter_file);
 	Covers covers;
 	Child child, browser, steam, front, summary;

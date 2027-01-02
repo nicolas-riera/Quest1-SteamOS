@@ -18,6 +18,7 @@
 The engine is two programs of ours (src/questgames, GPL-3.0-or-later, installed with the system) beside files that
 Venture's release of the same version has: the Java half, the JRE, ANGLE, FFmpeg, SQLite. They are not in our releases: 67 MB
 that only those who use Encore download, checked against the hash below."""
+import contextlib
 import base64
 import errno
 import glob
@@ -68,6 +69,7 @@ CONVERTER = "java/dex/classes/com/venture/dex/ApkCache.class"
 CONVERTER_HEAP = (b"-Xmx2g", b"-Xmx640m")
 
 LIB = os.environ.get("ENCORE_LIB", "/usr/local/lib/encore")
+WINDOW = "Encore"  # its title. What another window of this kind has of its own is set over ours by its script (src/metapc/metapc-setup.py)
 DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "encore")
 ENGINE = os.path.join(DATA, "engine", "current")  # q1-memguard knows the engine's processes by encore/engine/
 SOCKET = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/run/user/%d" % (os.getuid() if hasattr(os, "getuid") else 0)),
@@ -645,7 +647,7 @@ def browse(url):
     threading.Thread(target=lambda: (sys.stdin.buffer.read(), done.set()), daemon=True).start()
     done.wait(600)  # Meta's page is good for ten minutes
     if came:
-        in_front("app", "Encore")
+        in_front("app", WINDOW)
     try:
         os.unlink(SOCKET)
     except FileNotFoundError:
@@ -697,6 +699,8 @@ JS = """(async (op) => {
   await set("SetShortcutExe", op.exe);
   await set("SetShortcutStartDir", op.dir);
   await set(A.SetAppLaunchOptions ? "SetAppLaunchOptions" : "SetShortcutLaunchOptions", op.args);
+  if (op.vr) await set("SetShortcutIsVR", true);
+  if (op.tool) await set("SpecifyCompatTool", op.tool);
   return {id};
 })(%s)"""
 
@@ -900,12 +904,29 @@ def register(want, state):
     vrdash("manifest", VRMANIFEST)
 
 
+def entry(key, name):
+    """What Steam is told of an entry."""
+    return {"name": name, "exe": '"/usr/local/bin/encore"', "dir": '"/usr/local/bin"', "args": "" if key == APP else "play " + key}
+
+
+def drop_pictures(number):
+    """Steam keeps the pictures of an entry that is removed (seen on the headset, 2027-01-01): each account's are in its folder "grid"."""
+    mine = re.compile(r"%d(p|_hero|_logo|_icon)?\.\w+" % number)
+    for grid in glob.glob(os.path.join(STEAM, "userdata", "*", "config", "grid")):
+        for name in os.listdir(grid):
+            if mine.fullmatch(name):
+                with contextlib.suppress(OSError):
+                    os.unlink(os.path.join(grid, name))
+
+
 def follow(want, state, ask, by_link):
     """Brings Steam's library from `state` (what we added) to `want` ({key: {"name"}}); `state` is changed as it goes.
     An entry the user took out of Steam by hand stays out: it is still in `state`. Only our own entries are ever removed."""
     for key in [k for k in state if k not in want]:
         if state[key] is not None and ask(remove=state[key]).get("missing"):
             continue
+        if state[key] is not None:
+            drop_pictures(state[key])
         del state[key]
         shutil.rmtree(art(key)[1], ignore_errors=True)  # (encore-cli deleted the others with the game)
         yield
@@ -913,7 +934,7 @@ def follow(want, state, ask, by_link):
         if key in state:
             continue
         name = " ".join(game["name"].split())
-        new = ask(name=name, exe='"/usr/local/bin/encore"', dir='"/usr/local/bin"', args="" if key == APP else "play " + key)
+        new = ask(**entry(key, name))
         if new.get("missing"):
             by_link(key, name)
             state[key] = None
@@ -945,6 +966,16 @@ def by_link(key, name):
     time.sleep(2)  # it reads the file before the next one comes
 
 
+def wanted():
+    """The entries that Steam's library is to have: the window's own and each installed game's."""
+    return {APP: {"name": WINDOW}, **installed()}
+
+
+def tidy(state, ask):
+    """An entry that Steam made only after it was given up stayed beside the next one, as `encore"` (worn, 2026-12-27)."""
+    ask(strays=[n for n in state.values() if n is not None])
+
+
 def entries(end):
     """One pass: Steam's library as it is to be, with the pictures that are here. The games' keys."""
     import fcntl
@@ -968,9 +999,8 @@ def entries(end):
             state = {}
         if never_kept():
             state = {}
-        want = {APP: {"name": "Encore"}, **installed()}
-        # an entry that Steam made only after it was given up stayed beside the next one, as `encore"` (worn, 2026-12-27)
-        ask(strays=[n for n in state.values() if n is not None])
+        want = wanted()
+        tidy(state, ask)
         for _ in follow(want, state, ask, by_link):  # written at each step: an entry is never added twice
             with open(STATE + ".new", "w", encoding="utf-8") as f:
                 json.dump(state, f)
@@ -1045,7 +1075,7 @@ def main(argv):
         elif command == "vrkey" and len(args) == 1:
             print(vr_key_of(args[0]))
         elif command == "front" and not args:
-            vrdash("app", "Encore", "--wait", "10")
+            vrdash("app", WINDOW, "--wait", "10")
         elif command == "files" and not args:
             say(ok=True, files=files(places()))
         elif command == "remove":
